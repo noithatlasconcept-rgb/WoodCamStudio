@@ -553,6 +553,94 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Số điện thoại liên hệ
+                  </label>
+                  <input
+                    type="text"
+                    value={project.customerPhone ?? ''}
+                    placeholder="VD: 0909 123 456"
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        customerPhone: e.target.value,
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Ngày dự kiến giao / lắp đặt
+                  </label>
+                  <input
+                    type="date"
+                    value={project.deliveryDate ?? ''}
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        deliveryDate: e.target.value,
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Địa chỉ công trình
+                  </label>
+                  <input
+                    type="text"
+                    value={project.siteAddress ?? ''}
+                    placeholder="Số nhà, tòa nhà, quận/huyện..."
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        siteAddress: e.target.value,
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Kỹ thuật / Người thiết kế
+                  </label>
+                  <input
+                    type="text"
+                    value={project.designerName ?? ''}
+                    placeholder="Tên kỹ thuật viên phụ trách"
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        designerName: e.target.value,
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Ghi chú đơn hàng & Yêu cầu sản xuất
+                </label>
+                <textarea
+                  rows={2}
+                  value={project.notes ?? ''}
+                  placeholder="Ghi chú vật liệu, tiến độ, lưu ý hiện trạng công trình..."
+                  onChange={(e) =>
+                    onChangeProject({...project, notes: e.target.value})
+                  }
+                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
               <div className="grid grid-cols-3 gap-3 pt-2">
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
                   <div className="text-[11px] text-slate-500">Mã ván dự án</div>

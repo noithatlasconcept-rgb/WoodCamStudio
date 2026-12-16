@@ -11,7 +11,7 @@ import {CabinetPresetId, ModuleLibraryCategory} from '../types/cabinet';
 interface ModuleLibraryModalProps {
   isOpen: boolean;
   onClose: () => void;
-  activeModuleCode: string;
+  activeModuleCode: string | null;
   onInsertModule: (presetId: CabinetPresetId) => void;
   onReplaceActiveModule: (presetId: CabinetPresetId) => void;
   onLoadSystemTemplate: (templateId: 'kitchen' | 'shaker' | 'wardrobe') => void;
@@ -508,7 +508,11 @@ export const ModuleLibraryModal: React.FC<ModuleLibraryModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="mt-3 grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                    <div
+                      className={`mt-3 grid gap-2 pt-2 border-t border-slate-100 ${
+                        activeModuleCode ? 'grid-cols-2' : 'grid-cols-1'
+                      }`}
+                    >
                       <button
                         type="button"
                         onClick={() => {
@@ -520,17 +524,19 @@ export const ModuleLibraryModal: React.FC<ModuleLibraryModalProps> = ({
                         <Plus className="h-3.5 w-3.5" />
                         <span>Chèn vào phòng</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onReplaceActiveModule(preset.id);
-                          onClose();
-                        }}
-                        className="flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>Đổi khối {activeModuleCode}</span>
-                      </button>
+                      {activeModuleCode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onReplaceActiveModule(preset.id);
+                            onClose();
+                          }}
+                          className="flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>Đổi khối {activeModuleCode}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

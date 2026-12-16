@@ -56,7 +56,7 @@ interface CustomBlockModalProps {
   room: RoomConfig;
   projectMaterials: ProjectMaterial[];
   joineryRules: JoineryRules;
-  activeModuleCode: string;
+  activeModuleCode: string | null;
   onInsertCustomModule: (payload: {
     label: string;
     elevationY: number;
@@ -1341,23 +1341,29 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setPlacement('next_to_active')}
-                      className={`rounded-md border px-2.5 py-2 text-[11px] font-medium ${
-                        placement === 'next_to_active'
-                          ? 'border-blue-600 bg-blue-50 text-blue-800'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      Đặt sát cạnh khối {activeModuleCode}
-                    </button>
+                  <div
+                    className={`grid gap-1.5 pt-1 ${
+                      activeModuleCode ? 'grid-cols-2' : 'grid-cols-1'
+                    }`}
+                  >
+                    {activeModuleCode && (
+                      <button
+                        type="button"
+                        onClick={() => setPlacement('next_to_active')}
+                        className={`rounded-md border px-2.5 py-2 text-[11px] font-medium ${
+                          placement === 'next_to_active'
+                            ? 'border-blue-600 bg-blue-50 text-blue-800'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        Đặt sát cạnh khối {activeModuleCode}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setPlacement('room_center')}
                       className={`rounded-md border px-2.5 py-2 text-[11px] font-medium ${
-                        placement === 'room_center'
+                        !activeModuleCode || placement === 'room_center'
                           ? 'border-blue-600 bg-blue-50 text-blue-800'
                           : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                       }`}

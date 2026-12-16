@@ -49,7 +49,7 @@ import {
 } from '../types/cabinet';
 
 interface ViewportToolbarsProps {
-  activeModule: CabinetModule;
+  activeModule: CabinetModule | null;
   room: RoomConfig;
   partVisibility: PartVisibility;
   onChangePartVisibility: (next: PartVisibility) => void;
@@ -283,13 +283,16 @@ export const ViewportToolbars: React.FC<ViewportToolbarsProps> = ({
           {/* Hide Selected Detail / Module Button */}
           <button
             type="button"
+            disabled={!selectedPanel && !activeModule}
             title={
               selectedPanel
                 ? `Ẩn tấm đang chọn (${selectedPanel.code}) — Phím ${shortcuts.hideSelected}`
-                : `Ẩn toàn bộ khối ${activeModule.code} — Phím ${shortcuts.hideSelected}`
+                : activeModule
+                  ? `Ẩn toàn bộ khối ${activeModule.code} — Phím ${shortcuts.hideSelected}`
+                  : 'Chưa có khối tủ để ẩn'
             }
             onClick={onHideSelected}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35"
           >
             <EyeOff className="h-3.5 w-3.5 text-slate-600" />
             <span className="hidden 2xl:inline">
@@ -620,7 +623,7 @@ export const ViewportToolbars: React.FC<ViewportToolbarsProps> = ({
       {/* =================================================================== */}
       {/* ACTIVE POINT-TO-POINT OSNAP GUIDANCE BAR (Compact, Non-Occluding)   */}
       {/* =================================================================== */}
-      {pointSnapMode && (
+      {pointSnapMode && activeModule && (
         <div className="absolute bottom-16 left-1/2 z-20 flex max-w-[94%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border border-emerald-300 bg-white px-3 py-2 shadow-md">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800 whitespace-nowrap">
             <Crosshair className="h-3.5 w-3.5 text-emerald-600" />
@@ -762,16 +765,19 @@ export const ViewportToolbars: React.FC<ViewportToolbarsProps> = ({
 
         <button
           type="button"
+          disabled={!activeModule}
           title={`Kéo thả di chuyển khối trong 3D (Phím ${shortcuts.moveModule})`}
           onClick={onToggleMoveMode}
-          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-            moveMode
+          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-40 ${
+            moveMode && activeModule
               ? 'bg-orange-600 text-white'
               : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
           }`}
         >
           <Move className="h-3.5 w-3.5" />
-          <span>{moveMode ? `Di chuyển ${activeModule.code}` : 'Di chuyển'}</span>
+          <span>
+            {moveMode && activeModule ? `Di chuyển ${activeModule.code}` : 'Di chuyển'}
+          </span>
         </button>
 
         {/* Magnetic OSNAP quick toggle */}
@@ -798,10 +804,11 @@ export const ViewportToolbars: React.FC<ViewportToolbarsProps> = ({
         {/* Interactive Point-to-Point OSNAP (Truy bắt điểm 2-chạm) */}
         <button
           type="button"
+          disabled={!activeModule}
           title={`Truy bắt điểm 2-chạm (Phím ${shortcuts.pointSnap})`}
           onClick={onTogglePointSnapMode}
-          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-            pointSnapMode
+          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-40 ${
+            pointSnapMode && activeModule
               ? 'bg-emerald-600 text-white'
               : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
           }`}
@@ -813,10 +820,11 @@ export const ViewportToolbars: React.FC<ViewportToolbarsProps> = ({
         {/* Docked Align Command Toggle */}
         <button
           type="button"
+          disabled={!activeModule}
           title={`Bật/tắt thanh lệnh Align canh chỉnh nhanh bên phải (Phím ${shortcuts.alignPanel})`}
           onClick={onToggleAlignPanel}
-          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-            alignPanelOpen
+          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-40 ${
+            alignPanelOpen && activeModule
               ? 'bg-indigo-600 text-white'
               : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
           }`}
@@ -827,12 +835,15 @@ export const ViewportToolbars: React.FC<ViewportToolbarsProps> = ({
 
         <button
           type="button"
+          disabled={!activeModule}
           title="Mở cửa sổ chỉnh sửa chuyên sâu cho khối tủ đang chọn"
           onClick={onOpenDeepEditor}
-          className="flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap hover:bg-blue-700"
+          className="flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap hover:bg-blue-700 disabled:opacity-40"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
-          <span>Chỉnh sâu {activeModule.code}</span>
+          <span>
+            {activeModule ? `Chỉnh sâu ${activeModule.code}` : 'Chỉnh sâu'}
+          </span>
         </button>
 
         <span className="h-5 w-px bg-slate-200" />

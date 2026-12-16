@@ -2,7 +2,6 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Canvas, useFrame, useThree} from '@react-three/fiber';
 import {
   Edges,
-  Grid,
   Line,
   OrbitControls,
   TransformControls,
@@ -208,7 +207,13 @@ function CameraRig({
 
   const bounds = useMemo(() => {
     if (modules.length === 0) {
-      return {cx: 0, cy: 0.9, cz: 0, dist: 3.2};
+      const span = Math.max(room.width * MM, room.depth * MM, 2.2);
+      return {
+        cx: 0,
+        cy: Math.min(1.0, room.ceilingHeight * MM * 0.36),
+        cz: 0,
+        dist: Math.max(3.0, span * 1.15),
+      };
     }
     let minX = Number.POSITIVE_INFINITY;
     let maxX = Number.NEGATIVE_INFINITY;
@@ -439,16 +444,16 @@ function RoomEnvelope({
 
   return (
     <group>
-      {/* Room Floor Slab (top at y = -0.003 so high-contrast CAD grid sits cleanly on top) */}
-      <mesh position={[0, -0.013, 0]} receiveShadow={!IS_SOFTWARE_GL}>
+      {/* Clean Matte Architectural Floor Slab (top flush at y = 0, no grid) */}
+      <mesh position={[0, -0.01, 0]} receiveShadow={!IS_SOFTWARE_GL}>
         <boxGeometry args={[rw, 0.02, rd]} />
         <meshStandardMaterial
           color={floorHex}
-          roughness={0.9}
+          roughness={0.92}
           metalness={0}
           clippingPlanes={clipPlanes}
         />
-        <Edges color="#475569" opacity={0.65} transparent />
+        <Edges color="#64748B" opacity={0.45} transparent />
       </mesh>
 
       {/* SketchUp-style Subtle RGB Room Origin Axes at rear-left floor corner */}
@@ -2445,20 +2450,6 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
           position={[-3.8, 3.0, -2.8]}
           intensity={0.45}
           color="#DBEAFE"
-        />
-
-        {/* High-Contrast Architectural CAD Floor Grid (100mm minor / 500mm major) */}
-        <Grid
-          position={[0, 0.0015, 0]}
-          args={[16, 16]}
-          cellSize={0.1}
-          cellThickness={0.75}
-          cellColor="#7B8EA5"
-          sectionSize={0.5}
-          sectionThickness={1.4}
-          sectionColor="#334155"
-          fadeDistance={14}
-          fadeStrength={1.2}
         />
 
         {!props.isolatedStudio && (

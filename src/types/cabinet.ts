@@ -95,8 +95,22 @@ export interface ProjectDeclaration {
   projectName: string;
   customerName: string;
   orderCode: string;
+  customerPhone?: string;
+  siteAddress?: string;
+  deliveryDate?: string;
+  designerName?: string;
+  notes?: string;
   materials: ProjectMaterial[];
   hardware: ProjectHardwareItem[];
+}
+
+export interface SavedOrderRecord {
+  id: string;
+  updatedAt: string;
+  project: ProjectDeclaration;
+  room: RoomConfig;
+  modules: CabinetModule[];
+  joineryRules: JoineryRules;
 }
 
 // -----------------------------------------------------------------------------

@@ -6,12 +6,16 @@ import {
   Download,
   Eye,
   EyeOff,
+  Home,
+  LayoutGrid,
   Redo2,
+  Sparkles,
   Table2,
   Undo2,
 } from 'lucide-react';
 import {
   CABINET_PRESETS,
+  createDefaultEmptyRoom,
   createInitialKitchenSystem,
   createShakerKitchenSystem,
   createWardrobeSystem,
@@ -50,6 +54,7 @@ import {
   NestingSidebar,
   NestingViewport,
 } from './components/NestingTab';
+import {OrderStartScreen} from './components/OrderStartScreen';
 import {ProjectDeclarationModal} from './components/ProjectDeclarationModal';
 import {
   eventToShortcutString,
@@ -84,6 +89,7 @@ import {
   PartVisibility,
   ProjectDeclaration,
   RoomConfig,
+  SavedOrderRecord,
   SectionCutState,
   SelectionMode,
   ShortcutActionId,
@@ -124,18 +130,54 @@ function serializeSnapshot(snap: DesignHistorySnapshot): string {
   });
 }
 
-export default function App() {
-  const initialSystem = useMemo(() => createInitialKitchenSystem(), []);
+const SAVED_ORDERS_KEY = 'woodcam_saved_orders_v1';
 
+function loadSavedOrders(): SavedOrderRecord[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_ORDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedOrderRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedOrders(orders: SavedOrderRecord[]): void {
+  try {
+    window.localStorage.setItem(SAVED_ORDERS_KEY, JSON.stringify(orders.slice(0, 20)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export default function App() {
+  const defaultEmptyRoom = useMemo(() => createDefaultEmptyRoom(), []);
+
+  // Application Screen: Starts at Order Declaration screen before entering empty 3D design workspace
+  const [appScreen, setAppScreen] = useState<'order_start' | 'workspace'>('order_start');
+  const [hasActiveSession, setHasActiveSession] = useState(false);
+  const [currentOrderId, setCurrentOrderId] = useState<string>('');
+  const [savedOrders, setSavedOrders] = useState<SavedOrderRecord[]>(() =>
+    loadSavedOrders(),
+  );
+
+  // Order Start Screen Draft States
+  const [draftProject, setDraftProject] = useState<ProjectDeclaration>(() =>
+    structuredClone(DEFAULT_PROJECT_DECLARATION),
+  );
+  const [draftRoom, setDraftRoom] = useState<RoomConfig>(() =>
+    createDefaultEmptyRoom(),
+  );
+
+  // Active Design Workspace States (Initialized Empty: 0 cabinet modules)
   const [activeTab, setActiveTab] = useState<ActiveTab>('modeling');
-  const [project, setProject] = useState<ProjectDeclaration>(
-    DEFAULT_PROJECT_DECLARATION,
+  const [project, setProject] = useState<ProjectDeclaration>(() =>
+    structuredClone(DEFAULT_PROJECT_DECLARATION),
   );
-  const [room, setRoom] = useState<RoomConfig>(initialSystem.room);
-  const [modules, setModules] = useState<CabinetModule[]>(initialSystem.modules);
-  const [activeModuleId, setActiveModuleId] = useState<string>(
-    initialSystem.modules[0].id,
-  );
+  const [room, setRoom] = useState<RoomConfig>(defaultEmptyRoom);
+  const [modules, setModules] = useState<CabinetModule[]>([]);
+  const [activeModuleId, setActiveModuleId] = useState<string>('');
   const [joineryRules, setJoineryRules] = useState<JoineryRules>(
     DEFAULT_JOINERY_RULES,
   );
@@ -161,9 +203,7 @@ export default function App() {
     null,
   );
   const [alignPanelOpen, setAlignPanelOpen] = useState(false);
-  const [alignReferenceId, setAlignReferenceId] = useState<string | null>(
-    initialSystem.modules[1]?.id ?? null,
-  );
+  const [alignReferenceId, setAlignReferenceId] = useState<string | null>(null);
   const [alignGapMm, setAlignGapMm] = useState(0);
   const [openDoors, setOpenDoors] = useState(false);
   const [explodeAmount, setExplodeAmount] = useState(0);
@@ -209,9 +249,9 @@ export default function App() {
   const [undoPast, setUndoPast] = useState<DesignHistorySnapshot[]>([]);
   const [undoFuture, setUndoFuture] = useState<DesignHistorySnapshot[]>([]);
   const committedSnapshotRef = useRef<DesignHistorySnapshot>({
-    room: structuredClone(initialSystem.room),
-    modules: structuredClone(initialSystem.modules),
-    activeModuleId: initialSystem.modules[0].id,
+    room: structuredClone(defaultEmptyRoom),
+    modules: [],
+    activeModuleId: '',
     joineryRules: structuredClone(DEFAULT_JOINERY_RULES),
   });
   const committedSigRef = useRef<string>(
@@ -249,21 +289,172 @@ export default function App() {
 
   const workerRef = useRef<Worker | null>(null);
   const requestSeqRef = useRef(0);
-  const moduleCounterRef = useRef(initialSystem.modules.length + 1);
+  const moduleCounterRef = useRef(1);
 
-  const activeModule = useMemo(
-    () => modules.find((m) => m.id === activeModuleId) ?? modules[0],
+  const activeModule = useMemo<CabinetModule | null>(
+    () => modules.find((m) => m.id === activeModuleId) ?? modules[0] ?? null,
     [modules, activeModuleId],
   );
 
   // Keep Align reference pointing to another valid module whenever active module changes
   useEffect(() => {
     setPointSnapSource(null);
+    if (!activeModule) {
+      setAlignReferenceId(null);
+      setMoveMode(false);
+      setPointSnapMode(false);
+      setAlignPanelOpen(false);
+      return;
+    }
     if (alignReferenceId === activeModule.id) {
       const fallback = modules.find((m) => m.id !== activeModule.id)?.id ?? null;
       setAlignReferenceId(fallback);
     }
-  }, [activeModule.id, alignReferenceId, modules]);
+  }, [activeModule, alignReferenceId, modules]);
+
+  // Auto-save active order into localStorage whenever workspace changes
+  useEffect(() => {
+    if (!hasActiveSession || !currentOrderId) return;
+    const timer = window.setTimeout(() => {
+      const updatedRecord: SavedOrderRecord = {
+        id: currentOrderId,
+        updatedAt: new Date().toISOString(),
+        project: structuredClone(project),
+        room: structuredClone(room),
+        modules: structuredClone(modules),
+        joineryRules: structuredClone(joineryRules),
+      };
+      setSavedOrders((prev) => {
+        const next = [
+          updatedRecord,
+          ...prev.filter((o) => o.id !== currentOrderId),
+        ].slice(0, 20);
+        persistSavedOrders(next);
+        return next;
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [hasActiveSession, currentOrderId, project, room, modules, joineryRules]);
+
+  const resetHistoryBaseline = useCallback(
+    (
+      nextRoom: RoomConfig,
+      nextModules: CabinetModule[],
+      nextActiveId: string,
+      nextJoinery: JoineryRules,
+    ) => {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+        historyTimerRef.current = null;
+      }
+      const baseline: DesignHistorySnapshot = {
+        room: structuredClone(nextRoom),
+        modules: structuredClone(nextModules),
+        activeModuleId: nextActiveId,
+        joineryRules: structuredClone(nextJoinery),
+      };
+      isRestoringHistoryRef.current = true;
+      committedSnapshotRef.current = baseline;
+      committedSigRef.current = serializeSnapshot(baseline);
+      setUndoPast([]);
+      setUndoFuture([]);
+      setHasPendingHistory(false);
+    },
+    [],
+  );
+
+  // Start a brand-new order in an EMPTY 3D environment (0 cabinet modules)
+  const handleStartEmptyOrder = useCallback(
+    (nextProject: ProjectDeclaration, nextRoom: RoomConfig) => {
+      const orderId = `ord_${Date.now()}`;
+      const clonedProject = structuredClone(nextProject);
+      const clonedRoom = structuredClone(nextRoom);
+      const freshJoinery = structuredClone(DEFAULT_JOINERY_RULES);
+
+      resetHistoryBaseline(clonedRoom, [], '', freshJoinery);
+      setCurrentOrderId(orderId);
+      setProject(clonedProject);
+      setRoom(clonedRoom);
+      setModules([]);
+      setActiveModuleId('');
+      setJoineryRules(freshJoinery);
+      moduleCounterRef.current = 1;
+      setSelectedPanelId(null);
+      setHiddenPanelIds([]);
+      setOpenDoors(false);
+      setExplodeAmount(0);
+      setMoveMode(false);
+      setPointSnapMode(false);
+      setPointSnapSource(null);
+      setAlignPanelOpen(false);
+      setSelectionMode('group');
+      setActiveTab('modeling');
+      setCameraView('iso');
+      setPresetTick((t) => t + 1);
+      setHasActiveSession(true);
+      setAppScreen('workspace');
+    },
+    [resetHistoryBaseline],
+  );
+
+  // Reopen a saved order from localStorage
+  const handleLoadSavedOrder = useCallback(
+    (record: SavedOrderRecord) => {
+      const clonedProject = structuredClone(record.project);
+      const clonedRoom = structuredClone(record.room);
+      const clonedModules = structuredClone(record.modules);
+      const clonedJoinery = structuredClone(record.joineryRules);
+      const firstId = clonedModules[0]?.id ?? '';
+
+      resetHistoryBaseline(clonedRoom, clonedModules, firstId, clonedJoinery);
+      setCurrentOrderId(record.id);
+      setProject(clonedProject);
+      setRoom(clonedRoom);
+      setModules(clonedModules);
+      setActiveModuleId(firstId);
+      setJoineryRules(clonedJoinery);
+      moduleCounterRef.current = clonedModules.length + 1;
+      setSelectedPanelId(null);
+      setHiddenPanelIds([]);
+      setOpenDoors(false);
+      setExplodeAmount(0);
+      setMoveMode(false);
+      setPointSnapMode(false);
+      setPointSnapSource(null);
+      setAlignPanelOpen(false);
+      setActiveTab('modeling');
+      setCameraView('iso');
+      setPresetTick((t) => t + 1);
+      setHasActiveSession(true);
+      setAppScreen('workspace');
+    },
+    [resetHistoryBaseline],
+  );
+
+  const handleDeleteSavedOrder = useCallback(
+    (id: string) => {
+      setSavedOrders((prev) => {
+        const next = prev.filter((o) => o.id !== id);
+        persistSavedOrders(next);
+        return next;
+      });
+      if (currentOrderId === id) {
+        setHasActiveSession(false);
+        setCurrentOrderId('');
+      }
+    },
+    [currentOrderId],
+  );
+
+  const handleReturnToStartScreen = useCallback(() => {
+    setIsDeepEditorOpen(false);
+    setIsLibraryModalOpen(false);
+    setIsCustomBlockOpen(false);
+    setIsProjectModalOpen(false);
+    setIsCamModalOpen(false);
+    setIsShortcutsModalOpen(false);
+    setAppScreen('order_start');
+  }, []);
 
   // Pure parametric geometry, 3D accessories & ABF/OneClick machining across ALL assembled modules
   const panels = useMemo(
@@ -280,8 +471,8 @@ export default function App() {
   );
 
   const activeModulePanels = useMemo(
-    () => panels.filter((p) => p.moduleId === activeModule.id),
-    [panels, activeModule.id],
+    () => (activeModule ? panels.filter((p) => p.moduleId === activeModule.id) : []),
+    [panels, activeModule],
   );
 
   const selectedPanel = useMemo(
@@ -324,6 +515,7 @@ export default function App() {
       handleHidePanel(selectedPanelId);
       return;
     }
+    if (!activeModule) return;
     // In Group mode with no single panel selected, hide all panels of activeModule
     const idsToHide = panels
       .filter((p) => p.moduleId === activeModule.id)
@@ -334,7 +526,7 @@ export default function App() {
       for (const id of idsToHide) merged.add(id);
       return Array.from(merged);
     });
-  }, [selectedPanelId, handleHidePanel, panels, activeModule.id]);
+  }, [selectedPanelId, handleHidePanel, panels, activeModule]);
 
   // Automatic coalesced snapshot recording for Undo / Redo
   useEffect(() => {
@@ -454,7 +646,13 @@ export default function App() {
   // Global Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z Undo & Redo keyboard shortcuts
   useEffect(() => {
     const onUndoKeyDown = (e: KeyboardEvent) => {
-      if (isShortcutsModalOpen || isCustomBlockOpen || isProjectModalOpen || isCamModalOpen) {
+      if (
+        appScreen !== 'workspace' ||
+        isShortcutsModalOpen ||
+        isCustomBlockOpen ||
+        isProjectModalOpen ||
+        isCamModalOpen
+      ) {
         return;
       }
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -473,6 +671,7 @@ export default function App() {
     window.addEventListener('keydown', onUndoKeyDown);
     return () => window.removeEventListener('keydown', onUndoKeyDown);
   }, [
+    appScreen,
     isShortcutsModalOpen,
     isCustomBlockOpen,
     isProjectModalOpen,
@@ -484,7 +683,7 @@ export default function App() {
   // Customizable CAD & SketchUp Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (anyOverlayOpen || activeTab === 'nesting') return;
+      if (appScreen !== 'workspace' || anyOverlayOpen || activeTab === 'nesting') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -577,6 +776,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    appScreen,
     anyOverlayOpen,
     activeTab,
     shortcuts,
@@ -771,6 +971,10 @@ export default function App() {
   };
 
   const handleReplaceActiveModule = (presetId: CabinetPresetId) => {
+    if (!activeModule) {
+      handleAddModule(presetId);
+      return;
+    }
     const preset = CABINET_PRESETS[presetId];
     handleUpdateActiveModule({
       ...activeModule,
@@ -811,11 +1015,10 @@ export default function App() {
   };
 
   const handleDeleteModule = (id: string) => {
-    if (modules.length <= 1) return;
     const remaining = modules.filter((m) => m.id !== id);
     setModules(remaining);
     if (activeModuleId === id) {
-      setActiveModuleId(remaining[0].id);
+      setActiveModuleId(remaining[0]?.id ?? '');
     }
     setSelectedPanelId(null);
   };
@@ -860,7 +1063,7 @@ export default function App() {
   };
 
   const handleSnapToTargetPoint = (targetPt: SnapPoint3D) => {
-    if (!pointSnapSource) return;
+    if (!pointSnapSource || !activeModule) return;
     const res = computePointToPointMove(
       activeModule,
       pointSnapSource,
@@ -879,6 +1082,7 @@ export default function App() {
   };
 
   const handleToggleAlignPanel = () => {
+    if (!activeModule) return;
     setAlignPanelOpen((prev) => {
       const next = !prev;
       if (next) {
@@ -895,6 +1099,7 @@ export default function App() {
   };
 
   const handleExecuteAlign = (action: AlignActionId) => {
+    if (!activeModule) return;
     const refMod =
       modules.find((m) => m.id === alignReferenceId && m.id !== activeModule.id) ??
       null;
@@ -914,6 +1119,7 @@ export default function App() {
   };
 
   const handleDistributeHorizontal = () => {
+    if (!activeModule) return;
     setModules((prev) => distributeModulesHorizontally(prev, activeModule, room));
   };
 
@@ -1061,17 +1267,71 @@ export default function App() {
 
   const errorCount = auditIssues.filter((i) => i.severity === 'error').length;
 
+  // Render Order Declaration Start Screen before entering the Design Workspace
+  if (appScreen === 'order_start') {
+    return (
+      <>
+        <OrderStartScreen
+          draftProject={draftProject}
+          onChangeDraftProject={setDraftProject}
+          draftRoom={draftRoom}
+          onChangeDraftRoom={setDraftRoom}
+          onOpenMaterialsCatalog={() => setIsProjectModalOpen(true)}
+          onStartEmptyOrder={handleStartEmptyOrder}
+          hasActiveSession={hasActiveSession}
+          activeSessionSummary={
+            hasActiveSession
+              ? {
+                  orderCode: project.orderCode,
+                  projectName: project.projectName,
+                  moduleCount: modules.length,
+                }
+              : null
+          }
+          onResumeActiveSession={() => setAppScreen('workspace')}
+          savedOrders={savedOrders}
+          onLoadSavedOrder={handleLoadSavedOrder}
+          onDeleteSavedOrder={handleDeleteSavedOrder}
+        />
+
+        {/* Allow declaring materials & hardware right from the start screen */}
+        <ProjectDeclarationModal
+          isOpen={isProjectModalOpen}
+          onClose={() => setIsProjectModalOpen(false)}
+          project={draftProject}
+          onChangeProject={setDraftProject}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F6F7F9] text-slate-900">
       {/* Top Bar — Clean, Minimal 3-Zone Header */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-6 border-b border-slate-200 bg-white px-5">
-        <div className="flex items-center gap-3 min-w-0 shrink-0">
-          <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
+      <header className="flex h-13 shrink-0 items-center justify-between gap-6 border-b border-slate-200 bg-white px-4">
+        <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+          <button
+            type="button"
+            onClick={handleReturnToStartScreen}
+            title="Về lại màn hình khai báo đơn hàng"
+            className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Home className="h-3.5 w-3.5 text-slate-600" />
+            <span>Về màn hình</span>
+          </button>
+          <span className="h-4 w-px bg-slate-200" />
+          <span className="text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap">
             WoodCAM Studio
           </span>
-          <span className="hidden h-4 w-px bg-slate-200 md:block" />
-          <span className="hidden truncate text-xs text-slate-500 md:inline max-w-[200px]">
-            {project.projectName}
+          <span className="hidden h-4 w-px bg-slate-200 lg:block" />
+          <span
+            title={`${project.orderCode} · ${project.projectName}`}
+            className="hidden truncate text-xs text-slate-500 lg:inline max-w-[210px]"
+          >
+            <span className="font-mono font-semibold text-slate-700">
+              {project.orderCode}
+            </span>
+            {project.projectName ? ` · ${project.projectName}` : ''}
           </span>
         </div>
 
@@ -1292,7 +1552,7 @@ export default function App() {
                   <CabinetScene3D
                     room={room}
                     modules={modules}
-                    activeModuleId={activeModule.id}
+                    activeModuleId={activeModule?.id ?? ''}
                     panels={panels}
                     accessories={accessories}
                     ops={machiningOps}
@@ -1325,6 +1585,36 @@ export default function App() {
                     onClearSelection={() => setSelectedPanelId(null)}
                     onMoveModule={handleMoveModule3D}
                   />
+
+                  {/* Empty Environment Quick-Start Strip when order begins with 0 modules */}
+                  {modules.length === 0 && activeTab === 'modeling' && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-18 z-10 flex justify-center px-4">
+                      <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 shadow-sm">
+                        <span className="text-xs font-medium text-slate-700">
+                          Môi trường trống · Thêm tủ đầu tiên cho đơn{' '}
+                          <span className="font-mono font-semibold text-slate-900">
+                            {project.orderCode}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsLibraryModalOpen(true)}
+                          className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                        >
+                          <LayoutGrid className="h-3.5 w-3.5" />
+                          <span>Thư viện module</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsCustomBlockOpen(true)}
+                          className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-blue-600" />
+                          <span>Dựng khối / Khung trống</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Clean Floating Icon Toolbars (Visibility, Hide/Unhide, SketchUp Nav, Camera, Section Cut, OSNAP, Deep Edit) */}
                   <ViewportToolbars
@@ -1397,7 +1687,7 @@ export default function App() {
                 </div>
 
                 {/* Docked Non-Occluding Align Panel (Right Rail beside 3D Viewport) */}
-                {alignPanelOpen && activeTab === 'modeling' && (
+                {alignPanelOpen && activeTab === 'modeling' && activeModule && (
                   <AlignDockedPanel
                     activeModule={activeModule}
                     modules={modules}
@@ -1569,7 +1859,7 @@ export default function App() {
       <ModuleLibraryModal
         isOpen={isLibraryModalOpen}
         onClose={() => setIsLibraryModalOpen(false)}
-        activeModuleCode={activeModule.code}
+        activeModuleCode={activeModule?.code ?? null}
         onInsertModule={handleAddModule}
         onReplaceActiveModule={handleReplaceActiveModule}
         onLoadSystemTemplate={handleLoadSystemTemplate}
@@ -1582,32 +1872,34 @@ export default function App() {
         room={room}
         projectMaterials={project.materials}
         joineryRules={joineryRules}
-        activeModuleCode={activeModule.code}
+        activeModuleCode={activeModule?.code ?? null}
         onInsertCustomModule={handleInsertCustomModule}
       />
 
       {/* Dedicated Isolated Split-Screen Module Studio & 2D Panel Contour CAD */}
-      <DeepModuleModal
-        isOpen={isDeepEditorOpen}
-        initialTab={deepEditorInitialTab}
-        initialViewMode={deepEditorInitialView}
-        initialSelectedPanelLocalId={deepEditorPanelLocalId}
-        onClose={() => setIsDeepEditorOpen(false)}
-        module={activeModule}
-        panels={activeModulePanels}
-        room={room}
-        projectMaterials={project.materials}
-        joineryRules={joineryRules}
-        onUpdateModule={handleUpdateActiveModule}
-        onOpenProjectCatalog={() => {
-          setIsDeepEditorOpen(false);
-          setIsProjectModalOpen(true);
-        }}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-      />
+      {activeModule && (
+        <DeepModuleModal
+          isOpen={isDeepEditorOpen}
+          initialTab={deepEditorInitialTab}
+          initialViewMode={deepEditorInitialView}
+          initialSelectedPanelLocalId={deepEditorPanelLocalId}
+          onClose={() => setIsDeepEditorOpen(false)}
+          module={activeModule}
+          panels={activeModulePanels}
+          room={room}
+          projectMaterials={project.materials}
+          joineryRules={joineryRules}
+          onUpdateModule={handleUpdateActiveModule}
+          onOpenProjectCatalog={() => {
+            setIsDeepEditorOpen(false);
+            setIsProjectModalOpen(true);
+          }}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+        />
+      )}
 
       {/* Project Materials & Hardware Declaration Modal */}
       <ProjectDeclarationModal

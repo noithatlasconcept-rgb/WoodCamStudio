@@ -352,12 +352,30 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
 ];
 
 export const DEFAULT_PROJECT_DECLARATION: ProjectDeclaration = {
-  projectName: 'Tủ bếp & Nội thất Căn hộ A12',
-  customerName: 'Anh Minh — Quận 7',
-  orderCode: 'DA-2026-018',
+  projectName: '',
+  customerName: '',
+  orderCode: 'DH-2026-001',
+  customerPhone: '',
+  siteAddress: '',
+  deliveryDate: '',
+  designerName: '',
+  notes: '',
   materials: DEFAULT_PROJECT_MATERIALS,
   hardware: DEFAULT_PROJECT_HARDWARE,
 };
+
+export function createDefaultEmptyRoom(): RoomConfig {
+  return {
+    layout: 'l_wall',
+    width: 3600,
+    depth: 2400,
+    ceilingHeight: 2650,
+    wallThickness: 120,
+    wallDisplay: 'full',
+    wallColor: '#C2CDD8',
+    floorColor: '#D4DBE3',
+  };
+}
 
 export interface JoineryPresetMeta {
   id: BuiltinJoineryConnectorType;

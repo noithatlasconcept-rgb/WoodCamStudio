@@ -49,7 +49,7 @@ interface ModelingTabProps {
   room: RoomConfig;
   onChangeRoom: (next: RoomConfig) => void;
   modules: CabinetModule[];
-  activeModule: CabinetModule;
+  activeModule: CabinetModule | null;
   onSelectModule: (id: string) => void;
   onOpenModuleLibrary: () => void;
   onOpenCustomBlockBuilder: () => void;
@@ -145,20 +145,24 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
   const [roomExpanded, setRoomExpanded] = useState(true);
   const [swatchTarget, setSwatchTarget] = useState<'front' | 'carcass'>('front');
 
-  const config = activeModule.config;
-  const {spanX: activeSpanX} = getModuleSpans(activeModule);
-  const distRightWall = Math.round(room.width - activeModule.offsetX - activeSpanX);
-  const columns = resolveModuleColumns(config);
+  const config = activeModule?.config ?? null;
+  const activeSpanX = activeModule ? getModuleSpans(activeModule).spanX : 0;
+  const distRightWall = activeModule
+    ? Math.round(room.width - activeModule.offsetX - activeSpanX)
+    : 0;
+  const columns = config ? resolveModuleColumns(config) : [];
   const firstCol = columns[0];
 
   const patchConfig = (patch: Partial<CabinetConfig>) => {
+    if (!activeModule || !config) return;
     onUpdateActiveModule({
       ...activeModule,
       config: {...config, ...patch},
     });
   };
 
-  const patchFirstColumn = (patch: Partial<typeof firstCol>) => {
+  const patchFirstColumn = (patch: Partial<NonNullable<typeof firstCol>>) => {
+    if (!firstCol) return;
     const nextCols = columns.map((c, idx) =>
       idx === 0 ? {...c, ...patch} : c,
     );
@@ -171,7 +175,7 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
   };
 
   const handleQuickAddBay = () => {
-    if (columns.length >= 4) return;
+    if (!firstCol || columns.length >= 4) return;
     const nextCols = [
       ...columns,
       createDefaultColumn(columns.length, {
@@ -185,7 +189,7 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
   };
 
   const handleSetSelectedPanelMaterial = (materialId: string) => {
-    if (!selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
+    if (!activeModule || !selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
     const nextOverrides = {...(activeModule.panelMaterialOverrides ?? {})};
     if (materialId === '__default__') {
       delete nextOverrides[selectedPanel.localId];
@@ -202,7 +206,7 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
     side: keyof EdgeBanding,
     value: number,
   ) => {
-    if (!selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
+    if (!activeModule || !selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
     const nextEdge: EdgeBanding = {
       ...selectedPanel.edgeBanding,
       [side]: value,
@@ -217,7 +221,7 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
   };
 
   const handleResetSelectedPanelEdge = () => {
-    if (!selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
+    if (!activeModule || !selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
     const next = {...activeModule.manualEdgeOverrides};
     delete next[selectedPanel.localId];
     onUpdateActiveModule({
@@ -227,7 +231,7 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
   };
 
   const currentPanelMatOverride =
-    selectedPanel && selectedPanel.moduleId === activeModule.id
+    activeModule && selectedPanel && selectedPanel.moduleId === activeModule.id
       ? activeModule.panelMaterialOverrides?.[selectedPanel.localId]
       : undefined;
 
@@ -266,121 +270,134 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          {modules.map((m) => {
-            const isActive = m.id === activeModule.id;
-            const customCount = Object.keys(
-              m.panelMaterialOverrides ?? {},
-            ).length;
-            return (
-              <div
-                key={m.id}
-                onClick={() => onSelectModule(m.id)}
-                className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
-                  isActive
-                    ? 'border-blue-600 bg-blue-50/70'
-                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className={`flex h-6 w-7 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold ${
-                      isActive
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    {m.code}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-slate-900">
-                      {m.label}
-                    </div>
-                    <div className="font-mono text-[10px] text-slate-500 tabular-nums">
-                      {m.config.width}×{m.config.height}×{m.config.depth} · X=
-                      {m.offsetX}
-                      {customCount > 0 ? ` · ${customCount} tấm đổi ván` : ''}
+        {modules.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center space-y-2">
+            <p className="text-xs font-semibold text-slate-800">
+              Môi trường trống · Chưa có module tủ
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Thêm module chuẩn từ Thư viện hoặc tự dựng Khối tùy chỉnh / Khung trống để bắt đầu thiết kế đơn hàng.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {modules.map((m) => {
+              const isActive = m.id === activeModule?.id;
+              const customCount = Object.keys(
+                m.panelMaterialOverrides ?? {},
+              ).length;
+              return (
+                <div
+                  key={m.id}
+                  onClick={() => onSelectModule(m.id)}
+                  className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+                    isActive
+                      ? 'border-blue-600 bg-blue-50/70'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`flex h-6 w-7 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold ${
+                        isActive
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {m.code}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-slate-900">
+                        {m.label}
+                      </div>
+                      <div className="font-mono text-[10px] text-slate-500 tabular-nums">
+                        {m.config.width}×{m.config.height}×{m.config.depth} · X=
+                        {m.offsetX}
+                        {customCount > 0 ? ` · ${customCount} tấm đổi ván` : ''}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div
-                  className="flex items-center gap-0.5 shrink-0"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    title="Chỉnh sửa chuyên sâu khối này"
-                    onClick={() => {
-                      onSelectModule(m.id);
-                      onOpenDeepEditor();
-                    }}
-                    className="rounded p-1.5 text-slate-500 hover:bg-white hover:text-blue-700"
+                  <div
+                    className="flex items-center gap-0.5 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Nhân bản khối"
-                    onClick={() => onDuplicateModule(m.id)}
-                    className="rounded p-1.5 text-slate-500 hover:bg-white hover:text-slate-900"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Xóa khối"
-                    disabled={modules.length <= 1}
-                    onClick={() => onDeleteModule(m.id)}
-                    className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      title="Chỉnh sửa chuyên sâu khối này"
+                      onClick={() => {
+                        onSelectModule(m.id);
+                        onOpenDeepEditor();
+                      }}
+                      className="rounded p-1.5 text-slate-500 hover:bg-white hover:text-blue-700"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Nhân bản khối"
+                      onClick={() => onDuplicateModule(m.id)}
+                      className="rounded p-1.5 text-slate-500 hover:bg-white hover:text-slate-900"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Xóa khối"
+                      onClick={() => onDeleteModule(m.id)}
+                      className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Fast Assembly Alignment & OSNAP Row */}
-        <div className="grid grid-cols-3 gap-1.5">
-          <button
-            type="button"
-            onClick={onAutoPackLine}
-            title="Ghép khít toàn bộ dãy tủ liên hoàn"
-            className="flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5 text-slate-500" />
-            <span>Ghép khít</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAlignPanel}
-            title="Mở lệnh Align canh chỉnh theo khối chuẩn hoặc tường (Phím A)"
-            className="flex items-center justify-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/60 px-2 py-1.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100/70"
-          >
-            <AlignStartVertical className="h-3.5 w-3.5 text-indigo-600" />
-            <span>Align</span>
-          </button>
-          <button
-            type="button"
-            onClick={onTogglePointSnapMode}
-            title="Truy bắt điểm 2-chạm trên 3D (Phím S)"
-            className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-              pointSnapMode
-                ? 'bg-emerald-600 text-white'
-                : 'border border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-100/70'
-            }`}
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-            <span>Bắt điểm</span>
-          </button>
-        </div>
+        {modules.length > 0 && (
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={onAutoPackLine}
+              title="Ghép khít toàn bộ dãy tủ liên hoàn"
+              className="flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5 text-slate-500" />
+              <span>Ghép khít</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenAlignPanel}
+              title="Mở lệnh Align canh chỉnh theo khối chuẩn hoặc tường (Phím A)"
+              className="flex items-center justify-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/60 px-2 py-1.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100/70"
+            >
+              <AlignStartVertical className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Align</span>
+            </button>
+            <button
+              type="button"
+              onClick={onTogglePointSnapMode}
+              title="Truy bắt điểm 2-chạm trên 3D (Phím S)"
+              className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                pointSnapMode
+                  ? 'bg-emerald-600 text-white'
+                  : 'border border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-100/70'
+              }`}
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+              <span>Bắt điểm</span>
+            </button>
+          </div>
+        )}
       </section>
 
       {/* ================================================================= */}
       {/* 2. THAO TÁC NHANH KHỐI ĐANG CHỌN (QUICK INSPECTOR)                */}
       {/* ================================================================= */}
+      {activeModule && config && firstCol && (
       <section className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-slate-900">
@@ -712,10 +729,12 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
           </span>
         </button>
       </section>
+      )}
 
       {/* ================================================================= */}
       {/* 3. CHỌN CHI TIẾT TẤM — ĐỔI VẬT LIỆU RIÊNG & DÁN CẠNH THỦ CÔNG     */}
       {/* ================================================================= */}
+      {activeModule && config && (
       <section className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold text-slate-900">
@@ -902,6 +921,7 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
           </div>
         )}
       </section>
+      )}
 
       {/* ================================================================= */}
       {/* 4. MẶT BẰNG & TƯỜNG BAO (COLLAPSIBLE TO KEEP UI SIMPLE)           */}
