@@ -1,0 +1,2037 @@
+import React, {useMemo, useState} from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  Layers,
+  Pencil,
+  Plus,
+  Printer,
+  Trash2,
+  Wrench,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {JOINERY_CONNECTORS} from '../config/presets';
+import {
+  computeSystemBOM,
+  formatVnd,
+  generateBOMCSV,
+  generateLabelsCSV,
+} from '../engine/bom';
+import {
+  AuditIssue,
+  BuiltinJoineryConnectorType,
+  CabinetModule,
+  CustomConnectorDef,
+  JoineryConnectorType,
+  JoineryRules,
+  JoineryVisibility,
+  MachiningOp,
+  ManualJoineryOp,
+  NestingResult,
+  Panel,
+  ProjectDeclaration,
+} from '../types/cabinet';
+import {downloadTextFile} from './NestingTab';
+import {NumericInput} from './NumericInput';
+
+type JoinerySubTab = 'connectors' | 'labels' | 'bom';
+
+interface JoineryTabProps {
+  project: ProjectDeclaration;
+  onOpenProjectCatalog: () => void;
+  modules: CabinetModule[];
+  panels: Panel[];
+  ops: MachiningOp[];
+  joineryRules: JoineryRules;
+  onChangeJoineryRules: (next: JoineryRules) => void;
+  auditIssues: AuditIssue[];
+  nestingResult: NestingResult | null;
+  isComputing: boolean;
+  showJoinery3D: boolean;
+  onToggleJoinery3D: (val: boolean) => void;
+  xrayMode: boolean;
+  onToggleXray: (val: boolean) => void;
+  visibility: JoineryVisibility;
+  onChangeVisibility: (next: JoineryVisibility) => void;
+  selectedPanelId: string | null;
+  onSelectPanel: (panelId: string | null, moduleId?: string) => void;
+}
+
+const CONNECTOR_COLOR_SWATCHES = [
+  '#0891B2', // Cyan
+  '#7C3AED', // Violet
+  '#EA580C', // Orange
+  '#059669', // Emerald
+  '#DB2777', // Pink
+  '#2563EB', // Blue
+];
+
+function createEmptyConnectorDraft(existingCount: number): CustomConnectorDef {
+  const num = existingCount + 1;
+  return {
+    id: `custom_conn_${Date.now()}_${num}`,
+    code: `TC-${String(num).padStart(2, '0')}`,
+    label: `Liên kết tùy chọn #${num}`,
+    description: 'Khoan mặt + bắt hồi + chốt định vị',
+    colorHex: CONNECTOR_COLOR_SWATCHES[(num - 1) % CONNECTOR_COLOR_SWATCHES.length],
+    faceBoreEnabled: true,
+    faceBoreDia: 15,
+    faceBoreDepth: 13.5,
+    faceBoreSetback: 34,
+    faceBoreCount: 1,
+    faceBorePitch: 16,
+    sideBoreEnabled: true,
+    sideBoreDia: 8,
+    sideBoreDepth: 11,
+    dowelEnabled: true,
+    dowelDia: 8,
+    dowelDepth: 12,
+    dowelOffset: 32,
+    dowelSymmetric: false,
+    unitPriceVnd: 5500,
+  };
+}
+
+function describeCustomConnector(def: CustomConnectorDef): string {
+  const parts: string[] = [];
+  if (def.faceBoreEnabled) {
+    const countPrefix = def.faceBoreCount > 1 ? `${def.faceBoreCount}×` : '';
+    parts.push(
+      `Mặt ${countPrefix}Ø${def.faceBoreDia}×${def.faceBoreDepth}mm (lùi ${def.faceBoreSetback}mm)`,
+    );
+  }
+  if (def.sideBoreEnabled) {
+    parts.push(`Hồi Ø${def.sideBoreDia}×${def.sideBoreDepth}mm`);
+  }
+  if (def.dowelEnabled) {
+    parts.push(
+      `${def.dowelSymmetric ? '2 chốt' : '1 chốt'} Ø${def.dowelDia} cách ${def.dowelOffset}mm`,
+    );
+  }
+  return parts.length > 0 ? parts.join(' + ') : 'Chưa bật lỗ khoan';
+}
+
+/**
+ * Live 2D Cross-Section SVG Diagram of a Custom Joinery Connector
+ */
+function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
+  const accent = def.colorHex || '#0891B2';
+  const count = Math.max(1, Math.min(3, Math.round(def.faceBoreCount)));
+  const scale = 1.65; // px per mm
+  const sidePanelX = 24;
+  const sidePanelW = 28;
+  const horizStartX = sidePanelX + sidePanelW;
+  const horizY = 38;
+  const horizH = 28;
+
+  const boreCenters: number[] = [];
+  if (def.faceBoreEnabled) {
+    for (let i = 0; i < count; i++) {
+      const mmFromEdge = def.faceBoreSetback + i * def.faceBorePitch;
+      boreCenters.push(Math.min(256, horizStartX + mmFromEdge * scale));
+    }
+  }
+
+  return (
+    <div className="rounded-md border border-slate-200 bg-slate-50 p-2">
+      <div className="mb-1 flex items-center justify-between text-[10px] text-slate-500">
+        <span className="font-semibold text-slate-700">
+          Sơ đồ mặt cắt liên kết (tỉ lệ trực quan)
+        </span>
+        <span className="font-mono">{def.code}</span>
+      </div>
+      <svg
+        viewBox="0 0 280 96"
+        className="h-24 w-full rounded border border-slate-200 bg-white"
+      >
+        {/* Side / vertical receiving panel */}
+        <rect
+          x={sidePanelX}
+          y={8}
+          width={sidePanelW}
+          height={80}
+          fill="#E2E8F0"
+          stroke="#64748B"
+          strokeWidth={1.2}
+        />
+        <text
+          x={sidePanelX + sidePanelW / 2}
+          y={20}
+          textAnchor="middle"
+          fontSize="8"
+          fill="#475569"
+          fontWeight="600"
+        >
+          Hồi
+        </text>
+
+        {/* Horizontal / abutting panel */}
+        <rect
+          x={horizStartX}
+          y={horizY}
+          width={215}
+          height={horizH}
+          fill="#F8FAFC"
+          stroke="#475569"
+          strokeWidth={1.2}
+        />
+        <text
+          x={258}
+          y={horizY + 17}
+          textAnchor="end"
+          fontSize="8"
+          fill="#475569"
+          fontWeight="600"
+        >
+          Nóc / Đáy / Đợt
+        </text>
+
+        {/* Side bore & bolt */}
+        {def.sideBoreEnabled && (
+          <g>
+            <rect
+              x={sidePanelX + sidePanelW - Math.min(24, def.sideBoreDepth * 1.4)}
+              y={horizY + horizH / 2 - Math.max(3, Math.min(8, def.sideBoreDia * 0.45))}
+              width={Math.min(24, def.sideBoreDepth * 1.4)}
+              height={Math.max(6, Math.min(16, def.sideBoreDia * 0.9))}
+              fill="#F59E0B"
+              opacity={0.9}
+              rx={1}
+            />
+            {def.faceBoreEnabled && boreCenters.length > 0 && (
+              <line
+                x1={sidePanelX + sidePanelW}
+                y1={horizY + horizH / 2}
+                x2={boreCenters[0]}
+                y2={horizY + horizH / 2}
+                stroke="#D97706"
+                strokeWidth={2.2}
+                strokeDasharray="3 2"
+              />
+            )}
+          </g>
+        )}
+
+        {/* Face bores on horizontal panel */}
+        {boreCenters.map((cx, idx) => {
+          const r = Math.max(4.5, Math.min(11, def.faceBoreDia * 0.52));
+          const depthH = Math.max(6, Math.min(horizH - 3, def.faceBoreDepth * 1.35));
+          return (
+            <g key={idx}>
+              <rect
+                x={cx - r}
+                y={horizY + horizH - depthH}
+                width={r * 2}
+                height={depthH}
+                fill={accent}
+                opacity={0.85}
+                rx={1.5}
+              />
+              <circle
+                cx={cx}
+                cy={horizY + horizH / 2}
+                r={2}
+                fill="#FFFFFF"
+              />
+            </g>
+          );
+        })}
+
+        {/* Companion Dowel indicator */}
+        {def.dowelEnabled && (
+          <g>
+            <rect
+              x={sidePanelX + sidePanelW - 14}
+              y={horizY - 12}
+              width={32}
+              height={7}
+              fill="#2563EB"
+              opacity={0.85}
+              rx={2}
+            />
+            <text
+              x={sidePanelX + sidePanelW + 24}
+              y={horizY - 6}
+              fontSize="7.5"
+              fill="#1D4ED8"
+              fontWeight="600"
+            >
+              {def.dowelSymmetric ? '2×' : '1×'} Chốt Ø{def.dowelDia} (±
+              {def.dowelOffset}mm)
+            </text>
+          </g>
+        )}
+
+        {/* Setback dimension callout */}
+        {def.faceBoreEnabled && boreCenters.length > 0 && (
+          <g>
+            <line
+              x1={horizStartX}
+              y1={horizY + horizH + 14}
+              x2={boreCenters[0]}
+              y2={horizY + horizH + 14}
+              stroke="#0F172A"
+              strokeWidth={1}
+            />
+            <line
+              x1={horizStartX}
+              y1={horizY + horizH + 10}
+              x2={horizStartX}
+              y2={horizY + horizH + 18}
+              stroke="#0F172A"
+              strokeWidth={1}
+            />
+            <line
+              x1={boreCenters[0]}
+              y1={horizY + horizH + 10}
+              x2={boreCenters[0]}
+              y2={horizY + horizH + 18}
+              stroke="#0F172A"
+              strokeWidth={1}
+            />
+            <text
+              x={(horizStartX + boreCenters[0]) / 2}
+              y={horizY + horizH + 25}
+              textAnchor="middle"
+              fontSize="8"
+              fontFamily="monospace"
+              fill="#0F172A"
+              fontWeight="600"
+            >
+              {def.faceBoreSetback}mm
+            </text>
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * Deterministic crisp SVG barcode lines for CNC shop labels
+ */
+function MiniBarcodeSvg({code}: {code: string}) {
+  const bars: {x: number; w: number}[] = [];
+  let cursor = 0;
+  for (let i = 0; i < code.length; i++) {
+    const ch = code.charCodeAt(i);
+    const w1 = (ch % 2) + 1;
+    const g1 = ((ch >> 1) % 2) + 1;
+    const w2 = ((ch >> 2) % 3) + 1;
+    bars.push({x: cursor, w: w1});
+    cursor += w1 + g1;
+    bars.push({x: cursor, w: w2});
+    cursor += w2 + 1.5;
+  }
+  const totalW = Math.max(40, cursor);
+  return (
+    <svg
+      viewBox={`0 0 ${totalW} 14`}
+      className="h-3.5 w-24 shrink-0"
+      aria-hidden="true"
+    >
+      {bars.map((b, i) => (
+        <rect key={i} x={b.x} y={0} width={b.w} height={14} fill="#0F172A" />
+      ))}
+    </svg>
+  );
+}
+
+export const JoineryTab: React.FC<JoineryTabProps> = ({
+  project,
+  onOpenProjectCatalog,
+  modules,
+  panels,
+  ops,
+  joineryRules,
+  onChangeJoineryRules,
+  auditIssues,
+  nestingResult,
+  isComputing,
+  showJoinery3D,
+  onToggleJoinery3D,
+  xrayMode,
+  onToggleXray,
+  visibility,
+  onChangeVisibility,
+  selectedPanelId,
+  onSelectPanel,
+}) => {
+  const [subTab, setSubTab] = useState<JoinerySubTab>('connectors');
+  const [labelPrefix, setLabelPrefix] = useState('WC-');
+  const [labelSize, setLabelSize] = useState<'70x40' | '60x40' | '50x30'>('70x40');
+  const [labelModuleFilter, setLabelModuleFilter] = useState<string>('all');
+
+  // Custom connector builder form state
+  const [editingConnector, setEditingConnector] =
+    useState<CustomConnectorDef | null>(null);
+  const [isNewConnector, setIsNewConnector] = useState(false);
+
+  // Manual per-panel custom drill hole form state
+  const [manualLabel, setManualLabel] = useState('Lỗ tùy chọn Ø8');
+  const [manualX, setManualX] = useState(100);
+  const [manualY, setManualY] = useState(100);
+  const [manualDia, setManualDia] = useState(8);
+  const [manualDepth, setManualDepth] = useState(12);
+  const [showAddManualHole, setShowAddManualHole] = useState(false);
+
+  const customConnectors = joineryRules.customConnectors ?? [];
+  const manualOps = joineryRules.manualOps ?? [];
+
+  const sheetIndexByPanelId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (nestingResult) {
+      for (const s of nestingResult.sheets) {
+        for (const pl of s.placements) {
+          map.set(pl.panelId, s.sheetIndex);
+        }
+      }
+    }
+    return map;
+  }, [nestingResult]);
+
+  const bom = useMemo(
+    () =>
+      computeSystemBOM(
+        modules,
+        panels,
+        ops,
+        nestingResult,
+        project,
+        customConnectors,
+      ),
+    [modules, panels, ops, nestingResult, project, customConnectors],
+  );
+
+  const counts = useMemo(() => {
+    let cam = 0;
+    let dowel = 0;
+    let hinge = 0;
+    let groove = 0;
+    let slide = 0;
+    let other = 0;
+    for (const op of ops) {
+      if (op.kind === 'cam_housing' || op.kind === 'cam_bolt') cam++;
+      else if (op.kind === 'dowel') dowel++;
+      else if (op.kind === 'hinge_cup' || op.kind === 'hinge_plate') hinge++;
+      else if (op.kind === 'back_groove') groove++;
+      else if (op.kind === 'slide_hole') slide++;
+      else other++;
+    }
+    return {cam, dowel, hinge, groove, slide, other};
+  }, [ops]);
+
+  const errorCount = auditIssues.filter((i) => i.severity === 'error').length;
+  const warnCount = auditIssues.filter((i) => i.severity === 'warning').length;
+
+  const selectedPanel = panels.find((p) => p.id === selectedPanelId) ?? null;
+  const selectedPanelOps = useMemo(
+    () => (selectedPanelId ? ops.filter((o) => o.panelId === selectedPanelId) : []),
+    [ops, selectedPanelId],
+  );
+
+  const selectedPanelManualOps = useMemo(() => {
+    if (!selectedPanel) return [];
+    return manualOps.filter(
+      (m) =>
+        m.moduleId === selectedPanel.moduleId &&
+        m.panelLocalId === selectedPanel.localId,
+    );
+  }, [manualOps, selectedPanel]);
+
+  const filteredLabelPanels = useMemo(
+    () =>
+      labelModuleFilter === 'all'
+        ? panels
+        : panels.filter((p) => p.moduleId === labelModuleFilter),
+    [panels, labelModuleFilter],
+  );
+
+  // Safe spec resolution for both built-in and custom connectors
+  const activeCarcassSpec = useMemo(() => {
+    const builtin =
+      JOINERY_CONNECTORS[
+        joineryRules.carcassConnector as BuiltinJoineryConnectorType
+      ];
+    if (builtin) return builtin.spec;
+    const custom = customConnectors.find(
+      (c) => c.id === joineryRules.carcassConnector,
+    );
+    if (custom) {
+      return `${custom.code} · ${describeCustomConnector(custom)}`;
+    }
+    return 'Liên kết tùy chọn';
+  }, [joineryRules.carcassConnector, customConnectors]);
+
+  const handleOpenCreateConnector = () => {
+    setEditingConnector(createEmptyConnectorDraft(customConnectors.length));
+    setIsNewConnector(true);
+  };
+
+  const handleOpenEditConnector = (def: CustomConnectorDef) => {
+    setEditingConnector({...def});
+    setIsNewConnector(false);
+  };
+
+  const handleDuplicateConnector = (def: CustomConnectorDef) => {
+    const num = customConnectors.length + 1;
+    const copy: CustomConnectorDef = {
+      ...def,
+      id: `custom_conn_${Date.now()}_${num}`,
+      code: `TC-${String(num).padStart(2, '0')}`,
+      label: `${def.label} (bản sao)`,
+    };
+    onChangeJoineryRules({
+      ...joineryRules,
+      customConnectors: [...customConnectors, copy],
+    });
+  };
+
+  const handleDeleteConnector = (id: string) => {
+    const remaining = customConnectors.filter((c) => c.id !== id);
+    onChangeJoineryRules({
+      ...joineryRules,
+      customConnectors: remaining,
+      carcassConnector:
+        joineryRules.carcassConnector === id
+          ? 'cam_dowel'
+          : joineryRules.carcassConnector,
+      shelfConnector:
+        joineryRules.shelfConnector === id
+          ? 'shelf_pin'
+          : joineryRules.shelfConnector,
+      drawerConnector:
+        joineryRules.drawerConnector === id
+          ? 'cam_dowel'
+          : joineryRules.drawerConnector,
+    });
+    if (editingConnector?.id === id) {
+      setEditingConnector(null);
+    }
+  };
+
+  const handleSaveConnector = (applyToCarcass = false) => {
+    if (!editingConnector) return;
+    const trimmedLabel = editingConnector.label.trim() || 'Liên kết tùy chọn';
+    const trimmedCode = editingConnector.code.trim() || 'TC-01';
+    const sanitized: CustomConnectorDef = {
+      ...editingConnector,
+      label: trimmedLabel,
+      code: trimmedCode,
+      faceBoreCount: Math.max(1, Math.min(3, Math.round(editingConnector.faceBoreCount))),
+    };
+    const nextList = isNewConnector
+      ? [...customConnectors, sanitized]
+      : customConnectors.map((c) => (c.id === sanitized.id ? sanitized : c));
+
+    onChangeJoineryRules({
+      ...joineryRules,
+      customConnectors: nextList,
+      carcassConnector: applyToCarcass
+        ? sanitized.id
+        : joineryRules.carcassConnector,
+    });
+    if (applyToCarcass) {
+      onToggleJoinery3D(true);
+    }
+    setEditingConnector(null);
+    setIsNewConnector(false);
+  };
+
+  const handleAddManualHole = () => {
+    if (!selectedPanel) return;
+    const newOp: ManualJoineryOp = {
+      id: `man_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      moduleId: selectedPanel.moduleId,
+      panelLocalId: selectedPanel.localId,
+      label: manualLabel.trim() || `Lỗ Ø${manualDia}`,
+      x: Math.max(5, Math.min(selectedPanel.cutLength - 5, manualX)),
+      y: Math.max(5, Math.min(selectedPanel.cutWidth - 5, manualY)),
+      diameter: manualDia,
+      depth: Math.min(selectedPanel.thickness, manualDepth),
+      colorHex: '#0891B2',
+    };
+    onChangeJoineryRules({
+      ...joineryRules,
+      manualOps: [...manualOps, newOp],
+    });
+    onToggleJoinery3D(true);
+  };
+
+  const handleDeleteManualHole = (id: string) => {
+    onChangeJoineryRules({
+      ...joineryRules,
+      manualOps: manualOps.filter((m) => m.id !== id),
+    });
+  };
+
+  const handleDownloadPrintableLabelsHTML = () => {
+    const [lw, lh] = labelSize.split('x');
+    const cardsHtml = filteredLabelPanels
+      .map((p) => {
+        const sheetNo = sheetIndexByPanelId.get(p.id) ?? 1;
+        const eb = p.edgeBanding;
+        return `
+        <div class="lbl">
+          <div class="row top">
+            <strong>${labelPrefix}${p.code}</strong>
+            <span>Sheet #${sheetNo} · ${p.thickness}mm</span>
+          </div>
+          <div class="name">${p.name} (${p.moduleLabel})</div>
+          <div class="mat">${p.materialLabel} · ${p.hasGrain ? 'Vân dọc' : 'Tự do'}</div>
+          <div class="dims">
+            <span>TP: <b>${p.finishedLength}×${p.finishedWidth}</b></span>
+            <span>Cắt: <b>${p.cutLength}×${p.cutWidth}</b></span>
+          </div>
+          <div class="edges">
+            T:${eb.top || '-'} · D:${eb.bottom || '-'} · Tr:${eb.left || '-'} · Ph:${eb.right || '-'}
+          </div>
+        </div>`;
+      })
+      .join('\n');
+
+    const html = `<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>Tem nhãn CNC - WoodCAM Studio</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 12px; color: #0f172a; }
+  .toolbar { margin-bottom: 12px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lbl { width: ${lw}mm; height: ${lh}mm; border: 1px solid #334155; padding: 3mm; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; font-size: 9pt; page-break-inside: avoid; }
+  .row.top { display: flex; justify-content: space-between; border-bottom: 1px solid #cbd5e1; padding-bottom: 1mm; }
+  .name { font-weight: 600; font-size: 8.5pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mat { font-size: 7.5pt; color: #475569; }
+  .dims { display: flex; justify-content: space-between; font-family: monospace; font-size: 8.5pt; }
+  .edges { font-family: monospace; font-size: 7.5pt; border-top: 1px dashed #cbd5e1; padding-top: 1mm; }
+  @media print { .toolbar { display: none; } body { margin: 0; } }
+</style>
+</head>
+<body>
+  <div class="toolbar"><button onclick="window.print()">In tem nhãn (${filteredLabelPanels.length} tem · ${labelSize}mm)</button></div>
+  <div class="grid">${cardsHtml}</div>
+</body>
+</html>`;
+
+    downloadTextFile(
+      `WoodCAM_TemNhan_${labelSize}mm.html`,
+      html,
+      'text/html',
+    );
+  };
+
+  const layerRows: {
+    key: keyof JoineryVisibility;
+    label: string;
+    count: number;
+    swatch: string;
+  }[] = [
+    {key: 'cam', label: 'Cam Ø15 & Ty cam', count: counts.cam, swatch: 'bg-amber-500'},
+    {key: 'dowel', label: 'Chốt gỗ Ø8', count: counts.dowel, swatch: 'bg-blue-600'},
+    {
+      key: 'other',
+      label: 'Rafix / Cabineo / Tùy chọn / Đỡ đợt',
+      count: counts.other,
+      swatch: 'bg-cyan-600',
+    },
+    {key: 'hinge', label: 'Bản lề Ø35 & Đế Ø5', count: counts.hinge, swatch: 'bg-rose-600'},
+    {key: 'groove', label: 'Rãnh hậu', count: counts.groove, swatch: 'bg-violet-600'},
+    {key: 'slide', label: 'Lỗ vít ray Ø5', count: counts.slide, swatch: 'bg-teal-600'},
+  ];
+
+  return (
+    <div className="flex flex-col">
+      {/* Compact Internal Segmented Switcher */}
+      <div className="sticky top-0 z-10 border-b border-slate-200 bg-white px-3 py-2.5">
+        <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1">
+          {(
+            [
+              {id: 'connectors', label: 'Liên kết & Lỗi'},
+              {id: 'labels', label: `Tem nhãn (${panels.length})`},
+              {id: 'bom', label: 'Vật tư BOM'},
+            ] as {id: JoinerySubTab; label: string}[]
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`rounded px-1.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                subTab === t.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* =================================================================== */}
+      {/* SUB-TAB 1: CẤU HÌNH LIÊN KẾT ABF / ONECLICK & LIÊN KẾT TÙY CHỌN     */}
+      {/* =================================================================== */}
+      {subTab === 'connectors' && (
+        <div className="divide-y divide-slate-200">
+          {/* ABF / OneClick Connector Selector */}
+          <section className="space-y-3 p-4">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-xs font-semibold text-slate-900">
+                Hệ liên kết chuẩn ABF / OneClick
+              </h2>
+              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                {ops.length} điểm CNC
+              </span>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                Liên kết khung thùng (Nóc, Đáy, Giằng, Vách)
+              </label>
+              <select
+                value={joineryRules.carcassConnector}
+                onChange={(e) =>
+                  onChangeJoineryRules({
+                    ...joineryRules,
+                    carcassConnector: e.target.value as JoineryConnectorType,
+                  })
+                }
+                className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <optgroup label="Liên kết tiêu chuẩn (ABF / OneClick)">
+                  {Object.values(JOINERY_CONNECTORS).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label} ({c.softwareRef})
+                    </option>
+                  ))}
+                </optgroup>
+                {customConnectors.length > 0 && (
+                  <optgroup label="Liên kết tùy chọn của bạn">
+                    {customConnectors.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        [{c.code}] {c.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-500">
+                {activeCarcassSpec}
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                Liên kết đợt ngang
+              </label>
+              <select
+                value={joineryRules.shelfConnector}
+                onChange={(e) =>
+                  onChangeJoineryRules({
+                    ...joineryRules,
+                    shelfConnector: e.target.value as JoineryRules['shelfConnector'],
+                  })
+                }
+                className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="shelf_pin">
+                  Chốt đỡ đợt di động Ø5 (Hệ 32mm · Chỉnh độ cao)
+                </option>
+                <optgroup label="Đợt cố định — Chuẩn ABF / OneClick">
+                  {Object.values(JOINERY_CONNECTORS).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Đợt cố định: {c.label}
+                    </option>
+                  ))}
+                </optgroup>
+                {customConnectors.length > 0 && (
+                  <optgroup label="Đợt cố định — Liên kết tùy chọn">
+                    {customConnectors.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        Đợt cố định: [{c.code}] {c.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  Lùi mép đầu (mm)
+                </label>
+                <NumericInput
+                  value={joineryRules.edgeSetback}
+                  min={25}
+                  max={120}
+                  step={5}
+                  onChange={(v) =>
+                    onChangeJoineryRules({
+                      ...joineryRules,
+                      edgeSetback: v,
+                    })
+                  }
+                  className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  Bước chia tối đa (mm)
+                </label>
+                <NumericInput
+                  value={joineryRules.maxSpacing}
+                  min={120}
+                  max={500}
+                  step={20}
+                  onChange={(v) =>
+                    onChangeJoineryRules({
+                      ...joineryRules,
+                      maxSpacing: v,
+                    })
+                  }
+                  className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-center justify-between pt-0.5">
+              <span className="text-xs text-slate-700">
+                Đảo mặt khoan ốc cam (giấu ốc bên dưới/trên)
+              </span>
+              <input
+                type="checkbox"
+                checked={joineryRules.flipCamFace}
+                onChange={(e) =>
+                  onChangeJoineryRules({
+                    ...joineryRules,
+                    flipCamFace: e.target.checked,
+                  })
+                }
+                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+            </label>
+          </section>
+
+          {/* =============================================================== */}
+          {/* MỤC TẠO LIÊN KẾT TÙY CHỌN (CUSTOM CONNECTOR BUILDER)            */}
+          {/* =============================================================== */}
+          <section className="space-y-3 bg-slate-50/50 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Wrench className="h-3.5 w-3.5 text-blue-600" />
+                <h2 className="text-xs font-semibold text-slate-900">
+                  Tạo liên kết tùy chọn ({customConnectors.length})
+                </h2>
+              </div>
+              {!editingConnector && (
+                <button
+                  type="button"
+                  onClick={handleOpenCreateConnector}
+                  className="flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Tạo mới</span>
+                </button>
+              )}
+            </div>
+
+            {/* Existing Custom Connectors List */}
+            {!editingConnector && (
+              <div className="space-y-2">
+                {customConnectors.length === 0 ? (
+                  <div className="rounded-md border border-dashed border-slate-300 bg-white p-3 text-center text-[11px] text-slate-500">
+                    Chưa có liên kết tự định nghĩa. Nhấn <strong>Tạo mới</strong>{' '}
+                    để tự khai báo đường kính mũi khoan, độ sâu, lùi mép và chốt
+                    đi kèm.
+                  </div>
+                ) : (
+                  customConnectors.map((def) => {
+                    const isCarcassActive =
+                      joineryRules.carcassConnector === def.id;
+                    const isShelfActive = joineryRules.shelfConnector === def.id;
+                    return (
+                      <div
+                        key={def.id}
+                        className={`rounded-lg border bg-white p-2.5 space-y-2 transition-colors ${
+                          isCarcassActive || isShelfActive
+                            ? 'border-blue-500 bg-blue-50/20'
+                            : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2 min-w-0">
+                            <span
+                              className="mt-1 h-3 w-3 shrink-0 rounded-full border border-black/15"
+                              style={{backgroundColor: def.colorHex}}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-[10px] font-bold text-slate-600">
+                                  {def.code}
+                                </span>
+                                <span className="truncate text-xs font-semibold text-slate-900">
+                                  {def.label}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[10px] leading-snug text-slate-500">
+                                {describeCustomConnector(def)}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                                Đơn giá BOM: {formatVnd(def.unitPriceVnd)}/bộ
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              title="Chỉnh sửa thông số liên kết"
+                              onClick={() => handleOpenEditConnector(def)}
+                              className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-blue-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Nhân bản liên kết"
+                              onClick={() => handleDuplicateConnector(def)}
+                              className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Xóa liên kết tùy chọn"
+                              onClick={() => handleDeleteConnector(def.id)}
+                              className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Quick Apply Row */}
+                        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onChangeJoineryRules({
+                                ...joineryRules,
+                                carcassConnector: def.id,
+                              });
+                              onToggleJoinery3D(true);
+                            }}
+                            className={`rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
+                              isCarcassActive
+                                ? 'bg-blue-600 text-white'
+                                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                            }`}
+                          >
+                            {isCarcassActive
+                              ? '✓ Đang dùng cho thùng'
+                              : 'Áp cho khung thùng'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onChangeJoineryRules({
+                                ...joineryRules,
+                                shelfConnector: def.id,
+                              });
+                              onToggleJoinery3D(true);
+                            }}
+                            className={`rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
+                              isShelfActive
+                                ? 'bg-blue-600 text-white'
+                                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                            }`}
+                          >
+                            {isShelfActive
+                              ? '✓ Đang dùng cho đợt'
+                              : 'Áp cho đợt cố định'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {/* Inline Custom Connector Editor Form */}
+            {editingConnector && (
+              <div className="space-y-3 rounded-lg border border-blue-300 bg-white p-3 shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="text-xs font-bold text-slate-900">
+                    {isNewConnector
+                      ? 'Tạo mới liên kết CNC'
+                      : `Chỉnh sửa: ${editingConnector.code}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingConnector(null)}
+                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Live Cross-Section SVG Diagram */}
+                <CustomConnectorDiagram def={editingConnector} />
+
+                {/* Identity & Color */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                      Mã hiệu
+                    </label>
+                    <input
+                      type="text"
+                      value={editingConnector.code}
+                      onChange={(e) =>
+                        setEditingConnector({
+                          ...editingConnector,
+                          code: e.target.value,
+                        })
+                      }
+                      className="h-7 w-full rounded border border-slate-200 px-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                      Tên liên kết
+                    </label>
+                    <input
+                      type="text"
+                      value={editingConnector.label}
+                      onChange={(e) =>
+                        setEditingConnector({
+                          ...editingConnector,
+                          label: e.target.value,
+                        })
+                      }
+                      className="h-7 w-full rounded border border-slate-200 px-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 items-end">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                      Màu hiển thị 3D
+                    </label>
+                    <div className="flex items-center gap-1.5 h-7">
+                      {CONNECTOR_COLOR_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() =>
+                            setEditingConnector({
+                              ...editingConnector,
+                              colorHex: hex,
+                            })
+                          }
+                          className={`h-5 w-5 rounded-full border-2 transition-transform ${
+                            editingConnector.colorHex === hex
+                              ? 'scale-110 border-slate-900'
+                              : 'border-white shadow-xs'
+                          }`}
+                          style={{backgroundColor: hex}}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                      Đơn giá BOM (VNĐ/bộ)
+                    </label>
+                    <NumericInput
+                      value={editingConnector.unitPriceVnd}
+                      min={0}
+                      max={200000}
+                      step={500}
+                      onChange={(v) =>
+                        setEditingConnector({
+                          ...editingConnector,
+                          unitPriceVnd: v,
+                        })
+                      }
+                      className="h-7 w-full rounded border border-slate-200 px-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* 1. Face Bore (Horizontal Panel) */}
+                <div className="rounded border border-slate-200 bg-slate-50/70 p-2 space-y-2">
+                  <label className="flex cursor-pointer items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-800">
+                      1. Lỗ khoan mặt tấm ngang (Nóc / Đáy / Đợt)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={editingConnector.faceBoreEnabled}
+                      onChange={(e) =>
+                        setEditingConnector({
+                          ...editingConnector,
+                          faceBoreEnabled: e.target.checked,
+                        })
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    />
+                  </label>
+
+                  {editingConnector.faceBoreEnabled && (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div>
+                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                          Đ.kính Ø (mm)
+                        </label>
+                        <NumericInput
+                          value={editingConnector.faceBoreDia}
+                          min={3}
+                          max={35}
+                          step={0.5}
+                          decimals={1}
+                          onChange={(v) =>
+                            setEditingConnector({
+                              ...editingConnector,
+                              faceBoreDia: v,
+                            })
+                          }
+                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                          Độ sâu Z (mm)
+                        </label>
+                        <NumericInput
+                          value={editingConnector.faceBoreDepth}
+                          min={2}
+                          max={25}
+                          step={0.5}
+                          decimals={1}
+                          onChange={(v) =>
+                            setEditingConnector({
+                              ...editingConnector,
+                              faceBoreDepth: v,
+                            })
+                          }
+                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                          Lùi mép (mm)
+                        </label>
+                        <NumericInput
+                          value={editingConnector.faceBoreSetback}
+                          min={8}
+                          max={80}
+                          step={1}
+                          decimals={1}
+                          onChange={(v) =>
+                            setEditingConnector({
+                              ...editingConnector,
+                              faceBoreSetback: v,
+                            })
+                          }
+                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                          Số lỗ (1–3)
+                        </label>
+                        <NumericInput
+                          value={editingConnector.faceBoreCount}
+                          min={1}
+                          max={3}
+                          step={1}
+                          onChange={(v) =>
+                            setEditingConnector({
+                              ...editingConnector,
+                              faceBoreCount: Math.round(v),
+                            })
+                          }
+                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        />
+                      </div>
+                      {editingConnector.faceBoreCount > 1 && (
+                        <div className="col-span-2">
+                          <label className="mb-0.5 block text-[10px] text-slate-500">
+                            Bước giữa các lỗ (mm)
+                          </label>
+                          <NumericInput
+                            value={editingConnector.faceBorePitch}
+                            min={8}
+                            max={64}
+                            step={1}
+                            decimals={1}
+                            onChange={(v) =>
+                              setEditingConnector({
+                                ...editingConnector,
+                                faceBorePitch: v,
+                              })
+                            }
+                            className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Side Bore (Vertical Panel) */}
+                <div className="rounded border border-slate-200 bg-slate-50/70 p-2 space-y-2">
+                  <label className="flex cursor-pointer items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-800">
+                      2. Lỗ khoan tấm hồi / vách đứng
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={editingConnector.sideBoreEnabled}
+                      onChange={(e) =>
+                        setEditingConnector({
+                          ...editingConnector,
+                          sideBoreEnabled: e.target.checked,
+                        })
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    />
+                  </label>
+
+                  {editingConnector.sideBoreEnabled && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                          Đường kính Ø (mm)
+                        </label>
+                        <NumericInput
+                          value={editingConnector.sideBoreDia}
+                          min={3}
+                          max={25}
+                          step={0.5}
+                          decimals={1}
+                          onChange={(v) =>
+                            setEditingConnector({
+                              ...editingConnector,
+                              sideBoreDia: v,
+                            })
+                          }
+                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                          Độ sâu Z (mm)
+                        </label>
+                        <NumericInput
+                          value={editingConnector.sideBoreDepth}
+                          min={4}
+                          max={25}
+                          step={0.5}
+                          decimals={1}
+                          onChange={(v) =>
+                            setEditingConnector({
+                              ...editingConnector,
+                              sideBoreDepth: v,
+                            })
+                          }
+                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Companion Wooden Dowels */}
+                <div className="rounded border border-slate-200 bg-slate-50/70 p-2 space-y-2">
+                  <label className="flex cursor-pointer items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-800">
+                      3. Chốt gỗ định vị đi kèm
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={editingConnector.dowelEnabled}
+                      onChange={(e) =>
+                        setEditingConnector({
+                          ...editingConnector,
+                          dowelEnabled: e.target.checked,
+                        })
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    />
+                  </label>
+
+                  {editingConnector.dowelEnabled && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <div>
+                          <label className="mb-0.5 block text-[10px] text-slate-500">
+                            Ø chốt (mm)
+                          </label>
+                          <NumericInput
+                            value={editingConnector.dowelDia}
+                            min={4}
+                            max={12}
+                            step={1}
+                            onChange={(v) =>
+                              setEditingConnector({
+                                ...editingConnector,
+                                dowelDia: v,
+                              })
+                            }
+                            className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-0.5 block text-[10px] text-slate-500">
+                            Sâu Z (mm)
+                          </label>
+                          <NumericInput
+                            value={editingConnector.dowelDepth}
+                            min={6}
+                            max={20}
+                            step={0.5}
+                            decimals={1}
+                            onChange={(v) =>
+                              setEditingConnector({
+                                ...editingConnector,
+                                dowelDepth: v,
+                              })
+                            }
+                            className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-0.5 block text-[10px] text-slate-500">
+                            Cách tâm (mm)
+                          </label>
+                          <NumericInput
+                            value={editingConnector.dowelOffset}
+                            min={16}
+                            max={96}
+                            step={4}
+                            onChange={(v) =>
+                              setEditingConnector({
+                                ...editingConnector,
+                                dowelOffset: v,
+                              })
+                            }
+                            className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          />
+                        </div>
+                      </div>
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={editingConnector.dowelSymmetric}
+                          onChange={(e) =>
+                            setEditingConnector({
+                              ...editingConnector,
+                              dowelSymmetric: e.target.checked,
+                            })
+                          }
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                        />
+                        <span>Khoan 2 chốt đối xứng 2 bên (±{editingConnector.dowelOffset}mm)</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                {/* Action buttons */}
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSaveConnector(false)}
+                    className="flex items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Lưu mẫu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveConnector(true)}
+                    className="flex items-center justify-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Lưu & Áp thùng</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 3D Visibility Layer Toggles */}
+          <section className="space-y-2.5 p-4">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleJoinery3D(!showJoinery3D)}
+                className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+                  showJoinery3D
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {showJoinery3D ? (
+                  <Eye className="h-3.5 w-3.5" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5" />
+                )}
+                <span>{showJoinery3D ? 'Hiện điểm khoan' : 'Ẩn điểm khoan'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleXray(!xrayMode)}
+                className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+                  xrayMode
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>{xrayMode ? 'Tắt xuyên thấu' : 'Soi xuyên thấu'}</span>
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {layerRows.map((row) => (
+                <label
+                  key={row.key}
+                  className="flex cursor-pointer items-center justify-between rounded border border-slate-200/80 bg-white px-2.5 py-1.5 hover:bg-slate-50"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`h-2.5 w-2.5 shrink-0 rounded-xs ${row.swatch}`} />
+                    <span className="truncate text-xs text-slate-800">
+                      {row.label}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-xs font-medium text-slate-600 tabular-nums">
+                      {row.count}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={visibility[row.key]}
+                      disabled={!showJoinery3D}
+                      onChange={() =>
+                        onChangeVisibility({
+                          ...visibility,
+                          [row.key]: !visibility[row.key],
+                        })
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 disabled:opacity-40"
+                    />
+                  </div>
+                </label>
+              ))}
+            </div>
+          </section>
+
+          {/* Automated CNC & Room Audit */}
+          <section className="space-y-2.5 p-4">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-xs font-semibold text-slate-900">
+                Kiểm tra lỗi toàn hệ
+              </h2>
+              <div className="text-[11px] tabular-nums">
+                {isComputing ? (
+                  <span className="text-slate-500">Đang kiểm tra...</span>
+                ) : (
+                  <>
+                    <span className={errorCount > 0 ? 'font-semibold text-red-600' : 'text-slate-600'}>
+                      {errorCount} lỗi
+                    </span>
+                    <span className="mx-1.5 text-slate-300">·</span>
+                    <span className={warnCount > 0 ? 'font-semibold text-amber-600' : 'text-slate-600'}>
+                      {warnCount} cảnh báo
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {auditIssues.length === 0 ? (
+              <div className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 p-2.5">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                <div className="text-[11px] leading-relaxed text-emerald-900">
+                  Đạt chuẩn sản xuất CNC & lắp đặt — không vượt khổ ván, không
+                  va chạm lỗ khoan hay chồng lấn module.
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {auditIssues.map((issue) => {
+                  const isErr = issue.severity === 'error';
+                  return (
+                    <button
+                      key={issue.id}
+                      type="button"
+                      onClick={() => {
+                        if (issue.panelId) {
+                          onSelectPanel(issue.panelId, issue.moduleId);
+                          onToggleXray(true);
+                        }
+                      }}
+                      className={`w-full rounded-md border p-2 text-left transition-colors ${
+                        isErr
+                          ? 'border-red-200 bg-red-50/50 hover:bg-red-50'
+                          : 'border-amber-200 bg-amber-50/50 hover:bg-amber-50'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {isErr ? (
+                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                        ) : (
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-900">
+                              {issue.title}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {issue.code}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-600">
+                            {issue.detail}
+                          </p>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Selected Panel Drill Table + Add Manual Custom Hole */}
+          {selectedPanel && (
+            <section className="space-y-2.5 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-slate-900">
+                    Tọa độ CNC: {selectedPanel.code} ({selectedPanel.name})
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-500">
+                    Phôi {selectedPanel.cutLength}×{selectedPanel.cutWidth}×
+                    {selectedPanel.thickness} mm
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddManualHole((v) => !v)}
+                    className="flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-100"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Thêm lỗ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectPanel(null)}
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                  >
+                    Đóng
+                  </button>
+                </div>
+              </div>
+
+              {showAddManualHole && (
+                <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50/40 p-2.5">
+                  <div className="text-[11px] font-semibold text-slate-800">
+                    Thêm lỗ khoan thủ công lên tấm {selectedPanel.code}
+                  </div>
+                  <input
+                    type="text"
+                    value={manualLabel}
+                    onChange={(e) => setManualLabel(e.target.value)}
+                    placeholder="Tên lỗ khoan..."
+                    className="h-7 w-full rounded border border-slate-200 bg-white px-2 text-xs"
+                  />
+                  <div className="grid grid-cols-4 gap-1.5">
+                    <div>
+                      <label className="block text-[9px] text-slate-500">X (mm)</label>
+                      <NumericInput
+                        value={manualX}
+                        min={5}
+                        max={Math.max(10, selectedPanel.cutLength - 5)}
+                        step={5}
+                        onChange={setManualX}
+                        className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[9px] text-slate-500">Y (mm)</label>
+                      <NumericInput
+                        value={manualY}
+                        min={5}
+                        max={Math.max(10, selectedPanel.cutWidth - 5)}
+                        step={5}
+                        onChange={setManualY}
+                        className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[9px] text-slate-500">Ø (mm)</label>
+                      <NumericInput
+                        value={manualDia}
+                        min={3}
+                        max={60}
+                        step={1}
+                        decimals={1}
+                        onChange={setManualDia}
+                        className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[9px] text-slate-500">Sâu Z</label>
+                      <NumericInput
+                        value={manualDepth}
+                        min={2}
+                        max={selectedPanel.thickness}
+                        step={1}
+                        decimals={1}
+                        onChange={setManualDepth}
+                        className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddManualHole}
+                    className="w-full rounded bg-blue-600 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                  >
+                    + Thêm lỗ khoan vào tấm này
+                  </button>
+                </div>
+              )}
+
+              {selectedPanelManualOps.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] font-semibold text-cyan-800">
+                    Lỗ thủ công đã thêm ({selectedPanelManualOps.length})
+                  </div>
+                  {selectedPanelManualOps.map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between rounded border border-cyan-200 bg-cyan-50/50 px-2 py-1 text-[11px]"
+                    >
+                      <span className="truncate font-medium text-slate-800">
+                        {m.label} ({m.x}, {m.y}) · Ø{m.diameter}×{m.depth}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteManualHole(m.id)}
+                        className="ml-2 text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="max-h-44 overflow-y-auto rounded border border-slate-200">
+                <table className="w-full border-collapse text-left text-[11px]">
+                  <thead className="sticky top-0 bg-slate-50 text-slate-600">
+                    <tr className="border-b border-slate-200">
+                      <th className="px-2 py-1 font-medium">Loại</th>
+                      <th className="px-2 py-1 text-right font-medium">X</th>
+                      <th className="px-2 py-1 text-right font-medium">Y</th>
+                      <th className="px-2 py-1 text-right font-medium">Ø</th>
+                      <th className="px-2 py-1 text-right font-medium">Z</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                    {selectedPanelOps.map((op) => (
+                      <tr key={op.id}>
+                        <td className="px-2 py-1 font-sans text-slate-700">
+                          {op.label}
+                        </td>
+                        <td className="px-2 py-1 text-right">{op.x.toFixed(1)}</td>
+                        <td className="px-2 py-1 text-right">{op.y.toFixed(1)}</td>
+                        <td className="px-2 py-1 text-right">{op.diameter}</td>
+                        <td className="px-2 py-1 text-right">{op.depth}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* SUB-TAB 2: QUẢN LÝ TEM NHÃN CNC (BARCODE + SƠ ĐỒ DÁN CẠNH)          */}
+      {/* =================================================================== */}
+      {subTab === 'labels' && (
+        <div className="divide-y divide-slate-200">
+          <section className="space-y-3 p-4">
+            <h2 className="text-xs font-semibold text-slate-900">
+              Cấu hình & In tem nhãn sản xuất
+            </h2>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  Tiền tố mã
+                </label>
+                <input
+                  type="text"
+                  value={labelPrefix}
+                  onChange={(e) => setLabelPrefix(e.target.value)}
+                  className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  Khổ tem
+                </label>
+                <select
+                  value={labelSize}
+                  onChange={(e) =>
+                    setLabelSize(e.target.value as '70x40' | '60x40' | '50x30')
+                  }
+                  className="h-8 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-xs text-slate-900"
+                >
+                  <option value="70x40">70×40 mm</option>
+                  <option value="60x40">60×40 mm</option>
+                  <option value="50x30">50×30 mm</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  Lọc Module
+                </label>
+                <select
+                  value={labelModuleFilter}
+                  onChange={(e) => setLabelModuleFilter(e.target.value)}
+                  className="h-8 w-full rounded border border-slate-200 bg-white px-1.5 text-xs text-slate-900"
+                >
+                  <option value="all">Tất cả ({panels.length})</option>
+                  {modules.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.code} · {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadPrintableLabelsHTML}
+                className="flex items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Xuất trang in tem</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadTextFile(
+                    `WoodCAM_TemNhan.csv`,
+                    generateLabelsCSV(
+                      filteredLabelPanels,
+                      labelPrefix,
+                      sheetIndexByPanelId,
+                    ),
+                    'text/csv',
+                  )
+                }
+                className="flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Tải CSV máy in</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Live Shop Label Preview Cards */}
+          <section className="space-y-2 p-4">
+            <div className="flex items-baseline justify-between text-[11px] text-slate-500">
+              <span>Xem trước {filteredLabelPanels.length} tem dán phôi</span>
+              <span className="font-mono">{labelSize} mm</span>
+            </div>
+
+            <div className="space-y-2">
+              {filteredLabelPanels.map((p) => {
+                const sheetNo = sheetIndexByPanelId.get(p.id) ?? 1;
+                const eb = p.edgeBanding;
+                const isSelected = p.id === selectedPanelId;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelectPanel(p.id, p.moduleId)}
+                    className={`w-full rounded-md border p-2.5 text-left transition-colors ${
+                      isSelected
+                        ? 'border-blue-600 bg-blue-50/60'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
+                      <span className="font-mono text-xs font-bold text-slate-900">
+                        {labelPrefix}
+                        {p.code}
+                      </span>
+                      <MiniBarcodeSvg code={`${labelPrefix}${p.code}`} />
+                    </div>
+
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-slate-800">
+                          {p.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {p.materialLabel} · Sheet #{sheetNo}
+                        </div>
+                      </div>
+
+                      {/* Mini 4-Edge Banding Diagram on Label */}
+                      <div
+                        className="flex h-9 w-12 shrink-0 items-center justify-center rounded-xs bg-slate-50 font-mono text-[9px] text-slate-600"
+                        style={{
+                          borderTop:
+                            eb.top > 0
+                              ? `3px solid ${eb.top >= 1.8 ? '#EA580C' : '#16A34A'}`
+                              : '1px dashed #CBD5E1',
+                          borderBottom:
+                            eb.bottom > 0
+                              ? `3px solid ${eb.bottom >= 1.8 ? '#EA580C' : '#16A34A'}`
+                              : '1px dashed #CBD5E1',
+                          borderLeft:
+                            eb.left > 0
+                              ? `3px solid ${eb.left >= 1.8 ? '#EA580C' : '#16A34A'}`
+                              : '1px dashed #CBD5E1',
+                          borderRight:
+                            eb.right > 0
+                              ? `3px solid ${eb.right >= 1.8 ? '#EA580C' : '#16A34A'}`
+                              : '1px dashed #CBD5E1',
+                        }}
+                        title={`Dán cạnh: T:${eb.top} D:${eb.bottom} Tr:${eb.left} Ph:${eb.right}`}
+                      >
+                        {p.hasGrain ? '↑Vân' : 'Tự do'}
+                      </div>
+                    </div>
+
+                    <div className="mt-1.5 flex items-center justify-between border-t border-slate-100 pt-1 font-mono text-[11px] tabular-nums">
+                      <span className="text-slate-500">
+                        TP: {p.finishedLength}×{p.finishedWidth}
+                      </span>
+                      <span className="font-semibold text-blue-700">
+                        Cắt: {p.cutLength}×{p.cutWidth} mm
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* SUB-TAB 3: THỐNG KÊ VẬT TƯ & PHỤ KIỆN TỔNG HỢP (BOM)                */}
+      {/* =================================================================== */}
+      {subTab === 'bom' && (
+        <div className="divide-y divide-slate-200">
+          {/* Headline KPI Strip & Project Estimate */}
+          <section className="space-y-3 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="truncate text-xs font-semibold text-slate-900">
+                  Dự toán vật tư ({modules.length} khối)
+                </h2>
+                <p className="truncate text-[11px] text-slate-500">
+                  {project.orderCode} · {project.projectName}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenProjectCatalog}
+                  className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                >
+                  Đơn giá
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      `WoodCAM_ThongKeVatTu_BOM.csv`,
+                      generateBOMCSV(bom, project),
+                      'text/csv',
+                    )
+                  }
+                  className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>CSV</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2.5 flex items-baseline justify-between">
+              <span className="text-xs font-medium text-slate-700">
+                Tổng ước tính vật tư + phụ kiện
+              </span>
+              <span className="font-mono text-sm font-bold text-blue-800 tabular-nums">
+                {formatVnd(bom.totalCostVnd)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 divide-x divide-slate-200 rounded-md border border-slate-200 bg-slate-50/70 py-2 text-center">
+              <div className="px-1">
+                <div className="text-[11px] text-slate-500">Ván 1220×2440</div>
+                <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                  {bom.totalSheets} tấm
+                </div>
+              </div>
+              <div className="px-1">
+                <div className="text-[11px] text-slate-500">Diện tích ròng</div>
+                <div className="font-mono text-sm font-semibold text-blue-700 tabular-nums">
+                  {bom.totalNetAreaM2} m²
+                </div>
+              </div>
+              <div className="px-1">
+                <div className="text-[11px] text-slate-500">Chỉ dán cạnh</div>
+                <div className="font-mono text-sm font-semibold text-emerald-700 tabular-nums">
+                  {bom.totalEdgeMeters} m
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 1. Ván công nghiệp */}
+          <section className="space-y-2 p-4">
+            <h3 className="text-xs font-semibold text-slate-900">
+              1. Ván công nghiệp
+            </h3>
+            <div className="rounded border border-slate-200">
+              <table className="w-full border-collapse text-left text-[11px]">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr className="border-b border-slate-200">
+                    <th className="px-2.5 py-1.5 font-medium">Vật liệu</th>
+                    <th className="px-2 py-1.5 text-right font-medium">SL</th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      Thành tiền
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {bom.boards.map((b) => (
+                    <tr key={b.materialKey}>
+                      <td className="px-2.5 py-1.5">
+                        <div className="font-medium text-slate-800">
+                          {b.materialLabel}
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {b.panelCount} tấm · {b.netAreaM2}m² · Hao hụt{' '}
+                          {b.wastePct}%
+                        </div>
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {b.sheetCount} tấm
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {formatVnd(b.subtotalVnd)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* 2. Chỉ dán cạnh */}
+          <section className="space-y-2 p-4">
+            <h3 className="text-xs font-semibold text-slate-900">
+              2. Chỉ nẹp dán cạnh (+10% hao hụt máy)
+            </h3>
+            <div className="rounded border border-slate-200">
+              <table className="w-full border-collapse text-left text-[11px]">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr className="border-b border-slate-200">
+                    <th className="px-2.5 py-1.5 font-medium">Loại chỉ</th>
+                    <th className="px-2 py-1.5 text-right font-medium">Dự trù</th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      Thành tiền
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                  {bom.edgeBands.map((e) => (
+                    <tr key={e.thickness}>
+                      <td className="px-2.5 py-1.5 font-sans font-medium text-slate-800">
+                        Chỉ PVC/Acrylic {e.thickness} mm
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-semibold text-emerald-700 whitespace-nowrap">
+                        {e.orderMeters} m
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right text-slate-700 whitespace-nowrap">
+                        {formatVnd(e.subtotalVnd)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* 3. Phụ kiện & Kim khí */}
+          <section className="space-y-2 p-4">
+            <h3 className="text-xs font-semibold text-slate-900">
+              3. Phụ kiện liên kết & Kim khí
+            </h3>
+            <div className="rounded border border-slate-200">
+              <table className="w-full border-collapse text-left text-[11px]">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr className="border-b border-slate-200">
+                    <th className="px-2.5 py-1.5 font-medium">Tên phụ kiện</th>
+                    <th className="px-2 py-1.5 text-right font-medium">SL</th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      Thành tiền
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {bom.hardware.map((h) => (
+                    <tr key={h.code}>
+                      <td className="px-2.5 py-1.5">
+                        <div className="font-medium text-slate-800">{h.name}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {h.brand} · {h.spec}
+                        </div>
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono font-semibold whitespace-nowrap tabular-nums text-slate-900">
+                        {h.quantity} {h.unit}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {formatVnd(h.subtotalVnd)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+};

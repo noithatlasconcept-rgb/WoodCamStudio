@@ -1,0 +1,6 @@
+{
+  "name": "WoodCAM Studio — Thiết kế & Sản xuất Nội thất 3D CAD/CAM",
+  "description": "Ứng dụng Web 3D CAD/CAM thiết kế tủ gỗ công nghiệp theo tham số (mm), tự động gắn liên kết cam/chốt/bản lề/rãnh hậu, xếp ván 2D MaxRects trên Web Worker và xuất G-code CNC có cầu giữ tấm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

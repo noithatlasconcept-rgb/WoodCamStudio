@@ -1,0 +1,998 @@
+import {
+  CabinetModule,
+  CustomConnectorDef,
+  JoineryConnectorType,
+  JoineryRules,
+  MachiningOp,
+  Panel,
+  Vec3,
+} from '../types/cabinet';
+import {rotateVectorY, transformLocalToRoomWorld} from './parametric';
+
+const CAM_HOUSING_DIA = 15;
+const CAM_HOUSING_DEPTH = 13.5;
+const CAM_SETBACK = 34;
+const RAFIX_DIA = 20;
+const RAFIX_DEPTH = 14.2;
+const RAFIX_SETBACK = 9.5;
+const CABINEO_DIA = 15;
+const CABINEO_DEPTH = 12.2;
+const CONFIRMAT_DIA = 7;
+const DOWEL_DIA = 8;
+const DOWEL_DEPTH = 12;
+const SYSTEM_32_OFFSET = 32;
+const HINGE_CUP_DIA = 35;
+const HINGE_CUP_DEPTH = 12.5;
+const HINGE_CUP_EDGE_DIST = 22.5;
+const HINGE_END_OFFSET = 100;
+const BACK_INSET = 16;
+const GROOVE_DEPTH = 8;
+
+function round1(v: number): number {
+  return Math.round(v * 10) / 10;
+}
+
+function localPanelToModulePos(
+  panel: Panel,
+  localU: number,
+  localV: number,
+  faceOffset: number,
+  customNormal?: Vec3,
+): Vec3 {
+  const {origin, uAxis, vAxis, nAxis} = panel.axisMap;
+  const n = customNormal ?? nAxis;
+  const du = localU - panel.cutLength / 2;
+  const dv = localV - panel.cutWidth / 2;
+  return {
+    x: origin.x + uAxis.x * du + vAxis.x * dv + n.x * faceOffset,
+    y: origin.y + uAxis.y * du + vAxis.y * dv + n.y * faceOffset,
+    z: origin.z + uAxis.z * du + vAxis.z * dv + n.z * faceOffset,
+  };
+}
+
+function getHingePositions(doorSpan: number): number[] {
+  const endOffset = Math.min(HINGE_END_OFFSET, Math.max(55, doorSpan * 0.18));
+  if (doorSpan <= 950) return [endOffset, doorSpan - endOffset];
+  if (doorSpan <= 1550) return [endOffset, doorSpan / 2, doorSpan - endOffset];
+  if (doorSpan <= 2050) {
+    const span = doorSpan - 2 * endOffset;
+    return [
+      endOffset,
+      endOffset + span / 3,
+      endOffset + (2 * span) / 3,
+      doorSpan - endOffset,
+    ];
+  }
+  const span = doorSpan - 2 * endOffset;
+  return [
+    endOffset,
+    endOffset + span / 4,
+    endOffset + span / 2,
+    endOffset + (3 * span) / 4,
+    doorSpan - endOffset,
+  ];
+}
+
+function computeConnectorPositions(
+  depthSpan: number,
+  edgeSetback: number,
+  maxSpacing: number,
+): number[] {
+  if (depthSpan < 110) return [depthSpan / 2];
+  const backOffset = Math.min(Math.max(edgeSetback, 32), depthSpan * 0.25);
+  const frontOffset = Math.min(Math.max(edgeSetback, 32), depthSpan * 0.25);
+  const innerSpan = depthSpan - backOffset - frontOffset;
+  if (innerSpan <= 40) return [depthSpan / 2];
+
+  const segments = Math.max(1, Math.ceil(innerSpan / Math.max(120, maxSpacing)));
+  const positions: number[] = [];
+  for (let i = 0; i <= segments; i++) {
+    positions.push(round1(backOffset + (innerSpan / segments) * i));
+  }
+  return positions;
+}
+
+/**
+ * Generates all CNC machining operations across all modules in the system
+ * following ABF / OneClick configurable joinery rules — fully supporting
+ * multi-column MelaminaPRO vertical dividers, slanted shelves, and flip-up doors.
+ */
+export function generateSystemJoineryOps(
+  modules: CabinetModule[],
+  panels: Panel[],
+  rules: JoineryRules,
+): MachiningOp[] {
+  const ops: MachiningOp[] = [];
+  let seq = 1;
+  const customConnectorMap = new Map<string, CustomConnectorDef>(
+    (rules.customConnectors ?? []).map((c) => [c.id, c]),
+  );
+
+  for (const mod of modules) {
+    const config = mod.config;
+    const modPanels = panels.filter((p) => p.moduleId === mod.id);
+    if (modPanels.length === 0) continue;
+
+    const panelByLocalId = new Map(modPanels.map((p) => [p.localId, p]));
+    const sideLeft = panelByLocalId.get('side_left');
+    const sideRight = panelByLocalId.get('side_right');
+    const bottomPanel = panelByLocalId.get('bottom');
+    const topPanel = panelByLocalId.get('top');
+    const T = config.boardThickness;
+    const backInset = config.backInset ?? BACK_INSET;
+    const grooveDepth = config.grooveDepth ?? GROOVE_DEPTH;
+    const grooveWidth = config.backThickness + 0.5;
+    const grooveCenterFromBack = backInset + config.backThickness / 2;
+
+    const pushOp = (
+      panel: Panel,
+      opData: Omit<
+        MachiningOp,
+        | 'id'
+        | 'panelId'
+        | 'moduleId'
+        | 'panelCode'
+        | 'localPos'
+        | 'localNormal'
+        | 'worldPos'
+        | 'worldNormal'
+      >,
+      localPos: Vec3,
+      localNormal: Vec3,
+    ) => {
+      const worldPos = transformLocalToRoomWorld(
+        localPos,
+        panel.moduleOriginWorld,
+        panel.moduleRotationYRad,
+      );
+      const worldNormal = rotateVectorY(localNormal, panel.moduleRotationYRad);
+      ops.push({
+        ...opData,
+        id: `op_${seq++}`,
+        panelId: panel.id,
+        moduleId: mod.id,
+        panelCode: panel.code,
+        localPos,
+        localNormal,
+        worldPos,
+        worldNormal,
+      });
+    };
+
+    // Helper: orient normal of a vertical wall panel (side_left, side_right, or divider) toward a target X
+    const wallNormalToward = (wall: Panel, targetX: number): Vec3 => {
+      const dir = targetX >= wall.localPosition.x ? 1 : -1;
+      return {x: dir, y: 0, z: 0};
+    };
+
+    // -------------------------------------------------------------------------
+    // 1. Horizontal Carcass & Column Shelf Connectors
+    // -------------------------------------------------------------------------
+    const horizontalPanels = modPanels.filter(
+      (p) =>
+        p.role === 'bottom' ||
+        p.role === 'top' ||
+        p.role === 'stretcher' ||
+        p.role === 'shelf' ||
+        p.role === 'slanted_shelf',
+    );
+
+    for (const hp of horizontalPanels) {
+      const leftWall =
+        (hp.leftBoundaryLocalId
+          ? panelByLocalId.get(hp.leftBoundaryLocalId)
+          : sideLeft) ?? sideLeft;
+      const rightWall =
+        (hp.rightBoundaryLocalId
+          ? panelByLocalId.get(hp.rightBoundaryLocalId)
+          : sideRight) ?? sideRight;
+
+      const isStructuralShelf =
+        hp.localId.includes('divider_drawer_zone') ||
+        hp.localId.includes('loft_shelf') ||
+        hp.localId.includes('niche_');
+
+      const isAdjustableShelf =
+        (hp.role === 'shelf' || hp.role === 'slanted_shelf') &&
+        !isStructuralShelf &&
+        rules.shelfConnector === 'shelf_pin';
+
+      const connector: JoineryConnectorType | 'shelf_pin' =
+        (hp.role === 'shelf' || hp.role === 'slanted_shelf') && !isStructuralShelf
+          ? rules.shelfConnector
+          : rules.carcassConnector;
+
+      const vPositions = computeConnectorPositions(
+        hp.cutWidth,
+        rules.edgeSetback,
+        rules.maxSpacing,
+      );
+
+      if (isAdjustableShelf) {
+        const pinVs =
+          vPositions.length >= 2
+            ? [vPositions[0], vPositions[vPositions.length - 1]]
+            : vPositions;
+        const halfLevels = Math.floor(rules.shelfPinLevels / 2);
+
+        for (const sidePanel of [leftWall, rightWall]) {
+          if (!sidePanel) continue;
+          const nVec = wallNormalToward(sidePanel, hp.localPosition.x);
+          const baseSideU =
+            hp.localPosition.y -
+            T / 2 -
+            (sidePanel.localPosition.y - sidePanel.cutLength / 2);
+
+          for (const vPos of pinVs) {
+            const modZ = hp.localPosition.z + (vPos - hp.cutWidth / 2);
+            const sideV =
+              modZ - (sidePanel.localPosition.z - sidePanel.cutWidth / 2);
+
+            for (let lvl = -halfLevels; lvl <= halfLevels; lvl++) {
+              const sideU = round1(baseSideU + lvl * SYSTEM_32_OFFSET);
+              if (
+                sideU >= 16 &&
+                sideU <= sidePanel.cutLength - 16 &&
+                sideV >= 16 &&
+                sideV <= sidePanel.cutWidth - 16
+              ) {
+                const lPos = localPanelToModulePos(
+                  sidePanel,
+                  sideU,
+                  sideV,
+                  T / 2 + 0.3,
+                  nVec,
+                );
+                pushOp(
+                  sidePanel,
+                  {
+                    kind: 'shelf_pin',
+                    label: 'Chốt đỡ đợt Ø5',
+                    face: 'front',
+                    x: sideU,
+                    y: round1(sideV),
+                    diameter: 5,
+                    depth: 9,
+                  },
+                  lPos,
+                  nVec,
+                );
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      const faceSign = rules.flipCamFace ? -1 : 1;
+      const hpNormal: Vec3 = {
+        x: hp.axisMap.nAxis.x * faceSign,
+        y: hp.axisMap.nAxis.y * faceSign,
+        z: hp.axisMap.nAxis.z * faceSign,
+      };
+
+      const ends = [
+        {isLeft: true, sidePanel: leftWall},
+        {isLeft: false, sidePanel: rightWall},
+      ];
+
+      for (const {isLeft, sidePanel} of ends) {
+        const nVec = sidePanel
+          ? wallNormalToward(sidePanel, hp.localPosition.x)
+          : {x: 1, y: 0, z: 0};
+
+        for (const vPos of vPositions) {
+          const dowelDir = vPos < hp.cutWidth / 2 ? 1 : -1;
+
+          const sideLocalU = sidePanel
+            ? hp.localPosition.y -
+              (sidePanel.localPosition.y - sidePanel.cutLength / 2)
+            : 0;
+          const modZ = hp.localPosition.z + (vPos - hp.cutWidth / 2);
+          const sideLocalV = sidePanel
+            ? modZ - (sidePanel.localPosition.z - sidePanel.cutWidth / 2)
+            : 0;
+          const sideValid =
+            sidePanel !== undefined &&
+            sideLocalU >= 6 &&
+            sideLocalU <= sidePanel.cutLength - 6 &&
+            sideLocalV >= 6 &&
+            sideLocalV <= sidePanel.cutWidth - 6;
+
+          if (connector === 'cam_dowel') {
+            const uCam = isLeft ? CAM_SETBACK : hp.cutLength - CAM_SETBACK;
+            pushOp(
+              hp,
+              {
+                kind: 'cam_housing',
+                label: 'Lỗ cam Ø15',
+                face: 'front',
+                x: round1(uCam),
+                y: round1(vPos),
+                diameter: CAM_HOUSING_DIA,
+                depth: CAM_HOUSING_DEPTH,
+              },
+              localPanelToModulePos(hp, uCam, vPos, T / 2 + 0.3, hpNormal),
+              hpNormal,
+            );
+
+            if (sideValid && sidePanel) {
+              pushOp(
+                sidePanel,
+                {
+                  kind: 'cam_bolt',
+                  label: 'Lỗ ty cam Ø8',
+                  face: 'front',
+                  x: round1(sideLocalU),
+                  y: round1(sideLocalV),
+                  diameter: DOWEL_DIA,
+                  depth: DOWEL_DEPTH,
+                },
+                localPanelToModulePos(
+                  sidePanel,
+                  sideLocalU,
+                  sideLocalV,
+                  T / 2 + 0.3,
+                  nVec,
+                ),
+                nVec,
+              );
+
+              const sideDowelV = sideLocalV + dowelDir * SYSTEM_32_OFFSET;
+              if (
+                hp.cutWidth >= 90 &&
+                sideDowelV >= 14 &&
+                sideDowelV <= sidePanel.cutWidth - 14
+              ) {
+                pushOp(
+                  sidePanel,
+                  {
+                    kind: 'dowel',
+                    label: 'Chốt gỗ Ø8',
+                    face: 'front',
+                    x: round1(sideLocalU),
+                    y: round1(sideDowelV),
+                    diameter: DOWEL_DIA,
+                    depth: DOWEL_DEPTH,
+                  },
+                  localPanelToModulePos(
+                    sidePanel,
+                    sideLocalU,
+                    sideDowelV,
+                    T / 2 + 0.3,
+                    nVec,
+                  ),
+                  nVec,
+                );
+              }
+            }
+          } else if (connector === 'rafix') {
+            const uRafix = isLeft ? RAFIX_SETBACK : hp.cutLength - RAFIX_SETBACK;
+            pushOp(
+              hp,
+              {
+                kind: 'rafix_housing',
+                label: 'Cam Rafix Ø20',
+                face: 'front',
+                x: round1(uRafix),
+                y: round1(vPos),
+                diameter: RAFIX_DIA,
+                depth: RAFIX_DEPTH,
+              },
+              localPanelToModulePos(hp, uRafix, vPos, T / 2 + 0.3, hpNormal),
+              hpNormal,
+            );
+
+            if (sideValid && sidePanel) {
+              pushOp(
+                sidePanel,
+                {
+                  kind: 'cam_bolt',
+                  label: 'Ty Rafix Ø5',
+                  face: 'front',
+                  x: round1(sideLocalU),
+                  y: round1(sideLocalV),
+                  diameter: 5,
+                  depth: 11,
+                },
+                localPanelToModulePos(
+                  sidePanel,
+                  sideLocalU,
+                  sideLocalV,
+                  T / 2 + 0.3,
+                  nVec,
+                ),
+                nVec,
+              );
+            }
+          } else if (connector === 'cabineo') {
+            for (const offset of [11.5, 21.5, 31.5]) {
+              const uCab = isLeft ? offset : hp.cutLength - offset;
+              pushOp(
+                hp,
+                {
+                  kind: 'cabineo_slot',
+                  label: 'Khớp Cabineo Ø15',
+                  face: 'front',
+                  x: round1(uCab),
+                  y: round1(vPos),
+                  diameter: CABINEO_DIA,
+                  depth: CABINEO_DEPTH,
+                },
+                localPanelToModulePos(hp, uCab, vPos, T / 2 + 0.3, hpNormal),
+                hpNormal,
+              );
+            }
+            if (sideValid && sidePanel) {
+              pushOp(
+                sidePanel,
+                {
+                  kind: 'cam_bolt',
+                  label: 'Lỗ vít Cabineo Ø5',
+                  face: 'front',
+                  x: round1(sideLocalU),
+                  y: round1(sideLocalV),
+                  diameter: 5,
+                  depth: 11,
+                },
+                localPanelToModulePos(
+                  sidePanel,
+                  sideLocalU,
+                  sideLocalV,
+                  T / 2 + 0.3,
+                  nVec,
+                ),
+                nVec,
+              );
+            }
+          } else if (connector === 'confirmat') {
+            if (sideValid && sidePanel) {
+              pushOp(
+                sidePanel,
+                {
+                  kind: 'confirmat_hole',
+                  label: 'Vít Confirmat Ø7',
+                  face: 'front',
+                  x: round1(sideLocalU),
+                  y: round1(sideLocalV),
+                  diameter: CONFIRMAT_DIA,
+                  depth: T - 1.5,
+                },
+                localPanelToModulePos(
+                  sidePanel,
+                  sideLocalU,
+                  sideLocalV,
+                  T / 2 + 0.3,
+                  nVec,
+                ),
+                nVec,
+              );
+
+              const sideDowelV = sideLocalV + dowelDir * SYSTEM_32_OFFSET;
+              if (
+                hp.cutWidth >= 90 &&
+                sideDowelV >= 14 &&
+                sideDowelV <= sidePanel.cutWidth - 14
+              ) {
+                pushOp(
+                  sidePanel,
+                  {
+                    kind: 'dowel',
+                    label: 'Chốt định vị Ø8',
+                    face: 'front',
+                    x: round1(sideLocalU),
+                    y: round1(sideDowelV),
+                    diameter: DOWEL_DIA,
+                    depth: DOWEL_DEPTH,
+                  },
+                  localPanelToModulePos(
+                    sidePanel,
+                    sideLocalU,
+                    sideDowelV,
+                    T / 2 + 0.3,
+                    nVec,
+                  ),
+                  nVec,
+                );
+              }
+            }
+          } else if (connector === 'double_dowel') {
+            if (sideValid && sidePanel) {
+              for (const dOff of [0, dowelDir * SYSTEM_32_OFFSET]) {
+                const dv = sideLocalV + dOff;
+                if (dv >= 14 && dv <= sidePanel.cutWidth - 14) {
+                  pushOp(
+                    sidePanel,
+                    {
+                      kind: 'dowel',
+                      label: 'Chốt gỗ đôi Ø8',
+                      face: 'front',
+                      x: round1(sideLocalU),
+                      y: round1(dv),
+                      diameter: DOWEL_DIA,
+                      depth: DOWEL_DEPTH,
+                    },
+                    localPanelToModulePos(
+                      sidePanel,
+                      sideLocalU,
+                      dv,
+                      T / 2 + 0.3,
+                      nVec,
+                    ),
+                    nVec,
+                  );
+                }
+              }
+            }
+          } else {
+            const customDef = customConnectorMap.get(connector);
+            if (customDef) {
+              if (customDef.faceBoreEnabled) {
+                const count = Math.max(1, Math.min(3, Math.round(customDef.faceBoreCount)));
+                for (let b = 0; b < count; b++) {
+                  const dist = customDef.faceBoreSetback + b * customDef.faceBorePitch;
+                  const uHole = isLeft ? dist : hp.cutLength - dist;
+                  if (uHole >= 5 && uHole <= hp.cutLength - 5) {
+                    pushOp(
+                      hp,
+                      {
+                        kind: 'custom_connector',
+                        label: `${customDef.code}: ${customDef.label} Ø${customDef.faceBoreDia}`,
+                        face: 'front',
+                        x: round1(uHole),
+                        y: round1(vPos),
+                        diameter: customDef.faceBoreDia,
+                        depth: Math.min(T - 1, customDef.faceBoreDepth),
+                        customConnectorId: customDef.id,
+                        customColorHex: customDef.colorHex,
+                      },
+                      localPanelToModulePos(hp, uHole, vPos, T / 2 + 0.3, hpNormal),
+                      hpNormal,
+                    );
+                  }
+                }
+              }
+
+              if (customDef.sideBoreEnabled && sideValid && sidePanel) {
+                pushOp(
+                  sidePanel,
+                  {
+                    kind: 'custom_connector',
+                    label: `${customDef.code} (Hồi) Ø${customDef.sideBoreDia}`,
+                    face: 'front',
+                    x: round1(sideLocalU),
+                    y: round1(sideLocalV),
+                    diameter: customDef.sideBoreDia,
+                    depth: Math.min(T - 1, customDef.sideBoreDepth),
+                    customConnectorId: customDef.id,
+                    customColorHex: customDef.colorHex,
+                  },
+                  localPanelToModulePos(
+                    sidePanel,
+                    sideLocalU,
+                    sideLocalV,
+                    T / 2 + 0.3,
+                    nVec,
+                  ),
+                  nVec,
+                );
+              }
+
+              if (customDef.dowelEnabled && sideValid && sidePanel) {
+                const offsets = customDef.dowelSymmetric
+                  ? [-customDef.dowelOffset, customDef.dowelOffset]
+                  : [dowelDir * customDef.dowelOffset];
+                for (const dOff of offsets) {
+                  const sideDowelV = sideLocalV + dOff;
+                  if (
+                    hp.cutWidth >= 80 &&
+                    sideDowelV >= 12 &&
+                    sideDowelV <= sidePanel.cutWidth - 12
+                  ) {
+                    pushOp(
+                      sidePanel,
+                      {
+                        kind: 'dowel',
+                        label: `Chốt ${customDef.code} Ø${customDef.dowelDia}`,
+                        face: 'front',
+                        x: round1(sideLocalU),
+                        y: round1(sideDowelV),
+                        diameter: customDef.dowelDia,
+                        depth: Math.min(T - 1, customDef.dowelDepth),
+                        customColorHex: customDef.colorHex,
+                      },
+                      localPanelToModulePos(
+                        sidePanel,
+                        sideLocalU,
+                        sideDowelV,
+                        T / 2 + 0.3,
+                        nVec,
+                      ),
+                      nVec,
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 1b. Vertical Divider Top & Bottom Connectors
+    // -------------------------------------------------------------------------
+    const dividers = modPanels.filter((p) => p.role === 'divider');
+    for (const div of dividers) {
+      const vPositions = computeConnectorPositions(
+        div.cutWidth,
+        rules.edgeSetback,
+        rules.maxSpacing,
+      );
+      const targets = [
+        {isBottom: true, target: bottomPanel},
+        {isBottom: false, target: topPanel},
+      ];
+
+      for (const {isBottom, target} of targets) {
+        for (const vPos of vPositions) {
+          const customDivDef = customConnectorMap.get(rules.carcassConnector);
+          if (customDivDef) {
+            if (customDivDef.faceBoreEnabled) {
+              const uHole = isBottom
+                ? customDivDef.faceBoreSetback
+                : div.cutLength - customDivDef.faceBoreSetback;
+              pushOp(
+                div,
+                {
+                  kind: 'custom_connector',
+                  label: `${customDivDef.code} vách Ø${customDivDef.faceBoreDia}`,
+                  face: 'front',
+                  x: round1(uHole),
+                  y: round1(vPos),
+                  diameter: customDivDef.faceBoreDia,
+                  depth: Math.min(T - 1, customDivDef.faceBoreDepth),
+                  customConnectorId: customDivDef.id,
+                  customColorHex: customDivDef.colorHex,
+                },
+                localPanelToModulePos(div, uHole, vPos, T / 2 + 0.3),
+                {...div.axisMap.nAxis},
+              );
+            }
+          } else if (rules.carcassConnector === 'cam_dowel') {
+            const uCam = isBottom ? CAM_SETBACK : div.cutLength - CAM_SETBACK;
+            pushOp(
+              div,
+              {
+                kind: 'cam_housing',
+                label: 'Lỗ cam vách Ø15',
+                face: 'front',
+                x: round1(uCam),
+                y: round1(vPos),
+                diameter: CAM_HOUSING_DIA,
+                depth: CAM_HOUSING_DEPTH,
+              },
+              localPanelToModulePos(div, uCam, vPos, T / 2 + 0.3),
+              {...div.axisMap.nAxis},
+            );
+          }
+
+          if (target) {
+            const targetU =
+              div.localPosition.x -
+              (target.localPosition.x - target.cutLength / 2);
+            const modZ = div.localPosition.z + (vPos - div.cutWidth / 2);
+            const targetV =
+              modZ - (target.localPosition.z - target.cutWidth / 2);
+            if (
+              targetU >= 10 &&
+              targetU <= target.cutLength - 10 &&
+              targetV >= 10 &&
+              targetV <= target.cutWidth - 10
+            ) {
+              const targetNormal: Vec3 = isBottom
+                ? {x: 0, y: 1, z: 0}
+                : {x: 0, y: -1, z: 0};
+              pushOp(
+                target,
+                {
+                  kind: customDivDef
+                    ? 'custom_connector'
+                    : rules.carcassConnector === 'confirmat'
+                      ? 'confirmat_hole'
+                      : 'cam_bolt',
+                  label: customDivDef
+                    ? `${customDivDef.code} vách đứng`
+                    : 'Liên kết vách đứng',
+                  face: 'front',
+                  x: round1(targetU),
+                  y: round1(targetV),
+                  diameter: customDivDef
+                    ? customDivDef.sideBoreDia
+                    : rules.carcassConnector === 'confirmat'
+                      ? CONFIRMAT_DIA
+                      : DOWEL_DIA,
+                  depth: customDivDef
+                    ? Math.min(T - 1, customDivDef.sideBoreDepth)
+                    : DOWEL_DEPTH,
+                  customConnectorId: customDivDef?.id,
+                  customColorHex: customDivDef?.colorHex,
+                },
+                localPanelToModulePos(
+                  target,
+                  targetU,
+                  targetV,
+                  T / 2 + 0.3,
+                  targetNormal,
+                ),
+                targetNormal,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Rãnh hậu (Back Panel Grooves)
+    // -------------------------------------------------------------------------
+    const groovePanels = modPanels.filter(
+      (p) =>
+        p.localId === 'side_left' ||
+        p.localId === 'side_right' ||
+        p.localId === 'bottom' ||
+        p.localId === 'top' ||
+        p.localId === 'stretcher_back',
+    );
+
+    for (const gp of groovePanels) {
+      const isSide = gp.role === 'side_left' || gp.role === 'side_right';
+      const startU = isSide ? T - grooveDepth : 0;
+      const endU = isSide ? gp.cutLength - (T - grooveDepth) : gp.cutLength;
+      const vGroove = grooveCenterFromBack;
+
+      const grooveNormal: Vec3 =
+        gp.localId === 'bottom' ? {x: 0, y: 1, z: 0} : {...gp.axisMap.nAxis};
+
+      const midU = (startU + endU) / 2;
+      const grooveLen = Math.max(20, endU - startU);
+      const {origin, uAxis, vAxis} = gp.axisMap;
+      const du = midU - gp.cutLength / 2;
+      const dv = vGroove - gp.cutWidth / 2;
+      const faceOffset = T / 2 - grooveDepth / 2 + 0.4;
+
+      const localPos: Vec3 = {
+        x: origin.x + uAxis.x * du + vAxis.x * dv + grooveNormal.x * faceOffset,
+        y: origin.y + uAxis.y * du + vAxis.y * dv + grooveNormal.y * faceOffset,
+        z: origin.z + uAxis.z * du + vAxis.z * dv + grooveNormal.z * faceOffset,
+      };
+
+      const grooveSize3D: Vec3 = isSide
+        ? {x: grooveDepth, y: grooveLen, z: grooveWidth}
+        : {x: grooveLen, y: grooveDepth, z: grooveWidth};
+
+      pushOp(
+        gp,
+        {
+          kind: 'back_groove',
+          label: `Rãnh hậu ${grooveWidth}×${grooveDepth}mm`,
+          face: 'front',
+          x: round1(startU),
+          y: round1(vGroove),
+          x2: round1(endU),
+          y2: round1(vGroove),
+          diameter: grooveWidth,
+          depth: grooveDepth,
+          grooveSize3D,
+        },
+        localPos,
+        grooveNormal,
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Chén bản lề Ø35 & Đế bản lề Ø5 (Hinged & Flip-up Doors)
+    // -------------------------------------------------------------------------
+    const doorPanels = modPanels.filter(
+      (p) =>
+        p.role === 'door_left' ||
+        p.role === 'door_right' ||
+        p.role === 'door_flip_up',
+    );
+
+    for (const door of doorPanels) {
+      if (door.role === 'door_flip_up') {
+        // Flip-up door: hinge cups along TOP edge
+        const hingeVs = getHingePositions(door.cutWidth);
+        const uCup = door.cutLength - HINGE_CUP_EDGE_DIST;
+        for (const vHinge of hingeVs) {
+          const lPos = localPanelToModulePos(door, uCup, vHinge, T / 2 + 0.4);
+          pushOp(
+            door,
+            {
+              kind: 'hinge_cup',
+              label: 'Chén bản lề cánh lật Ø35',
+              face: 'front',
+              x: round1(uCup),
+              y: round1(vHinge),
+              diameter: HINGE_CUP_DIA,
+              depth: HINGE_CUP_DEPTH,
+              animationRef: door.animation,
+            },
+            lPos,
+            {...door.axisMap.nAxis},
+          );
+        }
+        continue;
+      }
+
+      const isLeft = door.role === 'door_left';
+      const hingeUs = getHingePositions(door.cutLength);
+      const vCup = isLeft
+        ? HINGE_CUP_EDGE_DIST
+        : door.cutWidth - HINGE_CUP_EDGE_DIST;
+      const targetSideId = isLeft
+        ? door.leftBoundaryLocalId ?? 'side_left'
+        : door.rightBoundaryLocalId ?? 'side_right';
+      const targetSide = panelByLocalId.get(targetSideId);
+
+      for (const uHinge of hingeUs) {
+        const lPos = localPanelToModulePos(door, uHinge, vCup, T / 2 + 0.4);
+        pushOp(
+          door,
+          {
+            kind: 'hinge_cup',
+            label: 'Chén bản lề Ø35',
+            face: 'front',
+            x: round1(uHinge),
+            y: round1(vCup),
+            diameter: HINGE_CUP_DIA,
+            depth: HINGE_CUP_DEPTH,
+            animationRef: door.animation,
+          },
+          lPos,
+          {...door.axisMap.nAxis},
+        );
+
+        if (targetSide) {
+          const nVec = wallNormalToward(targetSide, door.localPosition.x);
+          const hingeModY = door.localPosition.y + (uHinge - door.cutLength / 2);
+          const sideU =
+            hingeModY - (targetSide.localPosition.y - targetSide.cutLength / 2);
+          const plateSetback = config.doorOverlay === 'inset' ? 37 + T + 2 : 37;
+          const sideV = targetSide.cutWidth - plateSetback;
+
+          for (const offset of [-16, 16]) {
+            const uScrew = sideU + offset;
+            if (
+              uScrew >= 14 &&
+              uScrew <= targetSide.cutLength - 14 &&
+              sideV >= 14
+            ) {
+              pushOp(
+                targetSide,
+                {
+                  kind: 'hinge_plate',
+                  label: 'Lỗ đế bản lề Ø5',
+                  face: 'front',
+                  x: round1(uScrew),
+                  y: round1(sideV),
+                  diameter: 5,
+                  depth: 10,
+                },
+                localPanelToModulePos(
+                  targetSide,
+                  uScrew,
+                  sideV,
+                  T / 2 + 0.3,
+                  nVec,
+                ),
+                nVec,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Lỗ vít ray ngăn kéo Ø5 (Column-aware)
+    // -------------------------------------------------------------------------
+    const drawerSidesL = modPanels.filter(
+      (p) => p.role === 'drawer_side' && p.localId.endsWith('_side_l'),
+    );
+    for (const ds of drawerSidesL) {
+      const leftWall =
+        (ds.leftBoundaryLocalId
+          ? panelByLocalId.get(ds.leftBoundaryLocalId)
+          : sideLeft) ?? sideLeft;
+      const rightWall =
+        (ds.rightBoundaryLocalId
+          ? panelByLocalId.get(ds.rightBoundaryLocalId)
+          : sideRight) ?? sideRight;
+
+      const railY =
+        config.slideType === 'undermount'
+          ? ds.localPosition.y - ds.size3D.y / 2 + 12
+          : ds.localPosition.y;
+      const frontHoleSetback = config.doorOverlay === 'inset' ? 37 + T : 37;
+      const rearHoleSetback = Math.min(
+        config.depth - 55,
+        frontHoleSetback + (ds.cutLength >= 350 ? 224 : 128),
+      );
+
+      for (const sidePanel of [leftWall, rightWall]) {
+        if (!sidePanel) continue;
+        const nVec = wallNormalToward(sidePanel, ds.localPosition.x);
+        const sideU =
+          railY - (sidePanel.localPosition.y - sidePanel.cutLength / 2);
+        for (const setback of [frontHoleSetback, rearHoleSetback]) {
+          const sideV = sidePanel.cutWidth - setback;
+          if (
+            sideU >= 14 &&
+            sideU <= sidePanel.cutLength - 14 &&
+            sideV >= 20 &&
+            sideV <= sidePanel.cutWidth - 14
+          ) {
+            pushOp(
+              sidePanel,
+              {
+                kind: 'slide_hole',
+                label:
+                  config.slideType === 'undermount'
+                    ? 'Lỗ ray âm Ø5'
+                    : 'Lỗ ray bi Ø5',
+                face: 'front',
+                x: round1(sideU),
+                y: round1(sideV),
+                diameter: 5,
+                depth: 10,
+              },
+              localPanelToModulePos(sidePanel, sideU, sideV, T / 2 + 0.3, nVec),
+              nVec,
+            );
+          }
+        }
+      }
+    }
+    // -------------------------------------------------------------------------
+    // 5. Lỗ khoan & Liên kết thủ công tùy chọn trên từng tấm (Manual Ops)
+    // -------------------------------------------------------------------------
+    const manualOpsForMod = (rules.manualOps ?? []).filter(
+      (mo) => mo.moduleId === mod.id,
+    );
+    for (const mo of manualOpsForMod) {
+      const targetPanel = panelByLocalId.get(mo.panelLocalId);
+      if (!targetPanel) continue;
+      const ux = round1(
+        Math.max(4, Math.min(targetPanel.cutLength - 4, mo.x)),
+      );
+      const vy = round1(
+        Math.max(4, Math.min(targetPanel.cutWidth - 4, mo.y)),
+      );
+      const lPos = localPanelToModulePos(
+        targetPanel,
+        ux,
+        vy,
+        targetPanel.thickness / 2 + 0.35,
+      );
+      pushOp(
+        targetPanel,
+        {
+          kind: 'custom_hole',
+          label: mo.label || `Lỗ tùy chọn Ø${mo.diameter}`,
+          face: 'front',
+          x: ux,
+          y: vy,
+          diameter: mo.diameter,
+          depth: Math.min(targetPanel.thickness + 1, mo.depth),
+          customColorHex: mo.colorHex ?? '#0284C7',
+        },
+        lPos,
+        {...targetPanel.axisMap.nAxis},
+      );
+    }
+  }
+
+  return ops;
+}

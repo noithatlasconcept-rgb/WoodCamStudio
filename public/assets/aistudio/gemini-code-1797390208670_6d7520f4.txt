@@ -1,0 +1,6 @@
+Hãy khởi tạo hoàn chỉnh ứng dụng Web React + TypeScript + Vite + Three.js (@react-three/fiber, @react-three/drei) cho thiết kế và sản xuất nội thất với giao diện 3 tab:
+1. "1. Dựng hình": Nhập Rộng x Cao x Sâu (mm), chân/len, số đợt, số ngăn kéo, chọn nhanh mẫu khung tủ (tủ bếp dưới, tủ bếp trên, tủ áo, tủ ngăn kéo), nút gạt kiểu phủ cánh (phủ ngoài, nửa phủ, lọt lòng) & hướng mở, chọn loại ray (ray bi / ray âm), nút mở thử cánh 3D, xem danh sách tấm và kích thước cắt sau trừ nẹp.
+2. "2. Gắn liên kết": Tự động sinh lỗ cam Ø15, chốt Ø8, rãnh hậu, chén bản lề Ø35, bật/tắt hiển thị điểm khoan trên 3D và kiểm tra lỗi cơ bản (vượt khổ ván, lỗ khoan sát mép).
+3. "3. Nesting & G-code": Chạy thuật toán xếp ván 2D MaxRects (có lẹm biên, mạch dao, khóa vân) trên Web Worker, hiển thị sơ đồ cắt 2D bằng SVG, sinh G-code (khoan, rãnh hậu, cắt chu vi nhiều lớp Z có chừa cầu giữ tấm tabs ở lượt cuối) và có nút tải file .nc.
+
+Hãy xuất đầy đủ các file cần thiết để chạy được ngay trên Google AI Studio và build mượt trên Vercel.

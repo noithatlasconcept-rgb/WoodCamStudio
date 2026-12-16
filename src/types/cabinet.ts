@@ -1,0 +1,666 @@
+export type CabinetPresetId =
+  | 'base_kitchen'
+  | 'drawer_chest'
+  | 'sink_base'
+  | 'corner_base'
+  | 'wall_kitchen'
+  | 'wall_flip_up'
+  | 'appliance_tower'
+  | 'pantry_tall'
+  | 'wardrobe'
+  | 'closet_3bay'
+  | 'shoe_cabinet'
+  | 'tv_console';
+
+export type ModuleLibraryCategory = 'kitchen' | 'closet' | 'living';
+
+export type DoorOverlayType = 'full_overlay' | 'half_overlay' | 'inset';
+
+export type DoorSwingType = 'left' | 'right' | 'double' | 'flip_up' | 'none';
+
+export type DoorFaceStyle = 'flat' | 'shaker' | 'glass_alu';
+
+export type HandleStyle = 'bar' | 'gola' | 'j_pull' | 'push_open';
+
+export type BaseSupportStyle = 'plinth' | 'legs' | 'none';
+
+export type DrawerSlideType = 'side_mount' | 'undermount';
+
+export type BoardMaterialId = string; // References ProjectMaterial.id
+
+export type FrontFinishId = string; // 'same' or ProjectMaterial.id
+
+export type SnapAdjacentMode = 'none' | 'left' | 'right' | 'both';
+
+export type ActiveTab = 'modeling' | 'joinery' | 'nesting';
+
+export interface CabinetColumnConfig {
+  id: string;
+  label: string;
+  widthRatio: number; // Tỷ lệ chia khoang tương đối (VD: 1, 1.5, 2)
+  topLoftHeight: number; // Tầng trên / Maletero (mm, 0 = không có)
+  shelfCount: number; // Số đợt trong khoang
+  slantedShelves: boolean; // Đợt nghiêng đựng giày 18° (Zapatera)
+  hasHangingRod: boolean; // Thanh treo đồ inox 3D
+  drawerCount: number; // Số ngăn kéo riêng của khoang
+  drawersPosition: 'bottom' | 'top'; // Vị trí cụm ngăn kéo
+  doorMode: DoorSwingType; // Kiểu cánh riêng của khoang
+  applianceNicheHeight: number; // Khoang hở lắp lò nướng / vi sóng (mm)
+  blindFillerWidth?: number; // Tấm che góc mù tủ góc chữ L (mm)
+}
+
+// -----------------------------------------------------------------------------
+// Project Material & Hardware Catalog Declaration
+// -----------------------------------------------------------------------------
+export type BoardCoreType = 'MDF Lõi xanh' | 'MFC' | 'Plywood' | 'Nhựa WPB' | 'Acrylic' | 'Laminate';
+
+export interface ProjectMaterial {
+  id: string;
+  code: string; // e.g. 'MS 388 EV'
+  name: string;
+  shortLabel: string;
+  coreType: BoardCoreType;
+  thickness: number; // mm (17, 18, 9, 6...)
+  sheetLength: number; // mm (2440)
+  sheetWidth: number; // mm (1220)
+  colorHex: string;
+  grainHex: string;
+  roughness: number;
+  hasGrain: boolean;
+  unitPriceVnd: number; // VNĐ / tấm
+}
+
+export type HardwareCategory =
+  | 'connector' // Liên kết (Cam, Rafix, Cabineo, Confirmat, Chốt)
+  | 'hinge' // Bản lề
+  | 'slide' // Ray trượt
+  | 'edge_band' // Chỉ dán cạnh
+  | 'accessory'; // Tay nắm, chân tăng chỉnh
+
+export interface ProjectHardwareItem {
+  id: string;
+  code: string;
+  category: HardwareCategory;
+  name: string;
+  brand: string;
+  spec: string;
+  unit: string;
+  diameterMm?: number;
+  depthMm?: number;
+  unitPriceVnd: number;
+  enabled: boolean;
+}
+
+export interface ProjectDeclaration {
+  projectName: string;
+  customerName: string;
+  orderCode: string;
+  materials: ProjectMaterial[];
+  hardware: ProjectHardwareItem[];
+}
+
+// -----------------------------------------------------------------------------
+// 3D Part Visibility, Camera Views, Section Cut & Group Interaction
+// -----------------------------------------------------------------------------
+export interface PartVisibility {
+  doors: boolean; // Cánh tủ & mặt ngăn kéo
+  carcass: boolean; // Hồi, nóc, đáy, giằng, chân len
+  internals: boolean; // Đợt ngang & thùng ngăn kéo
+  back: boolean; // Hậu tủ
+  walls: boolean; // Tường bao & sàn phòng
+}
+
+export type CameraViewId = 'iso' | 'front' | 'back' | 'left' | 'right' | 'top';
+
+export interface SectionCutState {
+  enabled: boolean;
+  axis: 'x' | 'y' | 'z';
+  positionMm: number; // Cut plane offset in mm
+  inverted: boolean;
+}
+
+export type SelectionMode = 'group' | 'panel';
+
+// -----------------------------------------------------------------------------
+// ABF / OneClick & User-Defined Custom Joinery System Options
+// -----------------------------------------------------------------------------
+export type BuiltinJoineryConnectorType =
+  | 'cam_dowel'
+  | 'rafix'
+  | 'cabineo'
+  | 'confirmat'
+  | 'double_dowel';
+
+export type JoineryConnectorType = BuiltinJoineryConnectorType | string;
+
+export interface CustomConnectorDef {
+  id: string; // e.g. 'custom_minifix_2dowel'
+  code: string; // e.g. 'LK-01'
+  label: string;
+  description: string;
+  colorHex: string;
+  /** Bore on the horizontal / abutting panel face (e.g. Cam Ø15, Rafix Ø20, Cabineo 3xØ15) */
+  faceBoreEnabled: boolean;
+  faceBoreDia: number; // mm
+  faceBoreDepth: number; // mm
+  faceBoreSetback: number; // distance from panel edge (mm)
+  faceBoreCount: number; // 1, 2, or 3 inline bores along the panel axis
+  faceBorePitch: number; // spacing between inline bores (mm)
+  /** Matching bore on the vertical / receiving side panel (e.g. Cam bolt Ø8 / Ø5 / Confirmat Ø7) */
+  sideBoreEnabled: boolean;
+  sideBoreDia: number; // mm
+  sideBoreDepth: number; // mm
+  /** Optional companion wooden locating dowel(s) offset from the main connector */
+  dowelEnabled: boolean;
+  dowelDia: number; // mm
+  dowelDepth: number; // mm
+  dowelOffset: number; // distance from main connector (mm, typically 32)
+  dowelSymmetric: boolean; // true = 2 dowels (+offset & -offset), false = 1 dowel
+  unitPriceVnd: number;
+}
+
+export interface ManualJoineryOp {
+  id: string;
+  moduleId: string;
+  panelLocalId: string;
+  label: string;
+  x: number; // mm along panel length (U)
+  y: number; // mm along panel width (V)
+  diameter: number; // mm
+  depth: number; // mm
+  colorHex?: string;
+}
+
+export interface JoineryRules {
+  carcassConnector: JoineryConnectorType;
+  shelfConnector: JoineryConnectorType | 'shelf_pin';
+  drawerConnector: JoineryConnectorType;
+  edgeSetback: number;
+  maxSpacing: number;
+  shelfPinLevels: number;
+  flipCamFace: boolean;
+  customConnectors?: CustomConnectorDef[];
+  manualOps?: ManualJoineryOp[];
+}
+
+// -----------------------------------------------------------------------------
+// Auto & Manual Edge Banding
+// -----------------------------------------------------------------------------
+export type AutoEdgeRuleId =
+  | 'exposed_only'
+  | 'all_four_edges'
+  | 'thick_front_2mm';
+
+export interface EdgeBanding {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+// -----------------------------------------------------------------------------
+// Room Floorplan, Walls & Multi-Module Assembly
+// -----------------------------------------------------------------------------
+export type RoomLayoutType = 'i_wall' | 'l_wall' | 'u_wall' | 'open';
+export type WallDisplayMode = 'full' | 'low' | 'hidden';
+
+export interface RoomConfig {
+  layout: RoomLayoutType;
+  width: number;
+  depth: number;
+  ceilingHeight: number;
+  wallThickness: number;
+  wallDisplay: WallDisplayMode;
+}
+
+export interface CabinetConfig {
+  preset: CabinetPresetId;
+  name: string;
+  width: number;
+  height: number;
+  depth: number;
+  plinthHeight: number;
+  boardThickness: number;
+  backThickness: number;
+  edgeBandingThickness: number;
+  autoEdgeRule: AutoEdgeRuleId;
+  // Deep engineering parameters (PolyBoard / Bazis / ABF style)
+  topStyle: 'full' | 'stretchers';
+  doorGap: number; // Khe hở cánh (mm, mặc định 3)
+  backInset: number; // Khoảng lùi rãnh hậu từ mép sau (mm, mặc định 16)
+  grooveDepth: number; // Chiều sâu rãnh hậu (mm, mặc định 8)
+  shelfSetback: number; // Khoảng lùi đợt từ mép trước (mm, mặc định 24)
+  shelfCount: number;
+  drawerCount: number;
+  doorOverlay: DoorOverlayType;
+  doorSwing: DoorSwingType;
+  slideType: DrawerSlideType;
+  material: BoardMaterialId;
+  frontFinish: FrontFinishId;
+  backMaterial: BoardMaterialId;
+  hasGrain: boolean;
+  showCenterline: boolean;
+  snapAdjacent: SnapAdjacentMode;
+  // MelaminaPRO Dynamic Component Architecture
+  doorStyle?: DoorFaceStyle;
+  handleStyle?: HandleStyle;
+  baseStyle?: BaseSupportStyle;
+  hasCountertop?: boolean;
+  countertopThickness?: number;
+  hasBacksplash?: boolean;
+  columns?: CabinetColumnConfig[];
+}
+
+export interface ContourPoint2D {
+  x: number; // mm along panel U axis (0..cutLength)
+  y: number; // mm along panel V axis (0..cutWidth)
+}
+
+export interface PanelContourOverride {
+  points: ContourPoint2D[];
+  presetLabel?: string;
+}
+
+export interface CabinetModule {
+  id: string;
+  code: string;
+  label: string;
+  offsetX: number;
+  elevationY: number;
+  offsetZ: number;
+  rotationY: 0 | 90 | -90 | 180;
+  config: CabinetConfig;
+  manualEdgeOverrides: Record<string, EdgeBanding>;
+  panelMaterialOverrides: Record<string, string>; // localId -> ProjectMaterial.id
+  panelContourOverrides?: Record<string, PanelContourOverride>; // localId -> custom 2D polygon
+}
+
+export type PanelRole =
+  | 'side_left'
+  | 'side_right'
+  | 'divider'
+  | 'bottom'
+  | 'top'
+  | 'stretcher'
+  | 'back'
+  | 'plinth'
+  | 'shelf'
+  | 'slanted_shelf'
+  | 'corner_filler'
+  | 'door_left'
+  | 'door_right'
+  | 'door_flip_up'
+  | 'drawer_front'
+  | 'drawer_side'
+  | 'drawer_back'
+  | 'drawer_inner_front'
+  | 'drawer_bottom';
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Panel {
+  id: string;
+  localId: string;
+  moduleId: string;
+  moduleCode: string;
+  moduleLabel: string;
+  code: string;
+  name: string;
+  role: PanelRole;
+  materialId: string;
+  materialKey: string;
+  materialLabel: string;
+  colorHex: string;
+  grainHex: string;
+  roughness: number;
+  isFront: boolean;
+  hasGrain: boolean;
+  hasManualEdge: boolean;
+  hasCustomMaterial: boolean;
+  thickness: number;
+  finishedLength: number;
+  finishedWidth: number;
+  cutLength: number;
+  cutWidth: number;
+  edgeBanding: EdgeBanding;
+  localPosition: Vec3;
+  position: Vec3;
+  moduleRotationYRad: number;
+  moduleOriginWorld: Vec3;
+  size3D: Vec3;
+  tiltAngleRad?: number;
+  bayIndex?: number;
+  leftBoundaryLocalId?: string;
+  rightBoundaryLocalId?: string;
+  doorStyle?: DoorFaceStyle;
+  handleStyle?: HandleStyle;
+  customContour?: ContourPoint2D[]; // Custom 2D geometric contour in panel UV mm coordinates
+  customContourLabel?: string;
+  animation?: {
+    kind: 'door_left' | 'door_right' | 'door_flip_up' | 'drawer';
+    pivot?: Vec3;
+    pullDistance?: number;
+    drawerIndex?: number;
+  };
+  axisMap: {
+    origin: Vec3;
+    uAxis: Vec3;
+    vAxis: Vec3;
+    nAxis: Vec3;
+  };
+}
+
+export interface ModuleAccessory3D {
+  id: string;
+  moduleId: string;
+  kind:
+    | 'hanging_rod'
+    | 'gola_rail'
+    | 'adjustable_leg'
+    | 'countertop'
+    | 'backsplash'
+    | 'oven_frame';
+  localPosition: Vec3;
+  size3D: Vec3;
+  moduleOriginWorld: Vec3;
+  moduleRotationYRad: number;
+  colorHex?: string;
+}
+
+export type MachiningOpKind =
+  | 'cam_housing'
+  | 'cam_bolt'
+  | 'rafix_housing'
+  | 'cabineo_slot'
+  | 'confirmat_hole'
+  | 'dowel'
+  | 'shelf_pin'
+  | 'hinge_cup'
+  | 'hinge_plate'
+  | 'slide_hole'
+  | 'back_groove'
+  | 'custom_connector'
+  | 'custom_hole';
+
+export interface MachiningOp {
+  id: string;
+  panelId: string;
+  moduleId: string;
+  panelCode: string;
+  kind: MachiningOpKind;
+  label: string;
+  face: 'front' | 'back' | 'edge';
+  x: number;
+  y: number;
+  diameter: number;
+  depth: number;
+  x2?: number;
+  y2?: number;
+  localPos: Vec3;
+  localNormal: Vec3;
+  worldPos: Vec3;
+  worldNormal: Vec3;
+  grooveSize3D?: Vec3;
+  animationRef?: Panel['animation'];
+  customConnectorId?: string;
+  customColorHex?: string;
+}
+
+export interface JoineryVisibility {
+  cam: boolean;
+  dowel: boolean;
+  hinge: boolean;
+  groove: boolean;
+  slide: boolean;
+  other: boolean;
+}
+
+export type AuditSeverity = 'error' | 'warning' | 'info';
+
+export interface AuditIssue {
+  id: string;
+  severity: AuditSeverity;
+  code: string;
+  title: string;
+  detail: string;
+  panelId?: string;
+  panelCode?: string;
+  moduleId?: string;
+}
+
+// -----------------------------------------------------------------------------
+// KSU Advanced Nesting & CNC Configuration
+// -----------------------------------------------------------------------------
+export type NestingAlgorithmId =
+  | 'auto_best'
+  | 'maxrects_bssf'
+  | 'maxrects_baf'
+  | 'maxrects_bl'
+  | 'guillotine';
+
+export interface StockOffcut {
+  id: string;
+  label: string;
+  materialKey: string;
+  thickness: number;
+  length: number;
+  width: number;
+  quantity: number;
+}
+
+export interface NestingConfig {
+  algorithm: NestingAlgorithmId;
+  sheetLength: number;
+  sheetWidth: number;
+  trimMargin: number;
+  kerf: number;
+  lockGrain: boolean;
+  enableCommonLine: boolean;
+  enableOnionSkin: boolean;
+  onionSkinThresholdM2: number;
+  onionSkinThickness: number;
+  minOffcutLength: number;
+  minOffcutWidth: number;
+  showToolpathOrder: boolean;
+  stockOffcuts: StockOffcut[];
+  toolDiameter: number;
+  spindleRpm: number;
+  cutFeedRate: number;
+  plungeFeedRate: number;
+  safeZ: number;
+  zPasses: number;
+  spoilboardOvercut: number;
+  enableTabs: boolean;
+  tabsPerPart: number;
+  tabLength: number;
+  tabHeight: number;
+}
+
+export interface HoldingTab2D {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  edge: 'bottom' | 'right' | 'top' | 'left';
+}
+
+export interface NestedOp2D {
+  id: string;
+  kind: MachiningOpKind;
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  diameter: number;
+  depth: number;
+}
+
+export interface PlacedPanel {
+  panelId: string;
+  moduleCode: string;
+  code: string;
+  name: string;
+  role: PanelRole;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cutLength: number;
+  cutWidth: number;
+  finishedLength: number;
+  finishedWidth: number;
+  thickness: number;
+  rotated: boolean;
+  hasGrain: boolean;
+  edgeBanding: EdgeBanding;
+  colorHex: string;
+  cutOrder: number;
+  usesOnionSkin: boolean;
+  customContour?: ContourPoint2D[]; // Sheet-space polygon vertices in mm (if panel has custom shape)
+  ops: NestedOp2D[];
+  tabs: HoldingTab2D[];
+}
+
+export interface UsableOffcut2D {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  areaM2: number;
+}
+
+export interface NestedSheet {
+  sheetIndex: number;
+  isStockOffcut: boolean;
+  stockLabel?: string;
+  materialKey: string;
+  materialLabel: string;
+  thickness: number;
+  sheetLength: number;
+  sheetWidth: number;
+  trimMargin: number;
+  algorithmUsed: Exclude<NestingAlgorithmId, 'auto_best'>;
+  placements: PlacedPanel[];
+  usableOffcuts: UsableOffcut2D[];
+  usedAreaMm2: number;
+  totalUsableAreaMm2: number;
+  utilizationPct: number;
+  estimatedCutLengthM: number;
+  estimatedCncMinutes: number;
+}
+
+export interface StrategyBenchmark {
+  algorithm: Exclude<NestingAlgorithmId, 'auto_best'>;
+  label: string;
+  sheetCount: number;
+  averageUtilizationPct: number;
+  usableOffcutAreaM2: number;
+  selected: boolean;
+}
+
+export interface NestingResult {
+  sheets: NestedSheet[];
+  unplacedPanels: {panelId: string; code: string; name: string; reason: string}[];
+  totalPanelsPlaced: number;
+  averageUtilizationPct: number;
+  totalOffcutAreaM2: number;
+  totalCutLengthM: number;
+  totalEstimatedMinutes: number;
+  winningAlgorithm: Exclude<NestingAlgorithmId, 'auto_best'>;
+  benchmarks: StrategyBenchmark[];
+  computeTimeMs: number;
+}
+
+export interface CamWorkerRequest {
+  requestId: number;
+  room: RoomConfig;
+  modules: CabinetModule[];
+  panels: Panel[];
+  ops: MachiningOp[];
+  nestingConfig: NestingConfig;
+}
+
+export interface CamWorkerResponse {
+  requestId: number;
+  auditIssues: AuditIssue[];
+  nestingResult: NestingResult;
+}
+
+// -----------------------------------------------------------------------------
+// CNC Post-Processor (Header/Footer), Tool Library (Tool Notes) & Cut Layers
+// -----------------------------------------------------------------------------
+export type PostPresetId = 'syntec_atc' | 'ncstudio' | 'mach3_dsp' | 'custom';
+
+export interface PostProcessorConfig {
+  presetId: PostPresetId;
+  machineName: string;
+  fileExtension: '.nc' | '.tap' | '.gcode' | '.iso';
+  includeLineNumbers: boolean;
+  includeToolNotesHeader: boolean;
+  headerTemplate: string;
+  toolChangeTemplate: string;
+  footerTemplate: string;
+}
+
+export type CncToolType =
+  | 'drill'
+  | 'compression'
+  | 'endmill'
+  | 'groove'
+  | 'vbit';
+
+export interface CncTool {
+  id: string;
+  toolNumber: number; // T1, T2, T3...
+  name: string;
+  type: CncToolType;
+  diameter: number; // mm
+  spindleRpm: number;
+  feedRate: number; // mm/min
+  plungeRate: number; // mm/min
+  maxStepdown: number; // mm per Z pass
+  toolNotes: string; // Ghi chú dao cắt xuất vào G-code
+}
+
+export type CncLayerKind =
+  | 'drill_small' // Khoan Ø5-Ø7 (Đế bản lề, ray, đỡ đợt, confirmat)
+  | 'drill_dowel' // Khoan Ø8 (Chốt gỗ, ty cam)
+  | 'drill_cam' // Khoan Ø15 (Ốc cam, Cabineo)
+  | 'drill_rafix' // Khoan Ø20 (Cam Rafix)
+  | 'drill_hinge' // Khoan Ø35 (Chén bản lề)
+  | 'groove_back' // Phay rãnh hậu
+  | 'cut_onion_skin' // Cắt phá chừa màng Onion Skin cho tấm nhỏ
+  | 'cut_profile'; // Cắt đứt chu vi thành phẩm
+
+export type CncLayerStrategy =
+  | 'drill'
+  | 'peck_drill'
+  | 'on_line'
+  | 'outside'
+  | 'inside';
+
+export interface CncLayerConfig {
+  id: CncLayerKind;
+  layerCode: string; // Tên layer CNC / DXF cụ thể (VD: KHOAN_D5, CAT_CHU_VI)
+  label: string;
+  description: string;
+  enabled: boolean;
+  order: number; // Thứ tự chạy layer (1, 2, 3...)
+  toolId: string; // Liên kết tới CncTool.id
+  strategy: CncLayerStrategy;
+  zPasses: number; // Số lượt xuống Z (dùng cho phay/cắt)
+  peckDepthMm?: number; // Bước khoan nhấp phá phoi nếu dùng peck_drill
+  overcutMm?: number; // Cắt lẹm tấm lót thêm cho layer cắt đứt
+  colorHex: string;
+}
+
+export interface CamMachineSetup {
+  post: PostProcessorConfig;
+  tools: CncTool[];
+  layers: CncLayerConfig[];
+}
+

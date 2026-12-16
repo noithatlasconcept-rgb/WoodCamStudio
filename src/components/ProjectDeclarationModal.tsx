@@ -1,0 +1,608 @@
+import React, {useState} from 'react';
+import {
+  Briefcase,
+  Layers,
+  Plus,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {NumericInput} from './NumericInput';
+import {formatVnd} from '../engine/bom';
+import {
+  BoardCoreType,
+  HardwareCategory,
+  ProjectDeclaration,
+  ProjectHardwareItem,
+  ProjectMaterial,
+} from '../types/cabinet';
+
+type CatalogTab = 'info' | 'materials' | 'hardware';
+
+interface ProjectDeclarationModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  project: ProjectDeclaration;
+  onChangeProject: (next: ProjectDeclaration) => void;
+}
+
+const CORE_TYPES: BoardCoreType[] = [
+  'MDF Lõi xanh',
+  'MFC',
+  'Plywood',
+  'Nhựa WPB',
+  'Acrylic',
+  'Laminate',
+];
+
+const HARDWARE_CATEGORIES: {id: HardwareCategory | 'all'; label: string}[] = [
+  {id: 'all', label: 'Tất cả'},
+  {id: 'connector', label: 'Liên kết CNC'},
+  {id: 'hinge', label: 'Bản lề'},
+  {id: 'slide', label: 'Ray trượt'},
+  {id: 'edge_band', label: 'Chỉ dán cạnh'},
+  {id: 'accessory', label: 'Phụ kiện khác'},
+];
+
+export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = ({
+  isOpen,
+  onClose,
+  project,
+  onChangeProject,
+}) => {
+  const [tab, setTab] = useState<CatalogTab>('materials');
+  const [hwFilter, setHwFilter] = useState<HardwareCategory | 'all'>('all');
+
+  if (!isOpen) return null;
+
+  const updateMaterial = (id: string, patch: Partial<ProjectMaterial>) => {
+    onChangeProject({
+      ...project,
+      materials: project.materials.map((m) =>
+        m.id === id ? {...m, ...patch} : m,
+      ),
+    });
+  };
+
+  const addMaterial = () => {
+    const idx = project.materials.length + 1;
+    const newMat: ProjectMaterial = {
+      id: `mat_custom_${Date.now()}`,
+      code: `MS ${400 + idx}`,
+      name: `Ván mới dự án #${idx}`,
+      shortLabel: `Ván mới #${idx}`,
+      coreType: 'MDF Lõi xanh',
+      thickness: 17,
+      sheetLength: 2440,
+      sheetWidth: 1220,
+      colorHex: '#B69574',
+      grainHex: '#957353',
+      roughness: 0.58,
+      hasGrain: true,
+      unitPriceVnd: 620000,
+    };
+    onChangeProject({
+      ...project,
+      materials: [...project.materials, newMat],
+    });
+  };
+
+  const deleteMaterial = (id: string) => {
+    if (project.materials.length <= 2) return;
+    onChangeProject({
+      ...project,
+      materials: project.materials.filter((m) => m.id !== id),
+    });
+  };
+
+  const updateHardware = (id: string, patch: Partial<ProjectHardwareItem>) => {
+    onChangeProject({
+      ...project,
+      hardware: project.hardware.map((h) =>
+        h.id === id ? {...h, ...patch} : h,
+      ),
+    });
+  };
+
+  const addHardware = () => {
+    const idx = project.hardware.length + 1;
+    const cat: HardwareCategory =
+      hwFilter === 'all' ? 'connector' : hwFilter;
+    const newHw: ProjectHardwareItem = {
+      id: `hw_custom_${Date.now()}`,
+      code: `PK-${100 + idx}`,
+      category: cat,
+      name: 'Phụ kiện / Liên kết mới',
+      brand: 'Häfele / Ivan',
+      spec: 'Thông số tiêu chuẩn xưởng',
+      unit: 'cái',
+      diameterMm: cat === 'connector' ? 15 : undefined,
+      depthMm: cat === 'connector' ? 13 : undefined,
+      unitPriceVnd: 15000,
+      enabled: true,
+    };
+    onChangeProject({
+      ...project,
+      hardware: [...project.hardware, newHw],
+    });
+  };
+
+  const deleteHardware = (id: string) => {
+    onChangeProject({
+      ...project,
+      hardware: project.hardware.filter((h) => h.id !== id),
+    });
+  };
+
+  const filteredHardware =
+    hwFilter === 'all'
+      ? project.hardware
+      : project.hardware.filter((h) => h.category === hwFilter);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="flex h-[86vh] max-h-[800px] w-full max-w-[1040px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              Khai báo Vật tư Dự án & Phụ kiện Liên kết
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              {project.orderCode} · {project.projectName} — Đồng bộ trực tiếp
+              sang gán vật liệu 3D, liên kết CNC và dự toán BOM
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+            aria-label="Đóng"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Sub-navigation */}
+        <div className="flex shrink-0 items-center gap-6 border-b border-slate-200 bg-white px-5">
+          {(
+            [
+              {
+                id: 'materials',
+                label: `Ván công nghiệp (${project.materials.length})`,
+                icon: <Layers className="h-3.5 w-3.5" />,
+              },
+              {
+                id: 'hardware',
+                label: `Phụ kiện & Liên kết (${project.hardware.filter((h) => h.enabled).length}/${project.hardware.length})`,
+                icon: <Wrench className="h-3.5 w-3.5" />,
+              },
+              {
+                id: 'info',
+                label: 'Thông tin dự án',
+                icon: <Briefcase className="h-3.5 w-3.5" />,
+              },
+            ] as {id: CatalogTab; label: string; icon: React.ReactNode}[]
+          ).map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`relative flex items-center gap-1.5 py-3 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'text-blue-700'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.icon}
+                <span>{t.label}</span>
+                {active && (
+                  <span className="absolute right-0 bottom-0 left-0 h-0.5 bg-blue-600" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5">
+          {/* ============================================================== */}
+          {/* TAB 1: KHAI BÁO VÁN CÔNG NGHIỆP                                */}
+          {/* ============================================================== */}
+          {tab === 'materials' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-slate-600">
+                  Khai báo mã ván, màu sắc bề mặt, độ dày và đơn giá theo tấm
+                  (1220×2440mm) để áp dụng cho thùng, cánh hoặc từng tấm riêng lẻ.
+                </p>
+                <button
+                  type="button"
+                  onClick={addMaterial}
+                  className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-blue-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Thêm mã ván</span>
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] text-slate-600">
+                    <tr className="border-b border-slate-200">
+                      <th className="px-3 py-2 font-medium">Màu</th>
+                      <th className="px-2 py-2 font-medium">Mã ván</th>
+                      <th className="px-2 py-2 font-medium">Tên hiển thị ngắn</th>
+                      <th className="px-2 py-2 font-medium">Cốt ván</th>
+                      <th className="px-2 py-2 text-right font-medium">Dày (mm)</th>
+                      <th className="px-2 py-2 text-center font-medium">Vân gỗ</th>
+                      <th className="px-2 py-2 text-right font-medium">
+                        Đơn giá (VNĐ/tấm)
+                      </th>
+                      <th className="px-2 py-2 text-center font-medium">Xóa</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {project.materials.map((m) => (
+                      <tr key={m.id} className="hover:bg-slate-50/70">
+                        <td className="px-3 py-2">
+                          <input
+                            type="color"
+                            value={m.colorHex}
+                            onChange={(e) =>
+                              updateMaterial(m.id, {
+                                colorHex: e.target.value,
+                                grainHex: e.target.value,
+                              })
+                            }
+                            className="h-7 w-7 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                            title="Chọn màu bề mặt 3D"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="text"
+                            value={m.code}
+                            onChange={(e) =>
+                              updateMaterial(m.id, {code: e.target.value})
+                            }
+                            className="h-8 w-24 rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="text"
+                            value={m.shortLabel}
+                            onChange={(e) =>
+                              updateMaterial(m.id, {
+                                shortLabel: e.target.value,
+                                name: e.target.value,
+                              })
+                            }
+                            className="h-8 w-44 rounded border border-slate-200 bg-white px-2 text-xs font-medium text-slate-900"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <select
+                            value={m.coreType}
+                            onChange={(e) =>
+                              updateMaterial(m.id, {
+                                coreType: e.target.value as BoardCoreType,
+                              })
+                            }
+                            className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-800"
+                          >
+                            {CORE_TYPES.map((ct) => (
+                              <option key={ct} value={ct}>
+                                {ct}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-2 py-2 text-right">
+                          <NumericInput
+                            value={m.thickness}
+                            min={3}
+                            max={36}
+                            step={1}
+                            onChange={(v) =>
+                              updateMaterial(m.id, {thickness: v})
+                            }
+                            className="h-8 w-16 rounded border border-slate-200 bg-white px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={m.hasGrain}
+                            onChange={(e) =>
+                              updateMaterial(m.id, {hasGrain: e.target.checked})
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                          />
+                        </td>
+                        <td className="px-2 py-2 text-right">
+                          <NumericInput
+                            value={m.unitPriceVnd}
+                            min={0}
+                            max={50000000}
+                            step={10000}
+                            onChange={(v) =>
+                              updateMaterial(m.id, {unitPriceVnd: v})
+                            }
+                            className="h-8 w-28 rounded border border-slate-200 bg-white px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <button
+                            type="button"
+                            disabled={project.materials.length <= 2}
+                            onClick={() => deleteMaterial(m.id)}
+                            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                            title="Xóa mã ván"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 2: KHAI BÁO PHỤ KIỆN & LIÊN KẾT                            */}
+          {/* ============================================================== */}
+          {tab === 'hardware' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1">
+                  {HARDWARE_CATEGORIES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setHwFilter(c.id)}
+                      className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        hwFilter === c.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={addHardware}
+                  className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-blue-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Thêm phụ kiện / liên kết</span>
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] text-slate-600">
+                    <tr className="border-b border-slate-200">
+                      <th className="px-2.5 py-2 text-center font-medium">Dùng</th>
+                      <th className="px-2 py-2 font-medium">Mã</th>
+                      <th className="px-2 py-2 font-medium">Tên phụ kiện / Liên kết</th>
+                      <th className="px-2 py-2 font-medium">Hãng</th>
+                      <th className="px-2 py-2 font-medium">Quy cách / Ø × Sâu</th>
+                      <th className="px-2 py-2 text-right font-medium">
+                        Đơn giá (VNĐ)
+                      </th>
+                      <th className="px-2 py-2 text-center font-medium">Xóa</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredHardware.map((h) => (
+                      <tr
+                        key={h.id}
+                        className={
+                          h.enabled
+                            ? 'hover:bg-slate-50/70'
+                            : 'bg-slate-50/50 opacity-55'
+                        }
+                      >
+                        <td className="px-2.5 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={h.enabled}
+                            onChange={(e) =>
+                              updateHardware(h.id, {enabled: e.target.checked})
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="text"
+                            value={h.code}
+                            onChange={(e) =>
+                              updateHardware(h.id, {code: e.target.value})
+                            }
+                            className="h-8 w-24 rounded border border-slate-200 bg-white px-2 font-mono text-[11px] text-slate-900"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="text"
+                            value={h.name}
+                            onChange={(e) =>
+                              updateHardware(h.id, {name: e.target.value})
+                            }
+                            className="h-8 w-56 rounded border border-slate-200 bg-white px-2 text-xs font-medium text-slate-900"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="text"
+                            value={h.brand}
+                            onChange={(e) =>
+                              updateHardware(h.id, {brand: e.target.value})
+                            }
+                            className="h-8 w-24 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="text"
+                            value={h.spec}
+                            onChange={(e) =>
+                              updateHardware(h.id, {spec: e.target.value})
+                            }
+                            className="h-8 w-44 rounded border border-slate-200 bg-white px-2 text-[11px] text-slate-600"
+                          />
+                        </td>
+                        <td className="px-2 py-2 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <NumericInput
+                              value={h.unitPriceVnd}
+                              min={0}
+                              max={50000000}
+                              step={500}
+                              onChange={(v) =>
+                                updateHardware(h.id, {unitPriceVnd: v})
+                              }
+                              className="h-8 w-24 rounded border border-slate-200 bg-white px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                            />
+                            <span className="w-6 text-left text-[11px] text-slate-400">
+                              /{h.unit}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => deleteHardware(h.id)}
+                            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            title="Xóa phụ kiện"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 3: THÔNG TIN DỰ ÁN                                         */}
+          {/* ============================================================== */}
+          {tab === 'info' && (
+            <div className="max-w-xl space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Tên công trình / Dự án
+                </label>
+                <input
+                  type="text"
+                  value={project.projectName}
+                  onChange={(e) =>
+                    onChangeProject({...project, projectName: e.target.value})
+                  }
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Chủ đầu tư / Khách hàng
+                  </label>
+                  <input
+                    type="text"
+                    value={project.customerName}
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        customerName: e.target.value,
+                      })
+                    }
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Mã đơn sản xuất (Order Code)
+                  </label>
+                  <input
+                    type="text"
+                    value={project.orderCode}
+                    onChange={(e) =>
+                      onChangeProject({...project, orderCode: e.target.value})
+                    }
+                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 pt-2">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="text-[11px] text-slate-500">Mã ván dự án</div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
+                    {project.materials.length} loại
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="text-[11px] text-slate-500">
+                    Phụ kiện đang bật
+                  </div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-blue-700 tabular-nums">
+                    {project.hardware.filter((h) => h.enabled).length} mục
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="text-[11px] text-slate-500">
+                    Giá ván TB / tấm
+                  </div>
+                  <div className="mt-0.5 font-mono text-sm font-bold text-emerald-700 tabular-nums">
+                    {formatVnd(
+                      Math.round(
+                        project.materials.reduce(
+                          (s, m) => s + m.unitPriceVnd,
+                          0,
+                        ) / Math.max(1, project.materials.length),
+                      ),
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex shrink-0 items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3">
+          <span className="text-[11px] text-slate-500">
+            Đơn giá vật tư & phụ kiện tự động tính vào Bảng tổng hợp BOM và file
+            CSV xuất xưởng.
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            Lưu & Đóng
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
