@@ -358,6 +358,19 @@ export interface CustomFunctionalPanel {
   materialId?: string;
 }
 
+export type SideToFloorMode = 'none' | 'both' | 'left' | 'right';
+
+export interface ScribeFillersConfig {
+  leftEnabled: boolean; // Nẹp gia giảm tường trái
+  leftWidth: number; // Rộng nẹp trái (mm, mặc định 50)
+  rightEnabled: boolean; // Nẹp gia giảm tường phải
+  rightWidth: number; // Rộng nẹp phải (mm, mặc định 50)
+  topEnabled: boolean; // Len nóc / Nẹp gia giảm trần
+  topHeight: number; // Cao len nóc (mm, mặc định 80)
+  frontSetback: number; // Lùi vào so với mép trước thùng (mm; 0 = bằng thùng, số âm = nhô bằng cánh)
+  matchFrontMaterial: boolean; // true = dùng vật liệu cánh, false = dùng vật liệu thùng
+}
+
 export interface CabinetConfig {
   preset: CabinetPresetId;
   name: string;
@@ -373,6 +386,11 @@ export interface CabinetConfig {
   topStyle: 'full' | 'stretchers';
   topJoint?: HorizontalJointType; // Nóc lọt / Nóc phủ / Phủ trái / Phủ phải
   bottomJoint?: HorizontalJointType; // Đáy lọt / Đáy phủ / Phủ trái / Phủ phải
+  sideToFloor?: SideToFloorMode; // Hông phủ xuống len chân (không / 2 hồi / trái / phải)
+  plinthBarCount?: number; // Số lượng thanh len chân gỗ ngang (1..4, mặc định 2)
+  plinthCrossBraces?: number; // Số thanh đố chống sâu giữa các thanh len chân (0..4)
+  plinthRecess?: number; // Khoảng thụt lùi mặt trước len chân (mm, mặc định 40)
+  scribeFillers?: ScribeFillersConfig; // Nẹp gia giảm 3 bên (trái, phải) & len nóc trần
   doorGap: number; // Khe hở cánh (mm, mặc định 3)
   backInset: number; // Khoảng lùi rãnh hậu từ mép sau (mm, mặc định 16)
   grooveDepth: number; // Chiều sâu rãnh hậu (mm, mặc định 8)
@@ -440,6 +458,7 @@ export type PanelRole =
   | 'shelf'
   | 'slanted_shelf'
   | 'corner_filler'
+  | 'scribe_filler'
   | 'door_left'
   | 'door_right'
   | 'door_flip_up'

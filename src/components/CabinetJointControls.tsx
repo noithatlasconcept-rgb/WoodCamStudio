@@ -10,7 +10,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import {NumericInput} from './NumericInput';
-import {BACK_PRESET_EDGES, resolveBackEdges} from '../engine/parametric';
+import {
+  BACK_PRESET_EDGES,
+  detectBackMountPreset,
+  resolveBackPlane,
+} from '../engine/parametric';
 import {
   BackEdgeConfig,
   BackEdgeMode,
@@ -20,6 +24,8 @@ import {
   CustomPanelKind,
   HorizontalJointType,
   ProjectMaterial,
+  ScribeFillersConfig,
+  SideToFloorMode,
 } from '../types/cabinet';
 
 const JOINT_OPTIONS: {value: HorizontalJointType; label: string}[] = [
@@ -27,6 +33,13 @@ const JOINT_OPTIONS: {value: HorizontalJointType; label: string}[] = [
   {value: 'overlay', label: 'Phủ 2 hồi'},
   {value: 'overlay_left', label: 'Phủ trái'},
   {value: 'overlay_right', label: 'Phủ phải'},
+];
+
+const SIDE_TO_FLOOR_OPTIONS: {value: SideToFloorMode; label: string}[] = [
+  {value: 'none', label: 'Không phủ'},
+  {value: 'both', label: 'Phủ 2 hồi'},
+  {value: 'left', label: 'Phủ trái'},
+  {value: 'right', label: 'Phủ phải'},
 ];
 
 const BACK_PRESET_OPTIONS: {
@@ -49,6 +62,17 @@ const BACK_EDGE_MODES: {value: BackEdgeMode; label: string}[] = [
   {value: 'inset', label: 'Lọt lòng'},
 ];
 
+const DEFAULT_SCRIBE_FILLERS: ScribeFillersConfig = {
+  leftEnabled: false,
+  leftWidth: 50,
+  rightEnabled: false,
+  rightWidth: 50,
+  topEnabled: false,
+  topHeight: 80,
+  frontSetback: 0,
+  matchFrontMaterial: true,
+};
+
 interface CarcassJointControlsProps {
   config: CabinetConfig;
   onPatchConfig: (patch: Partial<CabinetConfig>) => void;
@@ -60,15 +84,76 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
 }) => {
   const topJoint: HorizontalJointType = config.topJoint ?? 'inset';
   const bottomJoint: HorizontalJointType = config.bottomJoint ?? 'inset';
-  const backPreset: BackMountPreset = config.backMountPreset ?? 'groove';
-  const backEdges = resolveBackEdges(config);
-  const hasBack = config.customShell?.back ?? true;
+  const sideToFloor: SideToFloorMode = config.sideToFloor ?? 'none';
 
-  const handleSelectBackPreset = (preset: Exclude<BackMountPreset, 'custom'>) => {
+  const currentShell = {
+    left: config.customShell?.left ?? true,
+    right: config.customShell?.right ?? true,
+    top: config.customShell?.top ?? true,
+    bottom: config.customShell?.bottom ?? true,
+    back: config.customShell?.back ?? true,
+    plinth: config.customShell?.plinth ?? true,
+  };
+
+  const hasBack = currentShell.back;
+  const backPlane = resolveBackPlane(config, hasBack);
+  const backEdges = backPlane.edges;
+  const activeBackPreset: BackMountPreset = detectBackMountPreset(backEdges);
+
+  const baseStyle =
+    config.baseStyle ?? (config.plinthHeight > 0 ? 'plinth' : 'none');
+  const hasWoodenPlinth =
+    config.plinthHeight > 0 && baseStyle === 'plinth' && currentShell.plinth;
+  const plinthBarCount = config.plinthBarCount ?? 2;
+  const plinthCrossBraces = config.plinthCrossBraces ?? 0;
+  const plinthRecess = config.plinthRecess ?? 40;
+
+  const scribe: ScribeFillersConfig = {
+    ...DEFAULT_SCRIBE_FILLERS,
+    ...(config.scribeFillers ?? {}),
+  };
+  const anyScribeEnabled =
+    scribe.leftEnabled || scribe.rightEnabled || scribe.topEnabled;
+
+  const patchScribe = (partial: Partial<ScribeFillersConfig>) => {
     onPatchConfig({
+      scribeFillers: {
+        ...scribe,
+        ...partial,
+      },
+    });
+  };
+
+  const handleSelectSideToFloor = (mode: SideToFloorMode) => {
+    const patch: Partial<CabinetConfig> = {sideToFloor: mode};
+    if (mode !== 'none' && (!hasWoodenPlinth || config.plinthHeight <= 0)) {
+      patch.plinthHeight = config.plinthHeight > 0 ? config.plinthHeight : 100;
+      patch.baseStyle = 'plinth';
+      patch.customShell = {...currentShell, plinth: true};
+    }
+    onPatchConfig(patch);
+  };
+
+  const handleEnableWoodenPlinth = () => {
+    onPatchConfig({
+      plinthHeight: config.plinthHeight > 0 ? config.plinthHeight : 100,
+      baseStyle: 'plinth',
+      plinthBarCount: config.plinthBarCount ?? 2,
+      customShell: {...currentShell, plinth: true},
+    });
+  };
+
+  const handleSelectBackPreset = (
+    preset: Exclude<BackMountPreset, 'custom'>,
+  ) => {
+    const patch: Partial<CabinetConfig> = {
       backMountPreset: preset,
       backEdges: {...BACK_PRESET_EDGES[preset]},
-    });
+    };
+    if (!hasBack) {
+      patch.customShell = {...currentShell, back: true};
+    }
+    onPatchConfig(patch);
   };
 
   const handleChangeSingleBackEdge = (
@@ -79,29 +164,33 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
       ...backEdges,
       [edge]: mode,
     };
-    onPatchConfig({
-      backMountPreset: 'custom',
+    const matchedPreset = detectBackMountPreset(nextEdges);
+    const patch: Partial<CabinetConfig> = {
+      backMountPreset: matchedPreset,
       backEdges: nextEdges,
-    });
+    };
+    if (!hasBack) {
+      patch.customShell = {...currentShell, back: true};
+    }
+    onPatchConfig(patch);
   };
 
-  const usesGroove =
-    backEdges.left === 'groove' ||
-    backEdges.right === 'groove' ||
-    backEdges.top === 'groove' ||
-    backEdges.bottom === 'groove';
-  const usesRabbet =
-    backEdges.left === 'rabbet' ||
-    backEdges.right === 'rabbet' ||
-    backEdges.top === 'rabbet' ||
-    backEdges.bottom === 'rabbet';
+  const usesGroove = backPlane.usesGroove;
+  const usesRabbet = backPlane.usesRabbet;
+  const allInset =
+    backEdges.left === 'inset' &&
+    backEdges.right === 'inset' &&
+    backEdges.top === 'inset' &&
+    backEdges.bottom === 'inset';
+  const usesBackInset = usesGroove || allInset;
+  const doorFlushSetback = -(config.boardThickness + 2);
 
   return (
     <div className="space-y-4">
-      {/* Top & Bottom Joint Construction (Nóc lọt / Nóc phủ / Đáy lọt / Đáy phủ) */}
+      {/* 1. Top & Bottom Joint Construction + Hông phủ xuống len chân */}
       <div className="space-y-2.5">
         <h4 className="text-xs font-semibold text-slate-900">
-          Liên kết Nóc & Đáy với Hồi (Lọt / Phủ)
+          Liên kết Nóc, Đáy & Hông phủ xuống len chân
         </h4>
         <div className="space-y-2">
           <div>
@@ -169,10 +258,149 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
               ))}
             </div>
           </div>
+
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-[11px] font-medium text-slate-600">
+                Hông phủ xuống len chân (chạm sàn Y=0)
+              </span>
+              <span className="text-[10px] text-slate-400">
+                {sideToFloor === 'none'
+                  ? 'Hồi dừng tại mặt len chân'
+                  : sideToFloor === 'both'
+                    ? '2 hồi kéo sát sàn, len co lọt trong'
+                    : sideToFloor === 'left'
+                      ? 'Hồi trái sát sàn, hồi phải dừng trên len'
+                      : 'Hồi phải sát sàn, hồi trái dừng trên len'}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {SIDE_TO_FLOOR_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => handleSelectSideToFloor(opt.value)}
+                  className={`rounded border px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
+                    sideToFloor === opt.value
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Back Panel Construction (Lùa rãnh / Chành hèm / Phủ trái / Phủ phải / 4 cạnh độc lập) */}
+      {/* 2. Len chân gỗ có số lượng thanh & thanh chống sâu */}
+      <div className="space-y-2.5 border-t border-slate-200 pt-3.5">
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs font-semibold text-slate-900">
+            Len chân gỗ & Số lượng thanh đỡ
+          </h4>
+          {hasWoodenPlinth ? (
+            <span className="font-mono text-[10px] text-slate-500">
+              Cao {config.plinthHeight}mm · {plinthBarCount} thanh ngang
+              {plinthCrossBraces > 0 ? ` + ${plinthCrossBraces} đố sâu` : ''}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={handleEnableWoodenPlinth}
+              className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-100"
+            >
+              + Bật len chân gỗ (100mm)
+            </button>
+          )}
+        </div>
+
+        {hasWoodenPlinth ? (
+          <div className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <span className="mb-1 block text-[10px] font-medium text-slate-600">
+                  Số thanh len gỗ ngang
+                </span>
+                <div className="grid grid-cols-4 gap-1">
+                  {[1, 2, 3, 4].map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => onPatchConfig({plinthBarCount: count})}
+                      className={`h-7 rounded border font-mono text-[11px] font-semibold transition-colors ${
+                        plinthBarCount === count
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="mb-1 block text-[10px] font-medium text-slate-600">
+                  Thanh đố chống sâu
+                </span>
+                <div className="grid grid-cols-4 gap-1">
+                  {[0, 2, 3, 4].map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => onPatchConfig({plinthCrossBraces: count})}
+                      className={`h-7 rounded border font-mono text-[11px] font-semibold transition-colors ${
+                        plinthCrossBraces === count
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                  Chiều cao len chân (mm)
+                </label>
+                <NumericInput
+                  value={config.plinthHeight}
+                  min={40}
+                  max={250}
+                  step={10}
+                  onChange={(v) => onPatchConfig({plinthHeight: v})}
+                  className="h-7 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                  Thụt lùi mặt trước len (mm)
+                </label>
+                <NumericInput
+                  value={plinthRecess}
+                  min={0}
+                  max={150}
+                  step={5}
+                  onChange={(v) => onPatchConfig({plinthRecess: v})}
+                  className="h-7 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900"
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500">
+            Tủ đang dùng kiểu không len hoặc chân tăng chỉnh. Bấm nút trên để chuyển sang khung len chân gỗ nhiều thanh.
+          </p>
+        )}
+      </div>
+
+      {/* 3. Back Panel Construction (Lùa rãnh / Chành hèm / Phủ trái / Phủ phải / 4 cạnh độc lập) */}
       <div className="space-y-2.5 border-t border-slate-200 pt-3.5">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-semibold text-slate-900">
@@ -180,15 +408,15 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
           </h4>
           {!hasBack && (
             <span className="text-[10px] font-medium text-amber-600">
-              Đang tắt tấm hậu
+              Đang tắt hậu (chọn kiểu để tự bật)
             </span>
           )}
         </div>
 
-        <div className={`space-y-2.5 ${!hasBack ? 'opacity-50' : ''}`}>
+        <div className={`space-y-2.5 ${!hasBack ? 'opacity-70' : ''}`}>
           <div className="grid grid-cols-3 gap-1.5">
             {BACK_PRESET_OPTIONS.map((p) => {
-              const active = backPreset === p.id;
+              const active = hasBack && activeBackPreset === p.id;
               return (
                 <button
                   key={p.id}
@@ -217,9 +445,9 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
               <span className="text-[11px] font-semibold text-slate-800">
                 Can thiệp độc lập từng cạnh hậu
               </span>
-              {backPreset === 'custom' && (
+              {activeBackPreset === 'custom' && hasBack && (
                 <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                  Tùy biến
+                  Tùy biến 4 cạnh
                 </span>
               )}
             </div>
@@ -255,6 +483,25 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 </div>
               ))}
             </div>
+            {hasBack && (
+              <div className="border-t border-slate-200/80 pt-1.5 text-[10px] text-slate-600">
+                Mặt phẳng hậu:{' '}
+                <span className="font-mono font-semibold text-slate-800">
+                  {backPlane.backRearOffset > 0
+                    ? `Lùi ${backPlane.backRearOffset}mm từ mép sau`
+                    : 'Sát mép sau thùng (0mm)'}
+                </span>
+                {backPlane.usesOverlay && (
+                  <span>
+                    {' '}
+                    · Cạnh phủ tự trừ sâu hồi/nóc/đáy{' '}
+                    <span className="font-mono font-semibold">
+                      {backPlane.overlayTrimBack}mm
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Groove & Rabbet Technical Mill Depths */}
@@ -282,12 +529,12 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
               </label>
               <NumericInput
                 value={config.backInset}
-                min={8}
+                min={0}
                 max={40}
                 step={1}
                 onChange={(v) => onPatchConfig({backInset: v})}
                 className={`h-7 w-full rounded border px-2 font-mono text-xs tabular-nums ${
-                  usesGroove
+                  usesBackInset
                     ? 'border-blue-300 bg-white text-slate-900'
                     : 'border-slate-200 bg-slate-50 text-slate-500'
                 }`}
@@ -312,6 +559,211 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 4. Nẹp gia giảm 3 bên (Trái / Phải) & Len nóc gia giảm trần */}
+      <div className="space-y-2.5 border-t border-slate-200 pt-3.5">
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs font-semibold text-slate-900">
+            Nẹp gia giảm 3 bên & Len nóc (tường – trần)
+          </h4>
+          {anyScribeEnabled && (
+            <button
+              type="button"
+              onClick={() =>
+                patchScribe({
+                  leftEnabled: false,
+                  rightEnabled: false,
+                  topEnabled: false,
+                })
+              }
+              className="text-[10px] font-medium text-slate-500 hover:text-red-600"
+            >
+              Tắt tất cả
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          {/* Left wall scribe */}
+          <div
+            className={`rounded-md border p-2 transition-colors ${
+              scribe.leftEnabled
+                ? 'border-blue-400 bg-blue-50/50'
+                : 'border-slate-200 bg-white'
+            }`}
+          >
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={scribe.leftEnabled}
+                onChange={(e) => patchScribe({leftEnabled: e.target.checked})}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+              />
+              <span className="text-[11px] font-semibold text-slate-800">
+                Nẹp trái
+              </span>
+            </label>
+            <div className="mt-1.5 flex items-center gap-1">
+              <NumericInput
+                value={scribe.leftWidth}
+                min={15}
+                max={300}
+                step={5}
+                onChange={(v) =>
+                  patchScribe({leftWidth: v, leftEnabled: true})
+                }
+                className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-xs tabular-nums text-slate-900"
+              />
+              <span className="text-[10px] text-slate-400">mm</span>
+            </div>
+          </div>
+
+          {/* Right wall scribe */}
+          <div
+            className={`rounded-md border p-2 transition-colors ${
+              scribe.rightEnabled
+                ? 'border-blue-400 bg-blue-50/50'
+                : 'border-slate-200 bg-white'
+            }`}
+          >
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={scribe.rightEnabled}
+                onChange={(e) => patchScribe({rightEnabled: e.target.checked})}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+              />
+              <span className="text-[11px] font-semibold text-slate-800">
+                Nẹp phải
+              </span>
+            </label>
+            <div className="mt-1.5 flex items-center gap-1">
+              <NumericInput
+                value={scribe.rightWidth}
+                min={15}
+                max={300}
+                step={5}
+                onChange={(v) =>
+                  patchScribe({rightWidth: v, rightEnabled: true})
+                }
+                className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-xs tabular-nums text-slate-900"
+              />
+              <span className="text-[10px] text-slate-400">mm</span>
+            </div>
+          </div>
+
+          {/* Top ceiling fascia / Len nóc */}
+          <div
+            className={`rounded-md border p-2 transition-colors ${
+              scribe.topEnabled
+                ? 'border-blue-400 bg-blue-50/50'
+                : 'border-slate-200 bg-white'
+            }`}
+          >
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={scribe.topEnabled}
+                onChange={(e) => patchScribe({topEnabled: e.target.checked})}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+              />
+              <span className="text-[11px] font-semibold text-slate-800">
+                Len nóc
+              </span>
+            </label>
+            <div className="mt-1.5 flex items-center gap-1">
+              <NumericInput
+                value={scribe.topHeight}
+                min={20}
+                max={400}
+                step={10}
+                onChange={(v) => patchScribe({topHeight: v, topEnabled: true})}
+                className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-xs tabular-nums text-slate-900"
+              />
+              <span className="text-[10px] text-slate-400">mm</span>
+            </div>
+          </div>
+        </div>
+
+        {anyScribeEnabled && (
+          <div className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] font-medium text-slate-600">
+                Vị trí mặt trước nẹp & len nóc
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => patchScribe({frontSetback: 0})}
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                    scribe.frontSetback === 0
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Bằng thùng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => patchScribe({frontSetback: doorFlushSetback})}
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                    scribe.frontSetback === doorFlushSetback
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Bằng cánh
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                  Lùi mặt trước (mm, âm = nhô ra)
+                </label>
+                <NumericInput
+                  value={scribe.frontSetback}
+                  min={-(config.boardThickness + 6)}
+                  max={150}
+                  step={1}
+                  onChange={(v) => patchScribe({frontSetback: v})}
+                  className="h-7 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                  Vật liệu nẹp & len nóc
+                </label>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => patchScribe({matchFrontMaterial: true})}
+                    className={`h-7 rounded border text-[10px] font-medium ${
+                      scribe.matchFrontMaterial
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Màu cánh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => patchScribe({matchFrontMaterial: false})}
+                    className={`h-7 rounded border text-[10px] font-medium ${
+                      !scribe.matchFrontMaterial
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Màu thùng
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

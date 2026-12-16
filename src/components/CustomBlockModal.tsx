@@ -48,6 +48,8 @@ import {
   PartVisibility,
   ProjectMaterial,
   RoomConfig,
+  ScribeFillersConfig,
+  SideToFloorMode,
 } from '../types/cabinet';
 
 interface CustomBlockModalProps {
@@ -362,6 +364,20 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   const [topStyle, setTopStyle] = useState<'full' | 'stretchers'>('full');
   const [topJoint, setTopJoint] = useState<HorizontalJointType>('overlay');
   const [bottomJoint, setBottomJoint] = useState<HorizontalJointType>('inset');
+  const [sideToFloor, setSideToFloor] = useState<SideToFloorMode>('none');
+  const [plinthBarCount, setPlinthBarCount] = useState(2);
+  const [plinthCrossBraces, setPlinthCrossBraces] = useState(0);
+  const [plinthRecess, setPlinthRecess] = useState(40);
+  const [scribeFillers, setScribeFillers] = useState<ScribeFillersConfig>({
+    leftEnabled: false,
+    leftWidth: 50,
+    rightEnabled: false,
+    rightWidth: 50,
+    topEnabled: false,
+    topHeight: 80,
+    frontSetback: 0,
+    matchFrontMaterial: true,
+  });
   const [backMountPreset, setBackMountPreset] =
     useState<BackMountPreset>('rabbet');
   const [backEdges, setBackEdges] = useState<BackEdgeConfig>({
@@ -418,6 +434,20 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     setTopStyle(tpl.topStyle);
     setTopJoint(tpl.topJoint);
     setBottomJoint(tpl.bottomJoint);
+    setSideToFloor('none');
+    setPlinthBarCount(2);
+    setPlinthCrossBraces(0);
+    setPlinthRecess(40);
+    setScribeFillers({
+      leftEnabled: false,
+      leftWidth: 50,
+      rightEnabled: false,
+      rightWidth: 50,
+      topEnabled: false,
+      topHeight: 80,
+      frontSetback: 0,
+      matchFrontMaterial: true,
+    });
     setBackMountPreset(tpl.backMountPreset);
     if (tpl.backMountPreset !== 'custom') {
       setBackEdges({...BACK_PRESET_EDGES[tpl.backMountPreset]});
@@ -516,6 +546,11 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       topStyle,
       topJoint,
       bottomJoint,
+      sideToFloor,
+      plinthBarCount,
+      plinthCrossBraces,
+      plinthRecess,
+      scribeFillers,
       doorGap: 3,
       backInset,
       grooveDepth,
@@ -562,6 +597,11 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     topStyle,
     topJoint,
     bottomJoint,
+    sideToFloor,
+    plinthBarCount,
+    plinthCrossBraces,
+    plinthRecess,
+    scribeFillers,
     backInset,
     grooveDepth,
     rabbetDepth,
@@ -579,12 +619,25 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   const handlePatchJointConfig = (patch: Partial<CabinetConfig>) => {
     if (patch.topJoint !== undefined) setTopJoint(patch.topJoint);
     if (patch.bottomJoint !== undefined) setBottomJoint(patch.bottomJoint);
+    if (patch.sideToFloor !== undefined) setSideToFloor(patch.sideToFloor);
+    if (patch.plinthHeight !== undefined) setPlinthHeight(patch.plinthHeight);
+    if (patch.baseStyle !== undefined) setBaseStyle(patch.baseStyle);
+    if (patch.plinthBarCount !== undefined)
+      setPlinthBarCount(patch.plinthBarCount);
+    if (patch.plinthCrossBraces !== undefined)
+      setPlinthCrossBraces(patch.plinthCrossBraces);
+    if (patch.plinthRecess !== undefined) setPlinthRecess(patch.plinthRecess);
+    if (patch.scribeFillers !== undefined)
+      setScribeFillers(patch.scribeFillers);
     if (patch.backMountPreset !== undefined)
       setBackMountPreset(patch.backMountPreset);
     if (patch.backEdges !== undefined) setBackEdges(patch.backEdges);
     if (patch.backInset !== undefined) setBackInset(patch.backInset);
     if (patch.grooveDepth !== undefined) setGrooveDepth(patch.grooveDepth);
     if (patch.rabbetDepth !== undefined) setRabbetDepth(patch.rabbetDepth);
+    if (patch.customShell !== undefined) {
+      setShell((prev) => ({...prev, ...patch.customShell}));
+    }
   };
 
   const previewModule = useMemo<CabinetModule>(

@@ -46,6 +46,25 @@ export const BACK_PRESET_EDGES: Record<
   inset: {left: 'inset', right: 'inset', top: 'inset', bottom: 'inset'},
 };
 
+export function detectBackMountPreset(edges: BackEdgeConfig): BackMountPreset {
+  const keys = Object.keys(BACK_PRESET_EDGES) as Exclude<
+    BackMountPreset,
+    'custom'
+  >[];
+  for (const k of keys) {
+    const p = BACK_PRESET_EDGES[k];
+    if (
+      p.left === edges.left &&
+      p.right === edges.right &&
+      p.top === edges.top &&
+      p.bottom === edges.bottom
+    ) {
+      return k;
+    }
+  }
+  return 'custom';
+}
+
 export function resolveBackEdges(config: CabinetConfig): BackEdgeConfig {
   const preset = config.backMountPreset ?? 'groove';
   if (preset === 'custom' && config.backEdges) {
@@ -60,6 +79,84 @@ export function resolveBackEdges(config: CabinetConfig): BackEdgeConfig {
     return {...BACK_PRESET_EDGES[preset]};
   }
   return {...BACK_PRESET_EDGES.groove};
+}
+
+export interface ResolvedBackPlane {
+  edges: BackEdgeConfig;
+  usesGroove: boolean;
+  usesRabbet: boolean;
+  usesOverlay: boolean;
+  /** Distance from rear face (-D/2) to the back face of the back panel (mm) */
+  backRearOffset: number;
+  /** Local Z of the back panel center */
+  backZ: number;
+  /** Local Z of the interior-facing front surface of the back panel */
+  backFrontFaceZ: number;
+  /** Rear trim amount applied to carcass panels whose back edge is 'overlay' */
+  overlayTrimBack: number;
+}
+
+export function resolveBackPlane(
+  config: CabinetConfig,
+  hasBack: boolean,
+): ResolvedBackPlane {
+  const D = Math.max(220, config.depth);
+  const Tb = config.backThickness;
+  const backInset = Math.max(0, Math.min(40, config.backInset ?? 16));
+  const edges = resolveBackEdges(config);
+
+  const usesGroove =
+    edges.left === 'groove' ||
+    edges.right === 'groove' ||
+    edges.top === 'groove' ||
+    edges.bottom === 'groove';
+  const usesRabbet =
+    edges.left === 'rabbet' ||
+    edges.right === 'rabbet' ||
+    edges.top === 'rabbet' ||
+    edges.bottom === 'rabbet';
+  const usesOverlay =
+    edges.left === 'overlay' ||
+    edges.right === 'overlay' ||
+    edges.top === 'overlay' ||
+    edges.bottom === 'overlay';
+  const allInset =
+    edges.left === 'inset' &&
+    edges.right === 'inset' &&
+    edges.top === 'inset' &&
+    edges.bottom === 'inset';
+
+  if (!hasBack) {
+    return {
+      edges,
+      usesGroove,
+      usesRabbet,
+      usesOverlay,
+      backRearOffset: 0,
+      backZ: -D / 2,
+      backFrontFaceZ: -D / 2,
+      overlayTrimBack: 0,
+    };
+  }
+
+  // If ANY edge uses a groove, or ALL 4 edges are inset, honor backInset from the rear face.
+  // Otherwise (rabbet / overlay / rabbet+overlay / overlay+inset), seat flush at the rear face (0mm).
+  const backRearOffset = usesGroove || allInset ? backInset : 0;
+  const backRearZ = -D / 2 + backRearOffset;
+  const backZ = backRearZ + Tb / 2;
+  const backFrontFaceZ = backRearZ + Tb;
+  const overlayTrimBack = backRearOffset + Tb;
+
+  return {
+    edges,
+    usesGroove,
+    usesRabbet,
+    usesOverlay,
+    backRearOffset,
+    backZ,
+    backFrontFaceZ,
+    overlayTrimBack,
+  };
 }
 
 function round1(value: number): number {
@@ -107,7 +204,8 @@ export function resolveAutoEdgeBanding(
     role === 'door_right' ||
     role === 'door_flip_up' ||
     role === 'drawer_front' ||
-    role === 'corner_filler';
+    role === 'corner_filler' ||
+    role === 'scribe_filler';
 
   if (rule === 'all_four_edges') {
     const t = baseThickness;
@@ -366,37 +464,37 @@ export function generateModulePanels(
 
   const topJoint = config.topJoint ?? 'inset';
   const bottomJoint = config.bottomJoint ?? 'inset';
-  const backEdges = resolveBackEdges(config);
+  const sideToFloor = config.sideToFloor ?? 'none';
+  const backPlane = resolveBackPlane(config, shell.back);
+  const backEdges = backPlane.edges;
+  const backFrontFaceZ = backPlane.backFrontFaceZ;
+  const overlayTrimBack = backPlane.overlayTrimBack;
   const rabbetDepth = Math.max(
     4,
     Math.min(Math.max(4, T - 3), config.rabbetDepth ?? 10),
   );
 
-  // Determine whether back sits flush at rear face (-D/2 + Tb/2) or recessed in a groove
-  const isRearFlushBack =
-    shell.back &&
-    (backEdges.left === 'overlay' ||
-      backEdges.left === 'rabbet' ||
-      backEdges.right === 'overlay' ||
-      backEdges.right === 'rabbet' ||
-      backEdges.top === 'overlay' ||
-      backEdges.top === 'rabbet' ||
-      backEdges.bottom === 'overlay' ||
-      backEdges.bottom === 'rabbet');
-  const backFrontFaceZ = shell.back
-    ? isRearFlushBack
-      ? -D / 2 + Tb
-      : -D / 2 + backInset + Tb
-    : -D / 2;
+  // Side panels extending down to the floor (Y = 0) covering the plinth
+  const leftToFloor =
+    shell.left &&
+    plinthH > 0 &&
+    (sideToFloor === 'both' || sideToFloor === 'left');
+  const rightToFloor =
+    shell.right &&
+    plinthH > 0 &&
+    (sideToFloor === 'both' || sideToFloor === 'right');
 
   const topOverLeft =
     shell.top && (topJoint === 'overlay' || topJoint === 'overlay_left');
   const topOverRight =
     shell.top && (topJoint === 'overlay' || topJoint === 'overlay_right');
+  // If a side extends down to the floor over the plinth, the bottom panel sits inset against it
   const botOverLeft =
+    !leftToFloor &&
     shell.bottom &&
     (bottomJoint === 'overlay' || bottomJoint === 'overlay_left');
   const botOverRight =
+    !rightToFloor &&
     shell.bottom &&
     (bottomJoint === 'overlay' || bottomJoint === 'overlay_right');
 
@@ -430,25 +528,26 @@ export function generateModulePanels(
       );
 
     const finishedLength = round1(
-      args.role === 'back' || args.role === 'drawer_bottom'
-        ? Math.max(args.size3D.x, args.size3D.y, args.size3D.z)
-        : args.axisMap.uAxis.y !== 0
-          ? args.size3D.y
-          : args.axisMap.uAxis.x !== 0
-            ? args.size3D.x
-            : args.size3D.z,
+      args.role === 'back'
+        ? Math.max(args.size3D.x, args.size3D.y)
+        : args.role === 'drawer_bottom'
+          ? Math.max(args.size3D.x, args.size3D.z)
+          : args.axisMap.uAxis.y !== 0
+            ? args.size3D.y
+            : args.axisMap.uAxis.x !== 0
+              ? args.size3D.x
+              : args.size3D.z,
     );
     const finishedWidth = round1(
-      args.role === 'back' || args.role === 'drawer_bottom'
-        ? Math.min(
-            args.size3D.x === thickness ? args.size3D.y : args.size3D.x,
-            args.size3D.z === thickness ? args.size3D.y : args.size3D.z,
-          )
-        : args.axisMap.vAxis.z !== 0
-          ? args.size3D.z
-          : args.axisMap.vAxis.x !== 0
-            ? args.size3D.x
-            : args.size3D.y,
+      args.role === 'back'
+        ? Math.min(args.size3D.x, args.size3D.y)
+        : args.role === 'drawer_bottom'
+          ? Math.min(args.size3D.x, args.size3D.z)
+          : args.axisMap.vAxis.z !== 0
+            ? args.size3D.z
+            : args.axisMap.vAxis.x !== 0
+              ? args.size3D.x
+              : args.size3D.y,
     );
 
     const cutLength = Math.max(
@@ -521,19 +620,20 @@ export function generateModulePanels(
     });
   };
 
-  // 1. Hồi trái & Hồi phải (tự động điều chỉnh chiều cao theo nóc phủ / đáy phủ và chiều sâu theo hậu phủ)
+  // 1. Hồi trái & Hồi phải (hỗ trợ hông phủ xuống len chân, nóc phủ / đáy phủ, hậu phủ)
   if (shell.left) {
-    const leftYMin = plinthH + (botOverLeft ? T : 0);
+    const leftYMin = leftToFloor ? 0 : plinthH + (botOverLeft ? T : 0);
     const leftYMax = H - (topOverLeft ? T : 0);
     const leftH = Math.max(40, leftYMax - leftYMin);
     const leftCenterY = (leftYMin + leftYMax) / 2;
-    const leftTrimBack = shell.back && backEdges.left === 'overlay' ? Tb : 0;
+    const leftTrimBack =
+      shell.back && backEdges.left === 'overlay' ? overlayTrimBack : 0;
     const leftDepth = Math.max(80, D - leftTrimBack);
     const leftZ = leftTrimBack / 2;
     pushPanel({
       localId: 'side_left',
       codeSuffix: 'H01',
-      name: 'Hồi trái',
+      name: leftToFloor ? 'Hồi trái (phủ xuống sàn)' : 'Hồi trái',
       role: 'side_left',
       defaultMat: carcassMat,
       thicknessOverride: T,
@@ -550,17 +650,18 @@ export function generateModulePanels(
   }
 
   if (shell.right) {
-    const rightYMin = plinthH + (botOverRight ? T : 0);
+    const rightYMin = rightToFloor ? 0 : plinthH + (botOverRight ? T : 0);
     const rightYMax = H - (topOverRight ? T : 0);
     const rightH = Math.max(40, rightYMax - rightYMin);
     const rightCenterY = (rightYMin + rightYMax) / 2;
-    const rightTrimBack = shell.back && backEdges.right === 'overlay' ? Tb : 0;
+    const rightTrimBack =
+      shell.back && backEdges.right === 'overlay' ? overlayTrimBack : 0;
     const rightDepth = Math.max(80, D - rightTrimBack);
     const rightZ = rightTrimBack / 2;
     pushPanel({
       localId: 'side_right',
       codeSuffix: 'H02',
-      name: 'Hồi phải',
+      name: rightToFloor ? 'Hồi phải (phủ xuống sàn)' : 'Hồi phải',
       role: 'side_right',
       defaultMat: carcassMat,
       thicknessOverride: T,
@@ -583,18 +684,19 @@ export function generateModulePanels(
     const botXMax = W / 2 - (shell.right && !botOverRight ? T : 0);
     const botW = Math.max(40, botXMax - botXMin);
     const botCenterX = (botXMin + botXMax) / 2;
-    const botTrimBack = shell.back && backEdges.bottom === 'overlay' ? Tb : 0;
+    const botTrimBack =
+      shell.back && backEdges.bottom === 'overlay' ? overlayTrimBack : 0;
     const botDepth = Math.max(80, D - botTrimBack);
     const botZ = botTrimBack / 2;
     pushPanel({
       localId: 'bottom',
       codeSuffix: 'D01',
       name:
-        bottomJoint === 'overlay'
+        botOverLeft && botOverRight
           ? 'Đáy tủ (phủ 2 hồi)'
-          : bottomJoint === 'overlay_left'
+          : botOverLeft
             ? 'Đáy tủ (phủ trái)'
-            : bottomJoint === 'overlay_right'
+            : botOverRight
               ? 'Đáy tủ (phủ phải)'
               : 'Đáy tủ',
       role: 'bottom',
@@ -619,7 +721,8 @@ export function generateModulePanels(
     const topXMax = W / 2 - (shell.right && !topOverRight ? T : 0);
     const topW = Math.max(40, topXMax - topXMin);
     const topCenterX = (topXMin + topXMax) / 2;
-    const topTrimBack = shell.back && backEdges.top === 'overlay' ? Tb : 0;
+    const topTrimBack =
+      shell.back && backEdges.top === 'overlay' ? overlayTrimBack : 0;
 
     if (config.topStyle === 'stretchers') {
       const stretcherDepth = Math.min(STRETCHER_DEPTH, Math.max(70, D / 4));
@@ -692,55 +795,117 @@ export function generateModulePanels(
     }
   }
 
-  // 4. Chân / Len (chỉ sinh ván len khi baseStyle === 'plinth' và shell.plinth bật)
+  // 4. Len chân gỗ (hỗ trợ chọn số lượng thanh ngang 1..4, thanh chống sâu 0..4, và tự co khi hông phủ sàn)
   if (plinthH > 0 && baseStyle === 'plinth' && shell.plinth) {
-    const plinthZFront = D / 2 - 42 - T / 2;
-    pushPanel({
-      localId: 'plinth_front',
-      codeSuffix: 'L01',
-      name: 'Len chân trước',
-      role: 'plinth',
-      defaultMat: carcassMat,
-      thicknessOverride: T,
-      isFront: false,
-      localPosition: {x: 0, y: plinthH / 2, z: plinthZFront},
-      size3D: {x: W, y: plinthH, z: T},
-      axisMap: {
-        origin: {x: 0, y: plinthH / 2, z: plinthZFront},
-        uAxis: {x: 1, y: 0, z: 0},
-        vAxis: {x: 0, y: 1, z: 0},
-        nAxis: {x: 0, y: 0, z: -1},
-      },
+    const plinthXMin = -W / 2 + (leftToFloor ? T : 0);
+    const plinthXMax = W / 2 - (rightToFloor ? T : 0);
+    const plinthSpanW = Math.max(40, plinthXMax - plinthXMin);
+    const plinthCenterX = (plinthXMin + plinthXMax) / 2;
+
+    const plinthRecess = Math.max(
+      0,
+      Math.min(Math.max(0, D - 100), config.plinthRecess ?? 40),
+    );
+    const plinthZFront = D / 2 - plinthRecess - T / 2;
+    const plinthZBack = -D / 2 + 20 + T / 2;
+    const barCount = Math.max(
+      1,
+      Math.min(4, Math.round(config.plinthBarCount ?? 2)),
+    );
+
+    const railZs: number[] = [];
+    if (barCount === 1) {
+      railZs.push(plinthZFront);
+    } else {
+      for (let i = 0; i < barCount; i++) {
+        const ratio = i / (barCount - 1);
+        railZs.push(plinthZFront - ratio * (plinthZFront - plinthZBack));
+      }
+    }
+
+    railZs.forEach((rz, idx) => {
+      const isFrontRail = idx === 0;
+      const isBackRail = idx === railZs.length - 1 && railZs.length > 1;
+      const railName = isFrontRail
+        ? 'Len chân gỗ trước'
+        : isBackRail
+          ? 'Thanh đỡ chân gỗ sau'
+          : `Thanh đỡ chân gỗ giữa #${idx}`;
+      const localId = isFrontRail
+        ? 'plinth_front'
+        : isBackRail
+          ? 'plinth_back'
+          : `plinth_mid_${idx}`;
+      pushPanel({
+        localId,
+        codeSuffix: `L0${idx + 1}`,
+        name: railName,
+        role: 'plinth',
+        defaultMat: carcassMat,
+        thicknessOverride: T,
+        isFront: false,
+        localPosition: {x: plinthCenterX, y: plinthH / 2, z: rz},
+        size3D: {x: plinthSpanW, y: plinthH, z: T},
+        axisMap: {
+          origin: {x: plinthCenterX, y: plinthH / 2, z: rz},
+          uAxis: {x: 1, y: 0, z: 0},
+          vAxis: {x: 0, y: 1, z: 0},
+          nAxis: {x: 0, y: 0, z: isBackRail ? 1 : -1},
+        },
+      });
     });
 
-    const plinthZBack = -D / 2 + 25 + T / 2;
-    pushPanel({
-      localId: 'plinth_back',
-      codeSuffix: 'L02',
-      name: 'Thanh đỡ chân sau',
-      role: 'plinth',
-      defaultMat: carcassMat,
-      thicknessOverride: T,
-      isFront: false,
-      localPosition: {x: innerCenterX, y: plinthH / 2, z: plinthZBack},
-      size3D: {x: innerW, y: plinthH, z: T},
-      axisMap: {
-        origin: {x: innerCenterX, y: plinthH / 2, z: plinthZBack},
-        uAxis: {x: 1, y: 0, z: 0},
-        vAxis: {x: 0, y: 1, z: 0},
-        nAxis: {x: 0, y: 0, z: 1},
-      },
-    });
+    // Optional perpendicular wooden plinth cross-braces between front and rear rails
+    const crossCount = Math.max(
+      0,
+      Math.min(4, Math.round(config.plinthCrossBraces ?? 0)),
+    );
+    const braceClearDepth = plinthZFront - T / 2 - (plinthZBack + T / 2);
+    if (crossCount > 0 && braceClearDepth >= 40) {
+      const braceCenterZ = (plinthZFront + plinthZBack) / 2;
+      const braceXs: number[] = [];
+      if (crossCount === 1) {
+        braceXs.push(plinthCenterX);
+      } else {
+        const edgeMargin = T / 2;
+        const xStart = plinthXMin + edgeMargin;
+        const xEnd = plinthXMax - edgeMargin;
+        for (let i = 0; i < crossCount; i++) {
+          const ratio = i / (crossCount - 1);
+          braceXs.push(xStart + ratio * (xEnd - xStart));
+        }
+      }
+
+      braceXs.forEach((bx, idx) => {
+        pushPanel({
+          localId: `plinth_brace_${idx + 1}`,
+          codeSuffix: `LX${idx + 1}`,
+          name: `Thanh chống sâu chân gỗ #${idx + 1}`,
+          role: 'plinth',
+          defaultMat: carcassMat,
+          thicknessOverride: T,
+          isFront: false,
+          localPosition: {x: bx, y: plinthH / 2, z: braceCenterZ},
+          size3D: {x: T, y: plinthH, z: braceClearDepth},
+          axisMap: {
+            origin: {x: bx, y: plinthH / 2, z: braceCenterZ},
+            uAxis: {x: 0, y: 0, z: 1},
+            vAxis: {x: 0, y: 1, z: 0},
+            nAxis: {x: 1, y: 0, z: 0},
+          },
+        });
+      });
+    }
   }
 
   // 5. Hậu tủ (Hậu lùa rãnh / Chành hèm / Phủ trái / Phủ phải / Phủ toàn phần / Lọt lòng / 4 cạnh độc lập)
   if (shell.back) {
     const edgeSpan = (mode: BackEdgeConfig['left'], hasWall: boolean) => {
-      if (!hasWall) return 0; // goes to outer face
+      if (!hasWall) return 0; // extends to outer face when carcass wall absent
       if (mode === 'overlay') return 0; // extends all the way to outer face
-      if (mode === 'rabbet') return Math.max(0, T - (rabbetDepth - 1));
-      if (mode === 'groove') return Math.max(0, T - (grooveDepth - 1));
-      return T + 0.5; // inset inside clear cavity
+      if (mode === 'rabbet') return Math.max(0, T - Math.max(1, rabbetDepth - 1));
+      if (mode === 'groove') return Math.max(0, T - Math.max(1, grooveDepth - 1));
+      return T + 0.5; // inset inside clear cavity (0.5mm assembly clearance per side)
     };
 
     const backXMin = -W / 2 + edgeSpan(backEdges.left, shell.left);
@@ -752,23 +917,21 @@ export function generateModulePanels(
     const backH = Math.max(40, round1(backYMax - backYMin));
     const backCenterX = (backXMin + backXMax) / 2;
     const backCenterY = (backYMin + backYMax) / 2;
-    const backZ = isRearFlushBack
-      ? -D / 2 + Tb / 2
-      : -D / 2 + backInset + Tb / 2;
+    const backZ = backPlane.backZ;
 
-    const backPreset = config.backMountPreset ?? 'groove';
+    const resolvedPreset = detectBackMountPreset(backEdges);
     const backLabel =
-      backPreset === 'rabbet'
+      resolvedPreset === 'rabbet'
         ? 'Hậu tủ chành hèm'
-        : backPreset === 'overlay_full'
+        : resolvedPreset === 'overlay_full'
           ? 'Hậu tủ phủ toàn phần'
-          : backPreset === 'overlay_left'
+          : resolvedPreset === 'overlay_left'
             ? 'Hậu tủ phủ trái'
-            : backPreset === 'overlay_right'
+            : resolvedPreset === 'overlay_right'
               ? 'Hậu tủ phủ phải'
-              : backPreset === 'inset'
+              : resolvedPreset === 'inset'
                 ? 'Hậu tủ lọt lòng'
-                : backPreset === 'custom'
+                : resolvedPreset === 'custom'
                   ? 'Hậu tủ tùy biến 4 cạnh'
                   : 'Hậu tủ lùa rãnh';
 
@@ -867,8 +1030,9 @@ export function generateModulePanels(
     let bayUsableTopY = H - T;
     if (loftH > 0) {
       const loftY = H - T - loftH - T / 2;
-      const loftDepth = Math.max(120, D - backInset - Tb - 12);
-      const loftZ = -D / 2 + backInset + Tb + 2 + loftDepth / 2;
+      const loftClearDepth = Math.max(120, D / 2 - backFrontFaceZ - 12);
+      const loftZ = backFrontFaceZ + 2 + loftClearDepth / 2;
+      const loftDepth = loftClearDepth;
       pushPanel({
         localId: `${idPrefix}loft_shelf`,
         codeSuffix: `${colPrefix}ML${bayIdx + 1}`,
@@ -923,8 +1087,8 @@ export function generateModulePanels(
       nicheBottomY = plinthH + Math.max(T, drawerZoneH);
       nicheTopY = Math.min(bayUsableTopY - 220, nicheBottomY + nicheH);
 
-      const sepDepth = Math.max(120, D - backInset - Tb - 8);
-      const sepZ = -D / 2 + backInset + Tb + 2 + sepDepth / 2;
+      const sepDepth = Math.max(120, D / 2 - backFrontFaceZ - 8);
+      const sepZ = backFrontFaceZ + 2 + sepDepth / 2;
 
       // Support shelf under oven
       if (drawerCount > 0) {
@@ -991,8 +1155,8 @@ export function generateModulePanels(
     // Horizontal divider between drawer zone & main zone (when no niche)
     if (drawerCount > 0 && !isDrawerOnly && nicheH === 0 && doorZoneH > 120) {
       const sepY = drawersAtTop ? doorZoneTopY : doorZoneBottomY;
-      const sepDepth = Math.max(120, D - backInset - Tb - 22);
-      const sepZ = -D / 2 + backInset + Tb + 2 + sepDepth / 2;
+      const sepDepth = Math.max(120, D / 2 - backFrontFaceZ - 22);
+      const sepZ = backFrontFaceZ + 2 + sepDepth / 2;
       pushPanel({
         localId: `${idPrefix}divider_drawer_zone`,
         codeSuffix: `${colPrefix}NG0`,
@@ -1033,9 +1197,9 @@ export function generateModulePanels(
     if (shelfCount > 0 && shelfSpanH > 120) {
       const shelfDepth = Math.max(
         110,
-        D - backInset - Tb - (col.slantedShelves ? 28 : shelfSetback),
+        D / 2 - backFrontFaceZ - (col.slantedShelves ? 28 : shelfSetback),
       );
-      const shelfZ = -D / 2 + backInset + Tb + 4 + shelfDepth / 2;
+      const shelfZ = backFrontFaceZ + 4 + shelfDepth / 2;
       const step = shelfSpanH / (shelfCount + 1);
 
       for (let i = 0; i < shelfCount; i++) {
@@ -1072,7 +1236,7 @@ export function generateModulePanels(
       const sideClearance = config.slideType === 'side_mount' ? 13 : 5;
       const boxOuterW = Math.max(100, bayW - 2 * sideClearance);
       const boxInnerW = Math.max(60, boxOuterW - 2 * T);
-      const maxBoxDepth = D - backInset - Tb - 35;
+      const maxBoxDepth = D / 2 - backFrontFaceZ - 35;
       const boxDepth = Math.max(
         200,
         Math.min(500, Math.floor(maxBoxDepth / 50) * 50),
@@ -1715,6 +1879,100 @@ export function generateModulePanels(
       });
     }
   });
+
+  // 9. Nẹp gia giảm 3 bên (Trái / Phải) & Len nóc gia giảm trần
+  const sf = config.scribeFillers;
+  if (sf) {
+    const fillerMat = sf.matchFrontMaterial ? frontMat : carcassMat;
+    const setback = Math.max(-T - 6, Math.min(D - T, sf.frontSetback ?? 0));
+    const fillerZ = D / 2 - setback - T / 2;
+
+    const leftW =
+      sf.leftEnabled && sf.leftWidth > 0
+        ? Math.max(15, Math.min(300, sf.leftWidth))
+        : 0;
+    const rightW =
+      sf.rightEnabled && sf.rightWidth > 0
+        ? Math.max(15, Math.min(300, sf.rightWidth))
+        : 0;
+    const topH =
+      sf.topEnabled && sf.topHeight > 0
+        ? Math.max(20, Math.min(400, sf.topHeight))
+        : 0;
+
+    if (leftW > 0) {
+      const yMinL = leftToFloor || plinthH === 0 ? 0 : plinthH;
+      const hL = Math.max(40, H - yMinL);
+      const cxL = -W / 2 - leftW / 2;
+      const cyL = yMinL + hL / 2;
+      pushPanel({
+        localId: 'scribe_left',
+        codeSuffix: 'GG-T',
+        name: 'Nẹp gia giảm tường trái',
+        role: 'scribe_filler',
+        defaultMat: fillerMat,
+        thicknessOverride: T,
+        isFront: sf.matchFrontMaterial,
+        localPosition: {x: cxL, y: cyL, z: fillerZ},
+        size3D: {x: leftW, y: hL, z: T},
+        axisMap: {
+          origin: {x: cxL, y: cyL, z: fillerZ},
+          uAxis: {x: 0, y: 1, z: 0},
+          vAxis: {x: 1, y: 0, z: 0},
+          nAxis: {x: 0, y: 0, z: -1},
+        },
+      });
+    }
+
+    if (rightW > 0) {
+      const yMinR = rightToFloor || plinthH === 0 ? 0 : plinthH;
+      const hR = Math.max(40, H - yMinR);
+      const cxR = W / 2 + rightW / 2;
+      const cyR = yMinR + hR / 2;
+      pushPanel({
+        localId: 'scribe_right',
+        codeSuffix: 'GG-P',
+        name: 'Nẹp gia giảm tường phải',
+        role: 'scribe_filler',
+        defaultMat: fillerMat,
+        thicknessOverride: T,
+        isFront: sf.matchFrontMaterial,
+        localPosition: {x: cxR, y: cyR, z: fillerZ},
+        size3D: {x: rightW, y: hR, z: T},
+        axisMap: {
+          origin: {x: cxR, y: cyR, z: fillerZ},
+          uAxis: {x: 0, y: 1, z: 0},
+          vAxis: {x: 1, y: 0, z: 0},
+          nAxis: {x: 0, y: 0, z: -1},
+        },
+      });
+    }
+
+    if (topH > 0) {
+      const xMinT = -W / 2 - leftW;
+      const xMaxT = W / 2 + rightW;
+      const wT = Math.max(40, xMaxT - xMinT);
+      const cxT = (xMinT + xMaxT) / 2;
+      const cyT = H + topH / 2;
+      pushPanel({
+        localId: 'scribe_top',
+        codeSuffix: 'GG-N',
+        name: 'Len nóc gia giảm trần',
+        role: 'scribe_filler',
+        defaultMat: fillerMat,
+        thicknessOverride: T,
+        isFront: sf.matchFrontMaterial,
+        localPosition: {x: cxT, y: cyT, z: fillerZ},
+        size3D: {x: wT, y: topH, z: T},
+        axisMap: {
+          origin: {x: cxT, y: cyT, z: fillerZ},
+          uAxis: {x: 1, y: 0, z: 0},
+          vAxis: {x: 0, y: 1, z: 0},
+          nAxis: {x: 0, y: 0, z: -1},
+        },
+      });
+    }
+  }
 
   return panels;
 }

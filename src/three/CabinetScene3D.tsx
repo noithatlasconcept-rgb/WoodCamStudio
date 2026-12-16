@@ -602,6 +602,7 @@ function getExplodeOffset(panel: Panel, amount: number): [number, number, number
     case 'door_flip_up':
       return [0, s * 0.45, s * 1.3];
     case 'corner_filler':
+    case 'scribe_filler':
       return [0, 0, s * 1.2];
     case 'drawer_front':
       return [0, 0, s * 1.5];
