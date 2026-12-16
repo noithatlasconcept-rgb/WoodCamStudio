@@ -4,7 +4,11 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Eye,
+  EyeOff,
+  Redo2,
   Table2,
+  Undo2,
 } from 'lucide-react';
 import {
   CABINET_PRESETS,
@@ -30,7 +34,9 @@ import {
   computeSystemAccessories,
   generateSystemPanels,
 } from './engine/parametric';
+import {AlignDockedPanel} from './components/AlignDockedPanel';
 import {CamConfigModal, CamConfigTabId} from './components/CamConfigModal';
+import {CustomBlockModal} from './components/CustomBlockModal';
 import {
   DeepModuleModal,
   DeepTabId,
@@ -45,11 +51,25 @@ import {
   NestingViewport,
 } from './components/NestingTab';
 import {ProjectDeclarationModal} from './components/ProjectDeclarationModal';
+import {
+  eventToShortcutString,
+  loadSavedShortcuts,
+  saveShortcuts,
+  ShortcutsModal,
+} from './components/ShortcutsModal';
 import {ViewportToolbars} from './components/ViewportToolbars';
 import {CabinetScene3D} from './three/CabinetScene3D';
 import {
+  computeAlignAction,
+  computePointToPointMove,
+  DEFAULT_SNAP_CONFIG,
+  distributeModulesHorizontally,
+} from './engine/snapping';
+import {
   ActiveTab,
+  AlignActionId,
   AuditIssue,
+  CabinetConfig,
   CabinetModule,
   CabinetPresetId,
   CameraViewId,
@@ -66,6 +86,11 @@ import {
   RoomConfig,
   SectionCutState,
   SelectionMode,
+  ShortcutActionId,
+  ShortcutMap,
+  SnapConfig,
+  SnapPoint3D,
+  ViewportNavTool,
 } from './types/cabinet';
 
 function formatBanding(eb: {
@@ -80,6 +105,23 @@ function formatBanding(eb: {
   if (eb.left > 0) parts.push(`Tr:${eb.left}`);
   if (eb.right > 0) parts.push(`Ph:${eb.right}`);
   return parts.length === 0 ? 'Không' : parts.join(' ');
+}
+
+interface DesignHistorySnapshot {
+  room: RoomConfig;
+  modules: CabinetModule[];
+  activeModuleId: string;
+  joineryRules: JoineryRules;
+}
+
+const MAX_UNDO_HISTORY = 50;
+
+function serializeSnapshot(snap: DesignHistorySnapshot): string {
+  return JSON.stringify({
+    room: snap.room,
+    modules: snap.modules,
+    joineryRules: snap.joineryRules,
+  });
 }
 
 export default function App() {
@@ -113,6 +155,16 @@ export default function App() {
   );
   const [selectionMode, setSelectionMode] = useState<SelectionMode>('group');
   const [moveMode, setMoveMode] = useState(false);
+  const [snapConfig, setSnapConfig] = useState<SnapConfig>(DEFAULT_SNAP_CONFIG);
+  const [pointSnapMode, setPointSnapMode] = useState(false);
+  const [pointSnapSource, setPointSnapSource] = useState<SnapPoint3D | null>(
+    null,
+  );
+  const [alignPanelOpen, setAlignPanelOpen] = useState(false);
+  const [alignReferenceId, setAlignReferenceId] = useState<string | null>(
+    initialSystem.modules[1]?.id ?? null,
+  );
+  const [alignGapMm, setAlignGapMm] = useState(0);
   const [openDoors, setOpenDoors] = useState(false);
   const [explodeAmount, setExplodeAmount] = useState(0);
   const [xrayMode, setXrayMode] = useState(false);
@@ -130,10 +182,17 @@ export default function App() {
   const [cameraView, setCameraView] = useState<CameraViewId>('iso');
   const [presetTick, setPresetTick] = useState(0);
   const [selectedPanelId, setSelectedPanelId] = useState<string | null>(null);
+  const [hiddenPanelIds, setHiddenPanelIds] = useState<string[]>([]);
+  const [navTool, setNavTool] = useState<ViewportNavTool>('select');
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(() =>
+    loadSavedShortcuts(),
+  );
+  const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [showCutListDrawer, setShowCutListDrawer] = useState(false);
 
   // Modals
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
+  const [isCustomBlockOpen, setIsCustomBlockOpen] = useState(false);
   const [isDeepEditorOpen, setIsDeepEditorOpen] = useState(false);
   const [deepEditorInitialTab, setDeepEditorInitialTab] =
     useState<DeepTabId>('structure');
@@ -146,11 +205,29 @@ export default function App() {
   const [isCamModalOpen, setIsCamModalOpen] = useState(false);
   const [camModalTab, setCamModalTab] = useState<CamConfigTabId>('layers');
 
+  // Undo / Redo Design History Stack (Room, Modules, Joinery)
+  const [undoPast, setUndoPast] = useState<DesignHistorySnapshot[]>([]);
+  const [undoFuture, setUndoFuture] = useState<DesignHistorySnapshot[]>([]);
+  const committedSnapshotRef = useRef<DesignHistorySnapshot>({
+    room: structuredClone(initialSystem.room),
+    modules: structuredClone(initialSystem.modules),
+    activeModuleId: initialSystem.modules[0].id,
+    joineryRules: structuredClone(DEFAULT_JOINERY_RULES),
+  });
+  const committedSigRef = useRef<string>(
+    serializeSnapshot(committedSnapshotRef.current),
+  );
+  const isRestoringHistoryRef = useRef(false);
+  const historyTimerRef = useRef<number | null>(null);
+  const [hasPendingHistory, setHasPendingHistory] = useState(false);
+
   const anyOverlayOpen =
     isDeepEditorOpen ||
     isLibraryModalOpen ||
+    isCustomBlockOpen ||
     isProjectModalOpen ||
-    isCamModalOpen;
+    isCamModalOpen ||
+    isShortcutsModalOpen;
 
   const openDeepEditor = (
     tab: DeepTabId = 'structure',
@@ -179,6 +256,15 @@ export default function App() {
     [modules, activeModuleId],
   );
 
+  // Keep Align reference pointing to another valid module whenever active module changes
+  useEffect(() => {
+    setPointSnapSource(null);
+    if (alignReferenceId === activeModule.id) {
+      const fallback = modules.find((m) => m.id !== activeModule.id)?.id ?? null;
+      setAlignReferenceId(fallback);
+    }
+  }, [activeModule.id, alignReferenceId, modules]);
+
   // Pure parametric geometry, 3D accessories & ABF/OneClick machining across ALL assembled modules
   const panels = useMemo(
     () => generateSystemPanels(modules, room, project.materials),
@@ -202,6 +288,305 @@ export default function App() {
     () => panels.find((p) => p.id === selectedPanelId) ?? null,
     [panels, selectedPanelId],
   );
+
+  const hiddenPanelIdSet = useMemo(
+    () => new Set(hiddenPanelIds),
+    [hiddenPanelIds],
+  );
+
+  const hiddenPanels = useMemo(
+    () => panels.filter((p) => hiddenPanelIdSet.has(p.id)),
+    [panels, hiddenPanelIdSet],
+  );
+
+  const handleChangeShortcuts = useCallback((next: ShortcutMap) => {
+    setShortcuts(next);
+    saveShortcuts(next);
+  }, []);
+
+  const handleHidePanel = useCallback((panelId: string) => {
+    setHiddenPanelIds((prev) =>
+      prev.includes(panelId) ? prev : [...prev, panelId],
+    );
+    setSelectedPanelId((cur) => (cur === panelId ? null : cur));
+  }, []);
+
+  const handleUnhidePanel = useCallback((panelId: string) => {
+    setHiddenPanelIds((prev) => prev.filter((id) => id !== panelId));
+  }, []);
+
+  const handleUnhideAllPanels = useCallback(() => {
+    setHiddenPanelIds([]);
+  }, []);
+
+  const handleHideSelected = useCallback(() => {
+    if (selectedPanelId) {
+      handleHidePanel(selectedPanelId);
+      return;
+    }
+    // In Group mode with no single panel selected, hide all panels of activeModule
+    const idsToHide = panels
+      .filter((p) => p.moduleId === activeModule.id)
+      .map((p) => p.id);
+    if (idsToHide.length === 0) return;
+    setHiddenPanelIds((prev) => {
+      const merged = new Set(prev);
+      for (const id of idsToHide) merged.add(id);
+      return Array.from(merged);
+    });
+  }, [selectedPanelId, handleHidePanel, panels, activeModule.id]);
+
+  // Automatic coalesced snapshot recording for Undo / Redo
+  useEffect(() => {
+    if (isRestoringHistoryRef.current) {
+      isRestoringHistoryRef.current = false;
+      setHasPendingHistory(false);
+      return;
+    }
+
+    const currentSnap: DesignHistorySnapshot = {
+      room,
+      modules,
+      activeModuleId,
+      joineryRules,
+    };
+    const nextSig = serializeSnapshot(currentSnap);
+    if (nextSig === committedSigRef.current) {
+      setHasPendingHistory(false);
+      return;
+    }
+
+    setHasPendingHistory(true);
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+    }
+
+    historyTimerRef.current = window.setTimeout(() => {
+      const prevCommitted = committedSnapshotRef.current;
+      setUndoPast((past) => [
+        ...past.slice(-(MAX_UNDO_HISTORY - 1)),
+        prevCommitted,
+      ]);
+      setUndoFuture([]);
+      committedSnapshotRef.current = structuredClone(currentSnap);
+      committedSigRef.current = nextSig;
+      historyTimerRef.current = null;
+      setHasPendingHistory(false);
+    }, 260);
+
+    return () => {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+        historyTimerRef.current = null;
+      }
+    };
+  }, [room, modules, joineryRules, activeModuleId]);
+
+  const applyRestoredSnapshot = useCallback((snap: DesignHistorySnapshot) => {
+    const cloned = structuredClone(snap);
+    isRestoringHistoryRef.current = true;
+    committedSnapshotRef.current = structuredClone(cloned);
+    committedSigRef.current = serializeSnapshot(cloned);
+    setHasPendingHistory(false);
+    setRoom(cloned.room);
+    setModules(cloned.modules);
+    setActiveModuleId(
+      cloned.modules.some((m) => m.id === cloned.activeModuleId)
+        ? cloned.activeModuleId
+        : (cloned.modules[0]?.id ?? ''),
+    );
+    setJoineryRules(cloned.joineryRules);
+    setSelectedPanelId(null);
+  }, []);
+
+  const canUndo = undoPast.length > 0 || hasPendingHistory;
+  const canRedo = undoFuture.length > 0;
+
+  const handleUndo = useCallback(() => {
+    const currentSnap: DesignHistorySnapshot = {
+      room: structuredClone(room),
+      modules: structuredClone(modules),
+      activeModuleId,
+      joineryRules: structuredClone(joineryRules),
+    };
+    const currentSig = serializeSnapshot(currentSnap);
+
+    // If user triggers Undo during the debounce window, undo straight back to committedSnapshotRef
+    if (historyTimerRef.current !== null || currentSig !== committedSigRef.current) {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+        historyTimerRef.current = null;
+      }
+      const target = committedSnapshotRef.current;
+      setUndoFuture((fut) => [currentSnap, ...fut.slice(0, MAX_UNDO_HISTORY - 1)]);
+      applyRestoredSnapshot(target);
+      return;
+    }
+
+    if (undoPast.length === 0) return;
+    const prev = undoPast[undoPast.length - 1];
+    setUndoPast((past) => past.slice(0, -1));
+    setUndoFuture((fut) => [currentSnap, ...fut.slice(0, MAX_UNDO_HISTORY - 1)]);
+    applyRestoredSnapshot(prev);
+  }, [room, modules, activeModuleId, joineryRules, undoPast, applyRestoredSnapshot]);
+
+  const handleRedo = useCallback(() => {
+    if (undoFuture.length === 0) return;
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    const next = undoFuture[0];
+    const currentSnap: DesignHistorySnapshot = {
+      room: structuredClone(room),
+      modules: structuredClone(modules),
+      activeModuleId,
+      joineryRules: structuredClone(joineryRules),
+    };
+    setUndoFuture((fut) => fut.slice(1));
+    setUndoPast((past) => [
+      ...past.slice(-(MAX_UNDO_HISTORY - 1)),
+      currentSnap,
+    ]);
+    applyRestoredSnapshot(next);
+  }, [room, modules, activeModuleId, joineryRules, undoFuture, applyRestoredSnapshot]);
+
+  // Global Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z Undo & Redo keyboard shortcuts
+  useEffect(() => {
+    const onUndoKeyDown = (e: KeyboardEvent) => {
+      if (isShortcutsModalOpen || isCustomBlockOpen || isProjectModalOpen || isCamModalOpen) {
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onUndoKeyDown);
+    return () => window.removeEventListener('keydown', onUndoKeyDown);
+  }, [
+    isShortcutsModalOpen,
+    isCustomBlockOpen,
+    isProjectModalOpen,
+    isCamModalOpen,
+    handleUndo,
+    handleRedo,
+  ]);
+
+  // Customizable CAD & SketchUp Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (anyOverlayOpen || activeTab === 'nesting') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'Escape') {
+        if (pointSnapMode) {
+          setPointSnapMode(false);
+          setPointSnapSource(null);
+        } else if (alignPanelOpen) {
+          setAlignPanelOpen(false);
+        } else if (navTool !== 'select') {
+          setNavTool('select');
+        } else if (moveMode) {
+          setMoveMode(false);
+        }
+        return;
+      }
+
+      const combo = eventToShortcutString(e);
+      if (!combo) return;
+
+      const matchedAction = (
+        Object.keys(shortcuts) as ShortcutActionId[]
+      ).find((k) => shortcuts[k].toLowerCase() === combo.toLowerCase());
+
+      if (!matchedAction) return;
+      e.preventDefault();
+
+      switch (matchedAction) {
+        case 'hideSelected':
+          handleHideSelected();
+          break;
+        case 'unhideAll':
+          handleUnhideAllPanels();
+          break;
+        case 'selectTool':
+          setNavTool('select');
+          break;
+        case 'orbitTool':
+          setNavTool('orbit');
+          break;
+        case 'panTool':
+          setNavTool('pan');
+          break;
+        case 'moveModule':
+          setMoveMode((v) => {
+            const next = !v;
+            if (next) {
+              setSelectionMode('group');
+              setSelectedPanelId(null);
+              setPointSnapMode(false);
+              setPointSnapSource(null);
+            }
+            return next;
+          });
+          break;
+        case 'alignPanel':
+          setAlignPanelOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              setPointSnapMode(false);
+              setPointSnapSource(null);
+            }
+            return next;
+          });
+          break;
+        case 'pointSnap':
+          setPointSnapMode((prev) => {
+            const next = !prev;
+            setPointSnapSource(null);
+            if (next) {
+              setMoveMode(false);
+              setAlignPanelOpen(false);
+              setSelectionMode('group');
+              setSelectedPanelId(null);
+            }
+            return next;
+          });
+          break;
+        case 'toggleDoors':
+          setPartVisibility((prev) => ({...prev, doors: !prev.doors}));
+          break;
+        case 'toggleXray':
+          setXrayMode((v) => !v);
+          break;
+        case 'zoomFit':
+          setPresetTick((t) => t + 1);
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    anyOverlayOpen,
+    activeTab,
+    shortcuts,
+    pointSnapMode,
+    alignPanelOpen,
+    navTool,
+    moveMode,
+    handleHideSelected,
+    handleUnhideAllPanels,
+  ]);
 
   const errorPanelIds = useMemo(() => {
     const set = new Set<string>();
@@ -347,6 +732,44 @@ export default function App() {
     setSelectedPanelId(null);
   };
 
+  const handleInsertCustomModule = (payload: {
+    label: string;
+    elevationY: number;
+    config: CabinetConfig;
+    placement: 'next_to_active' | 'room_center';
+  }) => {
+    const num = moduleCounterRef.current++;
+    let nextX = Math.max(0, Math.round((room.width - payload.config.width) / 2));
+    if (payload.placement === 'next_to_active' && activeModule) {
+      const activeSpanX =
+        activeModule.rotationY === 90 || activeModule.rotationY === -90
+          ? activeModule.config.depth
+          : activeModule.config.width;
+      nextX = Math.min(
+        Math.max(0, room.width - payload.config.width),
+        activeModule.offsetX + activeSpanX,
+      );
+    }
+
+    const newMod: CabinetModule = {
+      id: `mod_${Date.now()}_${num}`,
+      code: `M${num}`,
+      label: payload.label,
+      offsetX: nextX,
+      elevationY: payload.elevationY,
+      offsetZ: 0,
+      rotationY: 0,
+      config: structuredClone(payload.config),
+      manualEdgeOverrides: {},
+      panelMaterialOverrides: {},
+      panelContourOverrides: {},
+    };
+    setModules((prev) => [...prev, newMod]);
+    setActiveModuleId(newMod.id);
+    setSelectedPanelId(null);
+    setActiveTab('modeling');
+  };
+
   const handleReplaceActiveModule = (presetId: CabinetPresetId) => {
     const preset = CABINET_PRESETS[presetId];
     handleUpdateActiveModule({
@@ -409,26 +832,89 @@ export default function App() {
         if (m.elevationY >= 800) {
           const x = wallCursor;
           wallCursor += spanX;
-          return {...m, offsetX: x, offsetZ: 0};
+          return {...m, offsetX: x};
         }
         const x = floorCursor;
         floorCursor += spanX;
-        return {...m, offsetX: x, offsetZ: 0};
+        return {...m, offsetX: x};
       }),
     );
   };
 
-  const handleAlignCenterWithBase = () => {
-    const baseRef = modules.find(
-      (m) => m.id !== activeModule.id && m.elevationY < 500,
+  const handleApplyRearWallGapAll = (gapMm: number) => {
+    setModules((prev) => prev.map((m) => ({...m, offsetZ: gapMm})));
+  };
+
+  const handleTogglePointSnapMode = () => {
+    setPointSnapMode((prev) => {
+      const next = !prev;
+      setPointSnapSource(null);
+      if (next) {
+        setMoveMode(false);
+        setAlignPanelOpen(false);
+        setSelectionMode('group');
+        setSelectedPanelId(null);
+      }
+      return next;
+    });
+  };
+
+  const handleSnapToTargetPoint = (targetPt: SnapPoint3D) => {
+    if (!pointSnapSource) return;
+    const res = computePointToPointMove(
+      activeModule,
+      pointSnapSource,
+      targetPt,
+      snapConfig.axisLock,
+      room,
     );
-    if (!baseRef) return;
-    const baseCenter = baseRef.offsetX + baseRef.config.width / 2;
-    const nextX = Math.max(
-      0,
-      Math.round(baseCenter - activeModule.config.width / 2),
+    handleMoveModule3D(
+      activeModule.id,
+      res.offsetX,
+      res.elevationY,
+      res.offsetZ,
     );
-    handleUpdateActiveModule({...activeModule, offsetX: nextX});
+    setPointSnapSource(null);
+    setPointSnapMode(false);
+  };
+
+  const handleToggleAlignPanel = () => {
+    setAlignPanelOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setPointSnapMode(false);
+        setPointSnapSource(null);
+        if (!alignReferenceId || alignReferenceId === activeModule.id) {
+          const fallback =
+            modules.find((m) => m.id !== activeModule.id)?.id ?? null;
+          setAlignReferenceId(fallback);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleExecuteAlign = (action: AlignActionId) => {
+    const refMod =
+      modules.find((m) => m.id === alignReferenceId && m.id !== activeModule.id) ??
+      null;
+    const nextPos = computeAlignAction(
+      activeModule,
+      refMod,
+      action,
+      alignGapMm,
+      room,
+    );
+    handleMoveModule3D(
+      activeModule.id,
+      nextPos.offsetX,
+      nextPos.elevationY,
+      nextPos.offsetZ,
+    );
+  };
+
+  const handleDistributeHorizontal = () => {
+    setModules((prev) => distributeModulesHorizontally(prev, activeModule, room));
   };
 
   const handleLoadSystemTemplate = (
@@ -628,6 +1114,39 @@ export default function App() {
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* Undo / Redo History Controls */}
+          <div className="flex items-center rounded-md border border-slate-200 bg-white p-0.5">
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={handleUndo}
+              title={
+                canUndo
+                  ? `Hoàn tác (Ctrl+Z · ${undoPast.length + (hasPendingHistory ? 1 : 0)} bước)`
+                  : 'Chưa có thao tác để hoàn tác (Ctrl+Z)'
+              }
+              className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Undo</span>
+            </button>
+            <span className="h-4 w-px bg-slate-200" />
+            <button
+              type="button"
+              disabled={!canRedo}
+              onClick={handleRedo}
+              title={
+                canRedo
+                  ? `Làm lại (Ctrl+Y · ${undoFuture.length} bước)`
+                  : 'Chưa có thao tác để làm lại (Ctrl+Y)'
+              }
+              className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Redo</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setIsProjectModalOpen(true)}
@@ -666,11 +1185,17 @@ export default function App() {
                 setSelectedPanelId(null);
               }}
               onOpenModuleLibrary={() => setIsLibraryModalOpen(true)}
+              onOpenCustomBlockBuilder={() => setIsCustomBlockOpen(true)}
               onDuplicateModule={handleDuplicateModule}
               onDeleteModule={handleDeleteModule}
               onUpdateActiveModule={handleUpdateActiveModule}
+              onApplyRearWallGapAll={handleApplyRearWallGapAll}
+              onHidePanel={handleHidePanel}
+              hideShortcutLabel={shortcuts.hideSelected}
               onAutoPackLine={handleAutoPackLine}
-              onAlignCenterWithBase={handleAlignCenterWithBase}
+              onOpenAlignPanel={handleToggleAlignPanel}
+              onTogglePointSnapMode={handleTogglePointSnapMode}
+              pointSnapMode={pointSnapMode}
               projectMaterials={project.materials}
               selectedPanel={selectedPanel}
               onSelectPanel={(pid) => handleSelectPanelFromTable(pid)}
@@ -761,82 +1286,141 @@ export default function App() {
             />
           ) : (
             <div className="flex flex-1 min-h-0 flex-col">
-              {/* 3D Viewport */}
-              <div className="relative flex-1 min-h-[300px] overflow-hidden">
-                <CabinetScene3D
-                  room={room}
-                  modules={modules}
-                  activeModuleId={activeModule.id}
-                  panels={panels}
-                  accessories={accessories}
-                  ops={machiningOps}
-                  partVisibility={partVisibility}
-                  sectionCut={sectionCut}
-                  selectionMode={selectionMode}
-                  moveMode={moveMode}
-                  openDoors={openDoors}
-                  explodeAmount={explodeAmount}
-                  xrayMode={xrayMode}
-                  showJoinery={showJoinery3D}
-                  showEdgeBanding3D={showEdgeBanding3D}
-                  showDimensions3D={showDimensions3D}
-                  hideHtmlOverlays={anyOverlayOpen}
-                  joineryVisibility={joineryVisibility}
-                  selectedPanelId={selectedPanelId}
-                  errorPanelIds={errorPanelIds}
-                  cameraView={cameraView}
-                  presetTick={presetTick}
-                  onClickPanel={handleClick3DPanel}
-                  onDoubleClickPanel={handleDoubleClick3DPanel}
-                  onClearSelection={() => setSelectedPanelId(null)}
-                  onMoveModule={handleMoveModule3D}
-                />
+              {/* 3D Viewport + Non-Occluding Docked Align Panel (Flex Row) */}
+              <div className="flex flex-1 min-h-[300px] overflow-hidden">
+                <div className="relative flex-1 min-w-0 overflow-hidden">
+                  <CabinetScene3D
+                    room={room}
+                    modules={modules}
+                    activeModuleId={activeModule.id}
+                    panels={panels}
+                    accessories={accessories}
+                    ops={machiningOps}
+                    partVisibility={partVisibility}
+                    sectionCut={sectionCut}
+                    selectionMode={selectionMode}
+                    moveMode={moveMode}
+                    snapConfig={snapConfig}
+                    pointSnapMode={pointSnapMode}
+                    pointSnapSource={pointSnapSource}
+                    onSelectPointSnapSource={setPointSnapSource}
+                    onSnapToTargetPoint={handleSnapToTargetPoint}
+                    alignReferenceId={alignPanelOpen ? alignReferenceId : null}
+                    openDoors={openDoors}
+                    explodeAmount={explodeAmount}
+                    xrayMode={xrayMode}
+                    showJoinery={showJoinery3D}
+                    showEdgeBanding3D={showEdgeBanding3D}
+                    showDimensions3D={showDimensions3D}
+                    hideHtmlOverlays={anyOverlayOpen}
+                    joineryVisibility={joineryVisibility}
+                    selectedPanelId={selectedPanelId}
+                    hiddenPanelIds={hiddenPanelIdSet}
+                    navTool={navTool}
+                    errorPanelIds={errorPanelIds}
+                    cameraView={cameraView}
+                    presetTick={presetTick}
+                    onClickPanel={handleClick3DPanel}
+                    onDoubleClickPanel={handleDoubleClick3DPanel}
+                    onClearSelection={() => setSelectedPanelId(null)}
+                    onMoveModule={handleMoveModule3D}
+                  />
 
-                {/* Clean Floating Icon Toolbars (Visibility, Camera, Section Cut, Group/Move/Deep Edit) */}
-                <ViewportToolbars
-                  activeModule={activeModule}
-                  room={room}
-                  partVisibility={partVisibility}
-                  onChangePartVisibility={setPartVisibility}
-                  showEdgeBanding3D={showEdgeBanding3D}
-                  onToggleEdgeBanding3D={() => setShowEdgeBanding3D((v) => !v)}
-                  showJoinery3D={showJoinery3D}
-                  onToggleJoinery3D={() => setShowJoinery3D((v) => !v)}
-                  showDimensions3D={showDimensions3D}
-                  onToggleDimensions3D={() => setShowDimensions3D((v) => !v)}
-                  xrayMode={xrayMode}
-                  onToggleXrayMode={() => setXrayMode((v) => !v)}
-                  cameraView={cameraView}
-                  onSelectCameraView={(v) => {
-                    setCameraView(v);
-                    setPresetTick((t) => t + 1);
-                  }}
-                  onZoomFit={() => setPresetTick((t) => t + 1)}
-                  sectionCut={sectionCut}
-                  onChangeSectionCut={setSectionCut}
-                  selectionMode={selectionMode}
-                  onChangeSelectionMode={(mode) => {
-                    setSelectionMode(mode);
-                    if (mode === 'group') setSelectedPanelId(null);
-                    else setMoveMode(false);
-                  }}
-                  moveMode={moveMode}
-                  onToggleMoveMode={() => {
-                    setMoveMode((v) => {
-                      const next = !v;
-                      if (next) {
-                        setSelectionMode('group');
-                        setSelectedPanelId(null);
+                  {/* Clean Floating Icon Toolbars (Visibility, Hide/Unhide, SketchUp Nav, Camera, Section Cut, OSNAP, Deep Edit) */}
+                  <ViewportToolbars
+                    activeModule={activeModule}
+                    room={room}
+                    partVisibility={partVisibility}
+                    onChangePartVisibility={setPartVisibility}
+                    hiddenPanels={hiddenPanels}
+                    selectedPanel={selectedPanel}
+                    onHideSelected={handleHideSelected}
+                    onUnhidePanel={handleUnhidePanel}
+                    onUnhideAllPanels={handleUnhideAllPanels}
+                    shortcuts={shortcuts}
+                    onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+                    navTool={navTool}
+                    onChangeNavTool={setNavTool}
+                    showEdgeBanding3D={showEdgeBanding3D}
+                    onToggleEdgeBanding3D={() => setShowEdgeBanding3D((v) => !v)}
+                    showJoinery3D={showJoinery3D}
+                    onToggleJoinery3D={() => setShowJoinery3D((v) => !v)}
+                    showDimensions3D={showDimensions3D}
+                    onToggleDimensions3D={() => setShowDimensions3D((v) => !v)}
+                    xrayMode={xrayMode}
+                    onToggleXrayMode={() => setXrayMode((v) => !v)}
+                    cameraView={cameraView}
+                    onSelectCameraView={(v) => {
+                      setCameraView(v);
+                      setPresetTick((t) => t + 1);
+                    }}
+                    onZoomFit={() => setPresetTick((t) => t + 1)}
+                    sectionCut={sectionCut}
+                    onChangeSectionCut={setSectionCut}
+                    selectionMode={selectionMode}
+                    onChangeSelectionMode={(mode) => {
+                      setSelectionMode(mode);
+                      if (mode === 'group') setSelectedPanelId(null);
+                      else {
+                        setMoveMode(false);
+                        setPointSnapMode(false);
+                        setPointSnapSource(null);
                       }
-                      return next;
-                    });
-                  }}
-                  onOpenDeepEditor={() => openDeepEditor('structure', '3d', null)}
-                  openDoors={openDoors}
-                  onToggleOpenDoors={() => setOpenDoors((v) => !v)}
-                  explodeAmount={explodeAmount}
-                  onChangeExplodeAmount={setExplodeAmount}
-                />
+                    }}
+                    moveMode={moveMode}
+                    onToggleMoveMode={() => {
+                      setMoveMode((v) => {
+                        const next = !v;
+                        if (next) {
+                          setSelectionMode('group');
+                          setSelectedPanelId(null);
+                          setPointSnapMode(false);
+                          setPointSnapSource(null);
+                        }
+                        return next;
+                      });
+                    }}
+                    snapConfig={snapConfig}
+                    onChangeSnapConfig={setSnapConfig}
+                    pointSnapMode={pointSnapMode}
+                    pointSnapSource={pointSnapSource}
+                    onTogglePointSnapMode={handleTogglePointSnapMode}
+                    onResetPointSnapSource={() => setPointSnapSource(null)}
+                    alignPanelOpen={alignPanelOpen}
+                    onToggleAlignPanel={handleToggleAlignPanel}
+                    onOpenDeepEditor={() => openDeepEditor('structure', '3d', null)}
+                    openDoors={openDoors}
+                    onToggleOpenDoors={() => setOpenDoors((v) => !v)}
+                    explodeAmount={explodeAmount}
+                    onChangeExplodeAmount={setExplodeAmount}
+                  />
+                </div>
+
+                {/* Docked Non-Occluding Align Panel (Right Rail beside 3D Viewport) */}
+                {alignPanelOpen && activeTab === 'modeling' && (
+                  <AlignDockedPanel
+                    activeModule={activeModule}
+                    modules={modules}
+                    room={room}
+                    alignReferenceId={alignReferenceId}
+                    onChangeAlignReferenceId={setAlignReferenceId}
+                    alignGapMm={alignGapMm}
+                    onChangeAlignGapMm={setAlignGapMm}
+                    onExecuteAlign={handleExecuteAlign}
+                    onMoveActiveModule={(nx, ny, nz) =>
+                      handleMoveModule3D(activeModule.id, nx, ny, nz)
+                    }
+                    onAutoPackLine={handleAutoPackLine}
+                    onDistributeHorizontal={handleDistributeHorizontal}
+                    snapConfig={snapConfig}
+                    onChangeSnapConfig={setSnapConfig}
+                    onLaunchPointSnap={() => {
+                      setAlignPanelOpen(false);
+                      handleTogglePointSnapMode();
+                    }}
+                    onClose={() => setAlignPanelOpen(false)}
+                  />
+                )}
               </div>
 
               {/* Bottom Collapsible Cut List (All Modules) */}
@@ -874,7 +1458,10 @@ export default function App() {
                     <table className="w-full border-collapse text-left text-xs">
                       <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] text-slate-600">
                         <tr className="border-b border-slate-200">
-                          <th className="px-4 py-2 font-medium">Mã tem</th>
+                          <th className="w-9 px-3 py-2 text-center font-medium">
+                            Ẩn
+                          </th>
+                          <th className="px-3 py-2 font-medium">Mã tem</th>
                           <th className="px-3 py-2 font-medium">Tên chi tiết</th>
                           <th className="px-3 py-2 font-medium">Vật liệu</th>
                           <th className="px-3 py-2 text-right font-medium">
@@ -892,6 +1479,7 @@ export default function App() {
                       <tbody className="divide-y divide-slate-100">
                         {panels.map((p) => {
                           const isSelected = selectedPanelId === p.id;
+                          const isHidden = hiddenPanelIdSet.has(p.id);
                           const hasErr = errorPanelIds.has(p.id);
                           return (
                             <tr
@@ -903,14 +1491,40 @@ export default function App() {
                                 )
                               }
                               className={`cursor-pointer transition-colors ${
-                                isSelected
-                                  ? 'bg-blue-50/90'
-                                  : hasErr
-                                    ? 'bg-red-50/40 hover:bg-red-50/70'
-                                    : 'hover:bg-slate-50'
+                                isHidden
+                                  ? 'bg-slate-50/70 text-slate-400 opacity-65'
+                                  : isSelected
+                                    ? 'bg-blue-50/90'
+                                    : hasErr
+                                      ? 'bg-red-50/40 hover:bg-red-50/70'
+                                      : 'hover:bg-slate-50'
                               }`}
                             >
-                              <td className="px-4 py-1.5 font-mono font-semibold text-slate-900">
+                              <td
+                                className="px-3 py-1.5 text-center"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isHidden) handleUnhidePanel(p.id);
+                                  else handleHidePanel(p.id);
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  title={isHidden ? 'Hiện lại tấm này' : 'Ẩn tấm này trên 3D'}
+                                  className={`rounded p-1 transition-colors ${
+                                    isHidden
+                                      ? 'text-amber-600 hover:bg-amber-50'
+                                      : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                                  }`}
+                                >
+                                  {isHidden ? (
+                                    <EyeOff className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </td>
+                              <td className="px-3 py-1.5 font-mono font-semibold text-slate-900">
                                 {p.code}
                               </td>
                               <td className="px-3 py-1.5 font-medium text-slate-800">
@@ -961,6 +1575,17 @@ export default function App() {
         onLoadSystemTemplate={handleLoadSystemTemplate}
       />
 
+      {/* Custom Parametric Block Builder Modal */}
+      <CustomBlockModal
+        isOpen={isCustomBlockOpen}
+        onClose={() => setIsCustomBlockOpen(false)}
+        room={room}
+        projectMaterials={project.materials}
+        joineryRules={joineryRules}
+        activeModuleCode={activeModule.code}
+        onInsertCustomModule={handleInsertCustomModule}
+      />
+
       {/* Dedicated Isolated Split-Screen Module Studio & 2D Panel Contour CAD */}
       <DeepModuleModal
         isOpen={isDeepEditorOpen}
@@ -978,6 +1603,10 @@ export default function App() {
           setIsDeepEditorOpen(false);
           setIsProjectModalOpen(true);
         }}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
       />
 
       {/* Project Materials & Hardware Declaration Modal */}
@@ -995,6 +1624,14 @@ export default function App() {
         onClose={() => setIsCamModalOpen(false)}
         camSetup={camSetup}
         onChangeCamSetup={setCamSetup}
+      />
+
+      {/* Customizable Keyboard Shortcuts & SketchUp Mouse Reference Modal */}
+      <ShortcutsModal
+        isOpen={isShortcutsModalOpen}
+        onClose={() => setIsShortcutsModalOpen(false)}
+        shortcuts={shortcuts}
+        onChangeShortcuts={handleChangeShortcuts}
       />
     </div>
   );

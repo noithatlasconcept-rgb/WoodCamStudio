@@ -7,7 +7,11 @@ import {
   Panel,
   Vec3,
 } from '../types/cabinet';
-import {rotateVectorY, transformLocalToRoomWorld} from './parametric';
+import {
+  resolveBackEdges,
+  rotateVectorY,
+  transformLocalToRoomWorld,
+} from './parametric';
 
 const CAM_HOUSING_DIA = 15;
 const CAM_HOUSING_DEPTH = 13.5;
@@ -277,9 +281,8 @@ export function generateSystemJoineryOps(
       ];
 
       for (const {isLeft, sidePanel} of ends) {
-        const nVec = sidePanel
-          ? wallNormalToward(sidePanel, hp.localPosition.x)
-          : {x: 1, y: 0, z: 0};
+        if (!sidePanel) continue;
+        const nVec = wallNormalToward(sidePanel, hp.localPosition.x);
 
         for (const vPos of vPositions) {
           const dowelDir = vPos < hp.cutWidth / 2 ? 1 : -1;
@@ -635,6 +638,7 @@ export function generateSystemJoineryOps(
       ];
 
       for (const {isBottom, target} of targets) {
+        if (!target) continue;
         for (const vPos of vPositions) {
           const customDivDef = customConnectorMap.get(rules.carcassConnector);
           if (customDivDef) {
@@ -734,22 +738,46 @@ export function generateSystemJoineryOps(
     }
 
     // -------------------------------------------------------------------------
-    // 2. Rãnh hậu (Back Panel Grooves)
+    // 2. Rãnh hậu & Chành hèm hậu (Back Panel Grooves & Rabbets per edge)
     // -------------------------------------------------------------------------
-    const groovePanels = modPanels.filter(
-      (p) =>
-        p.localId === 'side_left' ||
-        p.localId === 'side_right' ||
-        p.localId === 'bottom' ||
-        p.localId === 'top' ||
-        p.localId === 'stretcher_back',
+    const hasBackPanel = panelByLocalId.has('back');
+    const backEdges = resolveBackEdges(config);
+    const rabbetDepth = Math.max(
+      4,
+      Math.min(Math.max(4, T - 3), config.rabbetDepth ?? 10),
     );
+    const groovePanels = hasBackPanel
+      ? modPanels.filter(
+          (p) =>
+            p.localId === 'side_left' ||
+            p.localId === 'side_right' ||
+            p.localId === 'bottom' ||
+            p.localId === 'top' ||
+            p.localId === 'stretcher_back',
+        )
+      : [];
 
     for (const gp of groovePanels) {
+      const edgeMode =
+        gp.localId === 'side_left'
+          ? backEdges.left
+          : gp.localId === 'side_right'
+            ? backEdges.right
+            : gp.localId === 'bottom'
+              ? backEdges.bottom
+              : backEdges.top;
+
+      // Overlay or Inset back edges require NO groove or rabbet milling on this panel
+      if (edgeMode === 'overlay' || edgeMode === 'inset') continue;
+
+      const isRabbet = edgeMode === 'rabbet';
+      const cutDepth = isRabbet ? rabbetDepth : grooveDepth;
       const isSide = gp.role === 'side_left' || gp.role === 'side_right';
-      const startU = isSide ? T - grooveDepth : 0;
-      const endU = isSide ? gp.cutLength - (T - grooveDepth) : gp.cutLength;
-      const vGroove = grooveCenterFromBack;
+      const startU = isSide ? Math.max(0, T - cutDepth) : 0;
+      const endU = isSide
+        ? Math.min(gp.cutLength, gp.cutLength - Math.max(0, T - cutDepth))
+        : gp.cutLength;
+      const vGroove = isRabbet ? grooveWidth / 2 : grooveCenterFromBack;
 
       const grooveNormal: Vec3 =
         gp.localId === 'bottom' ? {x: 0, y: 1, z: 0} : {...gp.axisMap.nAxis};
@@ -759,7 +787,7 @@ export function generateSystemJoineryOps(
       const {origin, uAxis, vAxis} = gp.axisMap;
       const du = midU - gp.cutLength / 2;
       const dv = vGroove - gp.cutWidth / 2;
-      const faceOffset = T / 2 - grooveDepth / 2 + 0.4;
+      const faceOffset = T / 2 - cutDepth / 2 + 0.4;
 
       const localPos: Vec3 = {
         x: origin.x + uAxis.x * du + vAxis.x * dv + grooveNormal.x * faceOffset,
@@ -768,21 +796,23 @@ export function generateSystemJoineryOps(
       };
 
       const grooveSize3D: Vec3 = isSide
-        ? {x: grooveDepth, y: grooveLen, z: grooveWidth}
-        : {x: grooveLen, y: grooveDepth, z: grooveWidth};
+        ? {x: cutDepth, y: grooveLen, z: grooveWidth}
+        : {x: grooveLen, y: cutDepth, z: grooveWidth};
 
       pushOp(
         gp,
         {
           kind: 'back_groove',
-          label: `Rãnh hậu ${grooveWidth}×${grooveDepth}mm`,
+          label: isRabbet
+            ? `Chành hèm hậu ${grooveWidth}×${cutDepth}mm`
+            : `Rãnh hậu ${grooveWidth}×${cutDepth}mm`,
           face: 'front',
           x: round1(startU),
           y: round1(vGroove),
           x2: round1(endU),
           y2: round1(vGroove),
           diameter: grooveWidth,
-          depth: grooveDepth,
+          depth: cutDepth,
           grooveSize3D,
         },
         localPos,

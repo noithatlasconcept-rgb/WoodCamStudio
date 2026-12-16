@@ -1,11 +1,13 @@
 import React, {useState} from 'react';
 import {
-  AlignCenterHorizontal,
+  AlignStartVertical,
   ArrowLeftRight,
   ChevronDown,
   ChevronRight,
   Columns3,
   Copy,
+  Crosshair,
+  EyeOff,
   LayoutGrid,
   Layers,
   MousePointerClick,
@@ -15,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {NumericInput} from './NumericInput';
@@ -23,8 +26,10 @@ import {
   createDefaultColumn,
   DOOR_STYLE_META,
   HANDLE_STYLE_META,
+  WALL_COLOR_PRESETS,
 } from '../config/presets';
 import {resolveModuleColumns} from '../engine/parametric';
+import {getModuleSpans} from '../engine/snapping';
 import {
   AutoEdgeRuleId,
   CabinetConfig,
@@ -47,11 +52,17 @@ interface ModelingTabProps {
   activeModule: CabinetModule;
   onSelectModule: (id: string) => void;
   onOpenModuleLibrary: () => void;
+  onOpenCustomBlockBuilder: () => void;
   onDuplicateModule: (id: string) => void;
   onDeleteModule: (id: string) => void;
   onUpdateActiveModule: (updated: CabinetModule) => void;
+  onApplyRearWallGapAll: (gapMm: number) => void;
+  onHidePanel: (panelId: string) => void;
+  hideShortcutLabel: string;
   onAutoPackLine: () => void;
-  onAlignCenterWithBase: () => void;
+  onOpenAlignPanel: () => void;
+  onTogglePointSnapMode: () => void;
+  pointSnapMode: boolean;
   projectMaterials: ProjectMaterial[];
   selectedPanel: Panel | null;
   onSelectPanel: (panelId: string | null) => void;
@@ -107,11 +118,17 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
   activeModule,
   onSelectModule,
   onOpenModuleLibrary,
+  onOpenCustomBlockBuilder,
   onDuplicateModule,
   onDeleteModule,
   onUpdateActiveModule,
+  onApplyRearWallGapAll,
+  onHidePanel,
+  hideShortcutLabel,
   onAutoPackLine,
-  onAlignCenterWithBase,
+  onOpenAlignPanel,
+  onTogglePointSnapMode,
+  pointSnapMode,
   projectMaterials,
   selectedPanel,
   onSelectPanel,
@@ -125,10 +142,12 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
   showEdgeBanding3D,
   onToggleEdgeBanding3D,
 }) => {
-  const [roomExpanded, setRoomExpanded] = useState(false);
+  const [roomExpanded, setRoomExpanded] = useState(true);
   const [swatchTarget, setSwatchTarget] = useState<'front' | 'carcass'>('front');
 
   const config = activeModule.config;
+  const {spanX: activeSpanX} = getModuleSpans(activeModule);
+  const distRightWall = Math.round(room.width - activeModule.offsetX - activeSpanX);
   const columns = resolveModuleColumns(config);
   const firstCol = columns[0];
 
@@ -218,7 +237,7 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
       {/* 1. HỆ KHỐI MODULE TRONG DỰ ÁN (GROUP LIST)                        */}
       {/* ================================================================= */}
       <section className="space-y-3 p-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="space-y-2">
           <div>
             <h2 className="text-xs font-semibold text-slate-900">
               Hệ khối Module ({modules.length})
@@ -227,14 +246,24 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
               Chọn khối để di chuyển hoặc mở hộp thoại chỉnh sâu
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenModuleLibrary}
-            className="flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            <span>Thư viện (12)</span>
-          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenModuleLibrary}
+              className="flex items-center justify-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span>Thư viện (12)</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenCustomBlockBuilder}
+              className="flex items-center justify-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100/80 whitespace-nowrap"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-blue-600" />
+              <span>Khối tùy chỉnh</span>
+            </button>
+          </div>
         </div>
 
         <div className="space-y-1.5">
@@ -313,23 +342,38 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
           })}
         </div>
 
-        {/* Fast Assembly Alignment Row */}
-        <div className="grid grid-cols-2 gap-2">
+        {/* Fast Assembly Alignment & OSNAP Row */}
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
             onClick={onAutoPackLine}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            title="Ghép khít toàn bộ dãy tủ liên hoàn"
+            className="flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
           >
             <ArrowLeftRight className="h-3.5 w-3.5 text-slate-500" />
-            <span>Ghép khít liên hoàn</span>
+            <span>Ghép khít</span>
           </button>
           <button
             type="button"
-            onClick={onAlignCenterWithBase}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            onClick={onOpenAlignPanel}
+            title="Mở lệnh Align canh chỉnh theo khối chuẩn hoặc tường (Phím A)"
+            className="flex items-center justify-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/60 px-2 py-1.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100/70"
           >
-            <AlignCenterHorizontal className="h-3.5 w-3.5 text-slate-500" />
-            <span>Căn đồng tim bếp</span>
+            <AlignStartVertical className="h-3.5 w-3.5 text-indigo-600" />
+            <span>Align</span>
+          </button>
+          <button
+            type="button"
+            onClick={onTogglePointSnapMode}
+            title="Truy bắt điểm 2-chạm trên 3D (Phím S)"
+            className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+              pointSnapMode
+                ? 'bg-emerald-600 text-white'
+                : 'border border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-100/70'
+            }`}
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+            <span>Bắt điểm</span>
           </button>
         </div>
       </section>
@@ -389,6 +433,68 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
             max={800}
             onChange={(v) => patchConfig({depth: v})}
           />
+        </div>
+
+        {/* Cabinet Distance from Walls (Thùng tủ cách tường — nhập số tùy ý) */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-slate-800">
+              Vị trí & Khoảng cách cách tường (mm)
+            </span>
+            <button
+              type="button"
+              onClick={() => onApplyRearWallGapAll(activeModule.offsetZ)}
+              title="Áp dụng khoảng cách cách tường sau hiện tại cho tất cả các khối trong dự án"
+              className="text-[10px] font-semibold text-blue-700 hover:underline whitespace-nowrap"
+            >
+              Áp dụng cả dãy
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <QuickNum
+              label="Cách tường sau (Z)"
+              value={activeModule.offsetZ}
+              min={-200}
+              max={room.depth}
+              step={5}
+              onChange={(v) =>
+                onUpdateActiveModule({...activeModule, offsetZ: v})
+              }
+            />
+            <QuickNum
+              label="Cao độ sàn (Y)"
+              value={activeModule.elevationY}
+              min={0}
+              max={room.ceilingHeight}
+              step={10}
+              onChange={(v) =>
+                onUpdateActiveModule({...activeModule, elevationY: v})
+              }
+            />
+            <QuickNum
+              label="Cách tường trái (X)"
+              value={activeModule.offsetX}
+              min={-300}
+              max={room.width}
+              step={10}
+              onChange={(v) =>
+                onUpdateActiveModule({...activeModule, offsetX: v})
+              }
+            />
+            <QuickNum
+              label="Cách tường phải"
+              value={distRightWall}
+              min={-300}
+              max={room.width}
+              step={10}
+              onChange={(v) =>
+                onUpdateActiveModule({
+                  ...activeModule,
+                  offsetX: Math.round(room.width - activeSpanX - v),
+                })
+              }
+            />
+          </div>
         </div>
 
         {/* Compartments & Door Swing (Synced with MelaminaPRO Column 1 or Multi-Bay bar) */}
@@ -662,13 +768,24 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
                   {selectedPanel.thickness} mm
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectPanel(null)}
-                className="text-[11px] font-medium text-blue-700 hover:underline"
-              >
-                Bỏ chọn
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onHidePanel(selectedPanel.id)}
+                  title={`Ẩn chi tiết này trên 3D (Phím ${hideShortcutLabel})`}
+                  className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800"
+                >
+                  <EyeOff className="h-3 w-3" />
+                  <span>Ẩn ({hideShortcutLabel})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectPanel(null)}
+                  className="text-[11px] font-medium text-blue-700 hover:underline"
+                >
+                  Bỏ chọn
+                </button>
+              </div>
             </div>
 
             {/* Direct 2D Panel Contour CAD Editor Button */}
@@ -795,12 +912,19 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
           onClick={() => setRoomExpanded((v) => !v)}
           className="flex w-full items-center justify-between text-left"
         >
-          <div>
-            <div className="text-xs font-semibold text-slate-900">
-              Mặt bằng & Tường bao phòng
-            </div>
-            <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-              {room.width}×{room.depth}×{room.ceilingHeight} mm
+          <div className="flex items-center gap-2">
+            <span
+              className="h-4 w-4 shrink-0 rounded border border-slate-300"
+              style={{backgroundColor: room.wallColor || '#B8C7D6'}}
+              title="Màu sơn tường hiện tại"
+            />
+            <div>
+              <div className="text-xs font-semibold text-slate-900">
+                Mặt bằng & Màu tường bao phòng
+              </div>
+              <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                {room.width}×{room.depth}×{room.ceilingHeight} mm
+              </div>
             </div>
           </div>
           {roomExpanded ? (
@@ -834,6 +958,54 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
                   {ly.label}
                 </button>
               ))}
+            </div>
+
+            {/* Wall Color Painting Swatches + Custom Color Picker */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-slate-600">
+                  Đổ màu tường nhận dạng
+                </span>
+                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] font-medium text-blue-700 hover:underline">
+                  <span>Màu tùy chọn</span>
+                  <input
+                    type="color"
+                    value={room.wallColor || '#B8C7D6'}
+                    onChange={(e) =>
+                      onChangeRoom({...room, wallColor: e.target.value})
+                    }
+                    className="h-5 w-6 cursor-pointer rounded border border-slate-300 bg-white p-0"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {WALL_COLOR_PRESETS.map((preset) => {
+                  const active =
+                    (room.wallColor || '#B8C7D6').toLowerCase() ===
+                    preset.hex.toLowerCase();
+                  return (
+                    <button
+                      key={preset.hex}
+                      type="button"
+                      title={preset.label}
+                      onClick={() =>
+                        onChangeRoom({...room, wallColor: preset.hex})
+                      }
+                      className={`flex items-center gap-1 rounded border px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                        active
+                          ? 'border-blue-600 bg-blue-50 text-blue-900'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      <span
+                        className="h-3 w-3 rounded-xs border border-slate-400/60"
+                        style={{backgroundColor: preset.hex}}
+                      />
+                      <span>{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-2">

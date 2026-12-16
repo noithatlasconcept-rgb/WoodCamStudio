@@ -3,7 +3,6 @@ import {Canvas, useFrame, useThree} from '@react-three/fiber';
 import {
   Edges,
   Grid,
-  Html,
   Line,
   OrbitControls,
   TransformControls,
@@ -12,6 +11,14 @@ import * as THREE from 'three';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {OrbitControls as OrbitControlsImpl} from 'three-stdlib';
 import {computeModuleWorldOrigin} from '../engine/parametric';
+import {
+  computePointToPointMove,
+  DEFAULT_SNAP_CONFIG,
+  extractModuleSnapPoints,
+  extractRoomSnapPoints,
+  getModuleSpans,
+  solveMagneticSnap,
+} from '../engine/snapping';
 import {
   CabinetModule,
   CameraViewId,
@@ -24,6 +31,10 @@ import {
   RoomConfig,
   SectionCutState,
   SelectionMode,
+  SnapConfig,
+  SnapGuide3D,
+  SnapPoint3D,
+  ViewportNavTool,
 } from '../types/cabinet';
 import {getProceduralBoardTexture} from './woodTextures';
 
@@ -57,6 +68,82 @@ const _mat = new THREE.Matrix4();
 const _color = new THREE.Color();
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
+const _projVec = new THREE.Vector3();
+
+interface OverlayLabel3D {
+  id: string;
+  worldPos: [number, number, number];
+  text: string;
+  variant:
+    | 'dim-blue'
+    | 'dim-sky'
+    | 'snap-guide'
+    | 'snap-source'
+    | 'snap-hover'
+    | 'snap-delta';
+  colorHex?: string;
+}
+
+/**
+ * React-19-safe 60fps 3D-to-2D label projector.
+ * Updates DOM transforms directly inside useFrame without creating nested ReactDOM roots
+ * (avoids @react-three/drei <Html> synchronous unmount / removeChild errors in React 19).
+ */
+function ScreenLabelProjector({
+  labelsRef,
+  domNodesRef,
+  liveDragOriginRef,
+}: {
+  labelsRef: React.MutableRefObject<OverlayLabel3D[]>;
+  domNodesRef: React.MutableRefObject<Map<string, HTMLDivElement>>;
+  liveDragOriginRef: React.MutableRefObject<{
+    moduleId: string;
+    dx: number;
+    dy: number;
+    dz: number;
+  } | null>;
+}) {
+  useFrame(({camera, size}) => {
+    const labels = labelsRef.current;
+    const domNodes = domNodesRef.current;
+    if (labels.length === 0) return;
+
+    const dragOffset = liveDragOriginRef.current;
+
+    for (let i = 0; i < labels.length; i++) {
+      const item = labels[i];
+      const el = domNodes.get(item.id);
+      if (!el) continue;
+
+      let wx = item.worldPos[0];
+      let wy = item.worldPos[1];
+      let wz = item.worldPos[2];
+      if (
+        dragOffset &&
+        (item.variant === 'dim-blue' || item.variant === 'dim-sky')
+      ) {
+        wx += dragOffset.dx;
+        wy += dragOffset.dy;
+        wz += dragOffset.dz;
+      }
+
+      _projVec.set(wx, wy, wz);
+      _projVec.project(camera);
+
+      if (_projVec.z > 1 || _projVec.z < -1) {
+        el.style.opacity = '0';
+        continue;
+      }
+
+      const x = (_projVec.x * 0.5 + 0.5) * size.width;
+      const y = (-_projVec.y * 0.5 + 0.5) * size.height;
+      el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      el.style.opacity = '1';
+    }
+  });
+
+  return null;
+}
 
 function isPanelVisible(role: PanelRole, vis: PartVisibility): boolean {
   if (
@@ -223,7 +310,102 @@ function CameraRig({
 }
 
 /**
- * Architectural Room Floorplan & Surrounding Walls (I-wall / L-wall / U-wall)
+ * SketchUp-style Mouse Navigation Controller:
+ * - Middle Mouse Drag = Orbit 360° (Rotate)
+ * - Shift + Middle Mouse Drag (or Right Mouse Drag) = Pan (Screen-space)
+ * - Scroll Wheel = Zoom
+ * - Active Tool ('select' | 'orbit' | 'pan') adjusts Left Mouse Drag + Cursor
+ */
+function SketchUpNavigationRig({
+  controlsRef,
+  navTool,
+}: {
+  controlsRef: React.RefObject<OrbitControlsImpl | null>;
+  navTool: ViewportNavTool;
+}) {
+  const {gl} = useThree();
+
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    controls.screenSpacePanning = true;
+    controls.mouseButtons = {
+      LEFT: navTool === 'pan' ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.ROTATE,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+  }, [controlsRef, navTool]);
+
+  useEffect(() => {
+    const dom = gl.domElement;
+
+    const applyCursor = (isDragging = false) => {
+      if (navTool === 'pan' || navTool === 'orbit') {
+        dom.style.cursor = isDragging ? 'grabbing' : 'grab';
+      } else {
+        dom.style.cursor = 'default';
+      }
+    };
+    applyCursor(false);
+
+    const onPointerDownCapture = (e: PointerEvent) => {
+      const controls = controlsRef.current;
+      if (!controls) return;
+      if (e.button === 1) {
+        // Middle mouse button: SketchUp Orbit, or Pan when Shift is held
+        controls.mouseButtons.MIDDLE = e.shiftKey
+          ? THREE.MOUSE.PAN
+          : THREE.MOUSE.ROTATE;
+        dom.style.cursor = 'grabbing';
+      } else if (e.button === 2) {
+        dom.style.cursor = 'grabbing';
+      } else if (e.button === 0 && (navTool === 'pan' || navTool === 'orbit')) {
+        dom.style.cursor = 'grabbing';
+      }
+    };
+
+    const onMouseDownMiddleGuard = (e: MouseEvent) => {
+      // Prevent browser middle-click autoscroll icon so SketchUp middle-orbit is silky smooth
+      if (e.button === 1) {
+        e.preventDefault();
+      }
+    };
+
+    const onPointerUp = () => {
+      applyCursor(false);
+    };
+
+    const onKeyShift = (e: KeyboardEvent) => {
+      const controls = controlsRef.current;
+      if (!controls) return;
+      controls.mouseButtons.MIDDLE = e.shiftKey
+        ? THREE.MOUSE.PAN
+        : THREE.MOUSE.ROTATE;
+    };
+
+    dom.addEventListener('pointerdown', onPointerDownCapture, {capture: true});
+    dom.addEventListener('mousedown', onMouseDownMiddleGuard);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('keydown', onKeyShift);
+    window.addEventListener('keyup', onKeyShift);
+
+    return () => {
+      dom.style.cursor = 'default';
+      dom.removeEventListener('pointerdown', onPointerDownCapture, {
+        capture: true,
+      });
+      dom.removeEventListener('mousedown', onMouseDownMiddleGuard);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('keydown', onKeyShift);
+      window.removeEventListener('keyup', onKeyShift);
+    };
+  }, [gl, controlsRef, navTool]);
+
+  return null;
+}
+
+/**
+ * Architectural Room Floorplan & Colorable Surrounding Walls (I-wall / L-wall / U-wall)
  */
 function RoomEnvelope({
   room,
@@ -247,19 +429,34 @@ function RoomEnvelope({
   const hasLeftWall = room.layout === 'l_wall' || room.layout === 'u_wall';
   const hasRightWall = room.layout === 'u_wall';
 
+  const rearWallHex = room.wallColor || '#B8C7D6';
+  const sideWallHex = useMemo(() => {
+    const c = new THREE.Color(rearWallHex);
+    c.offsetHSL(0, 0, -0.045);
+    return `#${c.getHexString()}`;
+  }, [rearWallHex]);
+  const floorHex = room.floorColor || '#C5CED9';
+
   return (
     <group>
-      {/* Room Floor Slab */}
-      <mesh position={[0, -0.012, 0]} receiveShadow={!IS_SOFTWARE_GL}>
+      {/* Room Floor Slab (top at y = -0.003 so high-contrast CAD grid sits cleanly on top) */}
+      <mesh position={[0, -0.013, 0]} receiveShadow={!IS_SOFTWARE_GL}>
         <boxGeometry args={[rw, 0.02, rd]} />
         <meshStandardMaterial
-          color="#E5E7EB"
-          roughness={0.88}
+          color={floorHex}
+          roughness={0.9}
           metalness={0}
           clippingPlanes={clipPlanes}
         />
-        <Edges color="#94A3B8" opacity={0.45} transparent />
+        <Edges color="#475569" opacity={0.65} transparent />
       </mesh>
+
+      {/* SketchUp-style Subtle RGB Room Origin Axes at rear-left floor corner */}
+      <group position={[-rw / 2, 0.003, -rd / 2]}>
+        <Line points={[[0, 0, 0], [rw + 0.25, 0, 0]]} color="#DC2626" lineWidth={1.6} />
+        <Line points={[[0, 0, 0], [0, 0, rd + 0.25]]} color="#16A34A" lineWidth={1.6} />
+        <Line points={[[0, 0, 0], [0, Math.min(wallH, 1.4), 0]]} color="#2563EB" lineWidth={1.4} />
+      </group>
 
       {renderWalls && (
         <>
@@ -276,12 +473,13 @@ function RoomEnvelope({
               ]}
             />
             <meshStandardMaterial
-              color="#F1F5F9"
-              roughness={0.92}
+              color={rearWallHex}
+              roughness={0.9}
+              metalness={0.02}
               clippingPlanes={clipPlanes}
               side={THREE.DoubleSide}
             />
-            <Edges color="#CBD5E1" opacity={0.75} transparent />
+            <Edges color="#475569" opacity={0.65} transparent />
           </mesh>
 
           {/* Left Wall */}
@@ -292,12 +490,13 @@ function RoomEnvelope({
             >
               <boxGeometry args={[wallT, wallH, rd]} />
               <meshStandardMaterial
-                color="#EEF2F6"
-                roughness={0.92}
+                color={sideWallHex}
+                roughness={0.9}
+                metalness={0.02}
                 clippingPlanes={clipPlanes}
                 side={THREE.DoubleSide}
               />
-              <Edges color="#CBD5E1" opacity={0.75} transparent />
+              <Edges color="#475569" opacity={0.65} transparent />
             </mesh>
           )}
 
@@ -309,12 +508,13 @@ function RoomEnvelope({
             >
               <boxGeometry args={[wallT, wallH, rd]} />
               <meshStandardMaterial
-                color="#EEF2F6"
-                roughness={0.92}
+                color={sideWallHex}
+                roughness={0.9}
+                metalness={0.02}
                 clippingPlanes={clipPlanes}
                 side={THREE.DoubleSide}
               />
-              <Edges color="#CBD5E1" opacity={0.75} transparent />
+              <Edges color="#475569" opacity={0.65} transparent />
             </mesh>
           )}
         </>
@@ -933,13 +1133,16 @@ function ModulePanelMesh({
 
 interface ModuleGroup3DProps {
   mod: CabinetModule;
+  allModules: CabinetModule[];
   room: RoomConfig;
   panels: Panel[];
   accessories: ModuleAccessory3D[];
   ops: MachiningOp[];
   isActiveModule: boolean;
+  isAlignReference: boolean;
   selectionMode: SelectionMode;
   moveMode: boolean;
+  snapConfig: SnapConfig;
   partVisibility: PartVisibility;
   openDoors: boolean;
   explodeAmount: number;
@@ -950,23 +1153,34 @@ interface ModuleGroup3DProps {
   hideHtmlOverlays?: boolean;
   joineryVisibility: JoineryVisibility;
   selectedPanelId: string | null;
+  hiddenPanelIds?: Set<string>;
   errorPanelIds: Set<string>;
   clipPlanes: THREE.Plane[];
   sectionEnabled: boolean;
   onClickPanel: (panelId: string, moduleId: string) => void;
   onDoubleClickPanel: (panelId: string, moduleId: string) => void;
   onMoveModule: (moduleId: string, nextOffsetX: number, nextElevationY: number, nextOffsetZ: number) => void;
+  onActiveGuidesChange: (guides: SnapGuide3D[]) => void;
+  liveDragOriginRef: React.MutableRefObject<{
+    moduleId: string;
+    dx: number;
+    dy: number;
+    dz: number;
+  } | null>;
 }
 
 function ModuleGroup3D({
   mod,
+  allModules,
   room,
   panels,
   accessories,
   ops,
   isActiveModule,
+  isAlignReference,
   selectionMode,
   moveMode,
+  snapConfig,
   partVisibility,
   openDoors,
   explodeAmount,
@@ -977,16 +1191,25 @@ function ModuleGroup3D({
   hideHtmlOverlays = false,
   joineryVisibility,
   selectedPanelId,
+  hiddenPanelIds,
   errorPanelIds,
   clipPlanes,
   sectionEnabled,
   onClickPanel,
   onDoubleClickPanel,
   onMoveModule,
+  onActiveGuidesChange,
+  liveDragOriginRef,
 }: ModuleGroup3DProps) {
   const {gl} = useThree();
   const maxAniso = gl.capabilities.getMaxAnisotropy();
   const [groupNode, setGroupNode] = useState<THREE.Group | null>(null);
+  const lastSnapResultRef = useRef<{
+    offsetX: number;
+    elevationY: number;
+    offsetZ: number;
+  } | null>(null);
+  const isSnappingRef = useRef(false);
   const config = mod.config;
   const originWorld = computeModuleWorldOrigin(mod, room);
   const rotRad = (mod.rotationY * Math.PI) / 180;
@@ -1051,13 +1274,19 @@ function ModuleGroup3D({
   }, [groupNode, originWorld.x, originWorld.y, originWorld.z]);
 
   const visiblePanels = useMemo(
-    () => panels.filter((p) => isPanelVisible(p.role, partVisibility)),
-    [panels, partVisibility],
+    () =>
+      panels.filter(
+        (p) =>
+          isPanelVisible(p.role, partVisibility) &&
+          !(hiddenPanelIds && hiddenPanelIds.has(p.id)),
+      ),
+    [panels, partVisibility, hiddenPanelIds],
   );
   const visiblePanelIds = useMemo(
     () => new Set(visiblePanels.map((p) => p.id)),
     [visiblePanels],
   );
+  const isEntireModuleHidden = panels.length > 0 && visiblePanels.length === 0;
 
   const hingeCupsByDoor = useMemo(() => {
     const map = new Map<string, MachiningOp[]>();
@@ -1092,30 +1321,62 @@ function ModuleGroup3D({
 
   const showGizmo = isActiveModule && moveMode;
 
+  const handleGizmoObjectChange = () => {
+    if (!groupNode || isSnappingRef.current) return;
+    isSnappingRef.current = true;
+    try {
+      const res = solveMagneticSnap(
+        mod,
+        {
+          x: groupNode.position.x / MM,
+          y: groupNode.position.y / MM,
+          z: groupNode.position.z / MM,
+        },
+        allModules,
+        room,
+        snapConfig,
+      );
+      groupNode.position.set(
+        res.worldXMm * MM,
+        res.worldYMm * MM,
+        res.worldZMm * MM,
+      );
+      lastSnapResultRef.current = {
+        offsetX: res.offsetX,
+        elevationY: res.elevationY,
+        offsetZ: res.offsetZ,
+      };
+      liveDragOriginRef.current = {
+        moduleId: mod.id,
+        dx: (res.worldXMm - originWorld.x) * MM,
+        dy: (res.worldYMm - originWorld.y) * MM,
+        dz: (res.worldZMm - originWorld.z) * MM,
+      };
+      onActiveGuidesChange(res.guides);
+    } finally {
+      isSnappingRef.current = false;
+    }
+  };
+
   const commitDragPosition = () => {
     if (!groupNode) return;
-    const worldXmm = groupNode.position.x / MM;
-    const worldYmm = groupNode.position.y / MM;
-    const worldZmm = groupNode.position.z / MM;
-
-    const spanX =
-      mod.rotationY === 90 || mod.rotationY === -90
-        ? config.depth
-        : config.width;
-    const spanZ =
-      mod.rotationY === 90 || mod.rotationY === -90
-        ? config.width
-        : config.depth;
-
-    const rawOffsetX = worldXmm + room.width / 2 - spanX / 2;
-    const rawOffsetZ = worldZmm + room.depth / 2 - spanZ / 2;
-    const snap10 = (v: number) => Math.round(v / 10) * 10;
-
-    const nextOffsetX = Math.max(-300, Math.min(room.width + 300, snap10(rawOffsetX)));
-    const nextElevationY = Math.max(0, Math.min(room.ceilingHeight - 200, snap10(worldYmm)));
-    const nextOffsetZ = Math.max(-200, Math.min(room.depth + 300, snap10(rawOffsetZ)));
-
-    onMoveModule(mod.id, nextOffsetX, nextElevationY, nextOffsetZ);
+    const res =
+      lastSnapResultRef.current ??
+      solveMagneticSnap(
+        mod,
+        {
+          x: groupNode.position.x / MM,
+          y: groupNode.position.y / MM,
+          z: groupNode.position.z / MM,
+        },
+        allModules,
+        room,
+        snapConfig,
+      );
+    lastSnapResultRef.current = null;
+    liveDragOriginRef.current = null;
+    onActiveGuidesChange([]);
+    onMoveModule(mod.id, res.offsetX, res.elevationY, res.offsetZ);
   };
 
   return (
@@ -1178,6 +1439,7 @@ function ModuleGroup3D({
 
         {/* 3D Architectural Accessories (Hanging Rods, Gola Rails, ABS Legs, Stone Countertop, Oven Frame) */}
         {!xrayMode &&
+          !isEntireModuleHidden &&
           accessories.map((acc) => {
             if (acc.kind === 'hanging_rod' && !partVisibility.internals) return null;
             if (
@@ -1331,6 +1593,32 @@ function ModuleGroup3D({
           </mesh>
         )}
 
+        {/* Empty Frame (Khung trống) Visible Wireframe Cage when module has 0 panels */}
+        {panels.length === 0 && (
+          <mesh
+            position={[0, hM / 2, 0]}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClickPanel(`__empty_${mod.id}`, mod.id);
+            }}
+          >
+            <boxGeometry args={[wM, hM, dM]} />
+            <meshBasicMaterial
+              color="#3B82F6"
+              transparent
+              opacity={isActiveModule ? 0.1 : 0.05}
+              depthWrite={false}
+              clippingPlanes={clipPlanes}
+            />
+            <Edges
+              scale={1}
+              color={isActiveModule ? '#2563EB' : '#64748B'}
+              opacity={0.9}
+              transparent
+            />
+          </mesh>
+        )}
+
         {/* Active Module Group Bounding Wireframe */}
         {isActiveModule && (
           <mesh position={[0, hM / 2, 0]}>
@@ -1345,10 +1633,19 @@ function ModuleGroup3D({
           </mesh>
         )}
 
-        {/* Live 3D CAD Dimensions (MelaminaPRO Cotas) on Active Module */}
+        {/* Align Reference Module Highlight Wireframe */}
+        {isAlignReference && !isActiveModule && (
+          <mesh position={[0, hM / 2, 0]}>
+            <boxGeometry args={[wM + 0.018, hM + 0.018, dM + 0.018]} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            <Edges scale={1} color="#059669" opacity={0.95} transparent />
+          </mesh>
+        )}
+
+        {/* Live 3D CAD Dimension Leader Lines (MelaminaPRO Cotas) on Active Module */}
         {isActiveModule && showDimensions3D && !hideHtmlOverlays && (
           <group>
-            {/* Width Dimension (bottom front — label cleanly offset forward so line never strikes text) */}
+            {/* Width Dimension */}
             <Line
               points={[
                 [-wM / 2, 0.014, dM / 2 + 0.13],
@@ -1373,17 +1670,8 @@ function ModuleGroup3D({
               color="#93C5FD"
               lineWidth={1}
             />
-            <Html
-              position={[0, 0.014, dM / 2 + 0.22]}
-              center
-              zIndexRange={[8, 0]}
-            >
-              <div className="pointer-events-none select-none rounded border border-blue-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700 shadow-xs whitespace-nowrap tabular-nums">
-                W {config.width}
-              </div>
-            </Html>
 
-            {/* Height Dimension (right front — label offset right of the vertical line) */}
+            {/* Height Dimension */}
             <Line
               points={[
                 [wM / 2 + 0.13, 0, dM / 2 + 0.02],
@@ -1408,17 +1696,8 @@ function ModuleGroup3D({
               color="#93C5FD"
               lineWidth={1}
             />
-            <Html
-              position={[wM / 2 + 0.25, hM / 2, dM / 2 + 0.02]}
-              center
-              zIndexRange={[8, 0]}
-            >
-              <div className="pointer-events-none select-none rounded border border-blue-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700 shadow-xs whitespace-nowrap tabular-nums">
-                H {config.height}
-              </div>
-            </Html>
 
-            {/* Depth Dimension (top right — label offset cleanly above depth line) */}
+            {/* Depth Dimension */}
             <Line
               points={[
                 [wM / 2 + 0.08, hM + 0.07, -dM / 2],
@@ -1443,15 +1722,6 @@ function ModuleGroup3D({
               color="#7DD3FC"
               lineWidth={1}
             />
-            <Html
-              position={[wM / 2 + 0.1, hM + 0.16, 0]}
-              center
-              zIndexRange={[8, 0]}
-            >
-              <div className="pointer-events-none select-none rounded border border-sky-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 shadow-xs whitespace-nowrap tabular-nums">
-                D {config.depth}
-              </div>
-            </Html>
           </group>
         )}
       </group>
@@ -1460,12 +1730,265 @@ function ModuleGroup3D({
         <TransformControls
           object={groupNode}
           mode="translate"
-          translationSnap={0.01}
+          translationSnap={
+            snapConfig.enabled ? null : Math.max(1, snapConfig.gridStepMm) * MM
+          }
           size={0.75}
+          onObjectChange={handleGizmoObjectChange}
           onMouseUp={commitDragPosition}
         />
       )}
     </>
+  );
+}
+
+/**
+ * Live 3D Magnetic Alignment Guide Lines rendered while dragging a module with OSNAP active
+ */
+function SnapGuides3D({guides}: {guides: SnapGuide3D[]}) {
+  if (guides.length === 0) return null;
+
+  return (
+    <group>
+      {guides.map((g) => {
+        const p1: [number, number, number] = [
+          g.fromMm.x * MM,
+          g.fromMm.y * MM,
+          g.fromMm.z * MM,
+        ];
+        const p2: [number, number, number] = [
+          g.toMm.x * MM,
+          g.toMm.y * MM,
+          g.toMm.z * MM,
+        ];
+        return (
+          <Line
+            key={g.id}
+            points={[p1, p2]}
+            color={g.colorHex}
+            lineWidth={2}
+            dashed
+            dashSize={0.045}
+            gapSize={0.025}
+          />
+        );
+      })}
+    </group>
+  );
+}
+
+/**
+ * Interactive 2-Click CAD Object Snap (Truy bắt điểm 2-chạm: Điểm gốc -> Điểm đích)
+ * Displays color-coded 3D OSNAP markers (Corner=Emerald cube, Midpoint=Cyan octahedron, Center=Amber sphere, Wall=Indigo ring),
+ * live distance vector, and translucent destination ghost wireframe before confirming.
+ */
+function ObjectSnap3DOverlay({
+  activeModule,
+  modules,
+  room,
+  snapConfig,
+  sourcePoint,
+  onSelectSourcePoint,
+  onSnapToTargetPoint,
+  onHoverPointChange,
+}: {
+  activeModule: CabinetModule;
+  modules: CabinetModule[];
+  room: RoomConfig;
+  snapConfig: SnapConfig;
+  sourcePoint: SnapPoint3D | null;
+  onSelectSourcePoint: (pt: SnapPoint3D) => void;
+  onSnapToTargetPoint: (pt: SnapPoint3D) => void;
+  onHoverPointChange: (pt: SnapPoint3D | null) => void;
+}) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const visiblePoints = useMemo<SnapPoint3D[]>(() => {
+    if (!sourcePoint) {
+      // Step 1: pick a source point on the active module
+      return extractModuleSnapPoints(activeModule, room, snapConfig);
+    }
+    // Step 2: pick a target point on any OTHER module or room walls
+    const pts: SnapPoint3D[] = [];
+    for (const m of modules) {
+      if (m.id === activeModule.id) continue;
+      pts.push(...extractModuleSnapPoints(m, room, snapConfig));
+    }
+    pts.push(...extractRoomSnapPoints(room, snapConfig));
+    return pts;
+  }, [activeModule, modules, room, snapConfig, sourcePoint]);
+
+  const hoveredPoint = useMemo(
+    () => visiblePoints.find((p) => p.id === hoveredId) ?? null,
+    [visiblePoints, hoveredId],
+  );
+
+  useEffect(() => {
+    onHoverPointChange(hoveredPoint);
+  }, [hoveredPoint, onHoverPointChange]);
+
+  useEffect(() => {
+    return () => {
+      document.body.style.cursor = 'default';
+      onHoverPointChange(null);
+    };
+  }, [onHoverPointChange]);
+
+  // Destination ghost preview during Step 2 hover
+  const ghostPreview = useMemo(() => {
+    if (!sourcePoint || !hoveredPoint) return null;
+    const move = computePointToPointMove(
+      activeModule,
+      sourcePoint,
+      hoveredPoint,
+      snapConfig.axisLock,
+      room,
+    );
+    const {spanX, spanY, spanZ} = getModuleSpans(activeModule);
+    const worldCenterX = (-room.width / 2 + move.offsetX + spanX / 2) * MM;
+    const worldCenterY = (move.elevationY + spanY / 2) * MM;
+    const worldCenterZ = (-room.depth / 2 + move.offsetZ + spanZ / 2) * MM;
+    return {
+      center: [worldCenterX, worldCenterY, worldCenterZ] as [number, number, number],
+      size: [spanX * MM, spanY * MM, spanZ * MM] as [number, number, number],
+      delta: move.delta,
+    };
+  }, [activeModule, sourcePoint, hoveredPoint, snapConfig.axisLock, room]);
+
+  const getMarkerColor = (kind: SnapPoint3D['kind'], isHovered: boolean) => {
+    if (isHovered) return '#2563EB';
+    switch (kind) {
+      case 'corner':
+        return '#10B981';
+      case 'midpoint':
+        return '#06B6D4';
+      case 'center':
+        return '#F59E0B';
+      case 'wall':
+        return '#6366F1';
+    }
+  };
+
+  return (
+    <group>
+      {/* Locked Source Point (Step 2) */}
+      {sourcePoint && (
+        <group
+          position={[
+            sourcePoint.worldMm.x * MM,
+            sourcePoint.worldMm.y * MM,
+            sourcePoint.worldMm.z * MM,
+          ]}
+        >
+          <mesh renderOrder={30}>
+            <sphereGeometry args={[0.024, 16, 16]} />
+            <meshBasicMaterial color="#EA580C" depthTest={false} />
+          </mesh>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} renderOrder={30}>
+            <ringGeometry args={[0.032, 0.044, 24]} />
+            <meshBasicMaterial
+              color="#EA580C"
+              side={THREE.DoubleSide}
+              depthTest={false}
+            />
+          </mesh>
+        </group>
+      )}
+
+      {/* Interactive OSNAP Candidate Markers */}
+      {visiblePoints.map((pt) => {
+        const isHovered = hoveredId === pt.id;
+        const color = getMarkerColor(pt.kind, isHovered);
+        const s = isHovered ? 1.55 : 1.0;
+
+        return (
+          <group
+            key={pt.id}
+            position={[pt.worldMm.x * MM, pt.worldMm.y * MM, pt.worldMm.z * MM]}
+          >
+            {/* Larger invisible hit sphere for effortless CAD clicking */}
+            <mesh
+              onPointerOver={(e) => {
+                e.stopPropagation();
+                setHoveredId(pt.id);
+                document.body.style.cursor = 'crosshair';
+              }}
+              onPointerOut={(e) => {
+                e.stopPropagation();
+                setHoveredId((cur) => (cur === pt.id ? null : cur));
+                document.body.style.cursor = 'default';
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                document.body.style.cursor = 'default';
+                if (!sourcePoint) {
+                  onSelectSourcePoint(pt);
+                } else {
+                  onSnapToTargetPoint(pt);
+                }
+              }}
+            >
+              <sphereGeometry args={[0.045, 10, 10]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
+
+            {/* Crisp geometric OSNAP symbol */}
+            <mesh scale={s} renderOrder={25}>
+              {pt.kind === 'corner' ? (
+                <boxGeometry args={[0.026, 0.026, 0.026]} />
+              ) : pt.kind === 'midpoint' ? (
+                <octahedronGeometry args={[0.02, 0]} />
+              ) : pt.kind === 'center' ? (
+                <sphereGeometry args={[0.017, 14, 14]} />
+              ) : (
+                <torusGeometry args={[0.024, 0.006, 10, 20]} />
+              )}
+              <meshBasicMaterial
+                color={color}
+                depthTest={false}
+                transparent
+                opacity={isHovered ? 1 : 0.88}
+              />
+            </mesh>
+          </group>
+        );
+      })}
+
+      {/* Live Snap Vector + Ghost Destination Box (Step 2 hover) */}
+      {sourcePoint && hoveredPoint && ghostPreview && (
+        <group>
+          <Line
+            points={[
+              [
+                sourcePoint.worldMm.x * MM,
+                sourcePoint.worldMm.y * MM,
+                sourcePoint.worldMm.z * MM,
+              ],
+              [
+                hoveredPoint.worldMm.x * MM,
+                hoveredPoint.worldMm.y * MM,
+                hoveredPoint.worldMm.z * MM,
+              ],
+            ]}
+            color="#2563EB"
+            lineWidth={2.5}
+            dashed
+            dashSize={0.05}
+            gapSize={0.025}
+          />
+          <mesh position={ghostPreview.center} renderOrder={22}>
+            <boxGeometry args={ghostPreview.size} />
+            <meshBasicMaterial
+              color="#3B82F6"
+              transparent
+              opacity={0.14}
+              depthWrite={false}
+            />
+            <Edges color="#1D4ED8" opacity={0.95} transparent />
+          </mesh>
+        </group>
+      )}
+    </group>
   );
 }
 
@@ -1476,6 +1999,7 @@ function SystemInstancedDrillHoles({
   ops,
   visibility,
   partVisibility,
+  hiddenPanelIds,
   explodeAmount,
   panelsById,
   clipPlanes,
@@ -1483,6 +2007,7 @@ function SystemInstancedDrillHoles({
   ops: MachiningOp[];
   visibility: JoineryVisibility;
   partVisibility: PartVisibility;
+  hiddenPanelIds?: Set<string>;
   explodeAmount: number;
   panelsById: Map<string, Panel>;
   clipPlanes: THREE.Plane[];
@@ -1493,6 +2018,7 @@ function SystemInstancedDrillHoles({
   const visibleHoles = useMemo(() => {
     return ops.filter((op) => {
       if (op.kind === 'back_groove' || op.kind === 'hinge_cup') return false;
+      if (hiddenPanelIds && hiddenPanelIds.has(op.panelId)) return false;
       const p = panelsById.get(op.panelId);
       if (p && !isPanelVisible(p.role, partVisibility)) return false;
       if (op.kind === 'cam_housing' || op.kind === 'cam_bolt') return visibility.cam;
@@ -1501,7 +2027,7 @@ function SystemInstancedDrillHoles({
       if (op.kind === 'slide_hole') return visibility.slide;
       return visibility.other;
     });
-  }, [ops, visibility, partVisibility, panelsById]);
+  }, [ops, visibility, partVisibility, hiddenPanelIds, panelsById]);
 
   const capacity = Math.max(1, visibleHoles.length);
 
@@ -1622,6 +2148,12 @@ export interface CabinetScene3DProps {
   sectionCut: SectionCutState;
   selectionMode: SelectionMode;
   moveMode: boolean;
+  snapConfig?: SnapConfig;
+  pointSnapMode?: boolean;
+  pointSnapSource?: SnapPoint3D | null;
+  onSelectPointSnapSource?: (pt: SnapPoint3D) => void;
+  onSnapToTargetPoint?: (pt: SnapPoint3D) => void;
+  alignReferenceId?: string | null;
   openDoors: boolean;
   explodeAmount: number;
   xrayMode: boolean;
@@ -1632,6 +2164,8 @@ export interface CabinetScene3DProps {
   isolatedStudio?: boolean;
   joineryVisibility: JoineryVisibility;
   selectedPanelId: string | null;
+  hiddenPanelIds?: Set<string>;
+  navTool?: ViewportNavTool;
   errorPanelIds: Set<string>;
   cameraView: CameraViewId;
   presetTick: number;
@@ -1649,6 +2183,145 @@ export interface CabinetScene3DProps {
 export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [activeSnapGuides, setActiveSnapGuides] = useState<SnapGuide3D[]>([]);
+  const [hoveredSnapPoint, setHoveredSnapPoint] = useState<SnapPoint3D | null>(null);
+  const labelDomNodesRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const liveDragOriginRef = useRef<{
+    moduleId: string;
+    dx: number;
+    dy: number;
+    dz: number;
+  } | null>(null);
+  const effectiveSnapConfig = props.snapConfig ?? DEFAULT_SNAP_CONFIG;
+  const activeModule = useMemo(
+    () =>
+      props.modules.find((m) => m.id === props.activeModuleId) ??
+      props.modules[0],
+    [props.modules, props.activeModuleId],
+  );
+
+  // Build React-native 2D screen-space projected labels (replaces Drei <Html>)
+  const overlayLabels = useMemo<OverlayLabel3D[]>(() => {
+    if (props.hideHtmlOverlays) return [];
+    const items: OverlayLabel3D[] = [];
+
+    // 1. Live 3D CAD W/H/D Dimensions on active module
+    if (activeModule && props.showDimensions3D) {
+      const origin = computeModuleWorldOrigin(activeModule, props.room);
+      const rotRad = (activeModule.rotationY * Math.PI) / 180;
+      const cos = Math.cos(rotRad);
+      const sin = Math.sin(rotRad);
+      const wM = activeModule.config.width * MM;
+      const hM = activeModule.config.height * MM;
+      const dM = activeModule.config.depth * MM;
+
+      const toWorld = (lx: number, ly: number, lz: number): [number, number, number] => [
+        origin.x * MM + lx * cos + lz * sin,
+        origin.y * MM + ly,
+        origin.z * MM - lx * sin + lz * cos,
+      ];
+
+      items.push(
+        {
+          id: 'dim-w',
+          worldPos: toWorld(0, 0.014, dM / 2 + 0.22),
+          text: `W ${activeModule.config.width}`,
+          variant: 'dim-blue',
+        },
+        {
+          id: 'dim-h',
+          worldPos: toWorld(wM / 2 + 0.25, hM / 2, dM / 2 + 0.02),
+          text: `H ${activeModule.config.height}`,
+          variant: 'dim-blue',
+        },
+        {
+          id: 'dim-d',
+          worldPos: toWorld(wM / 2 + 0.1, hM + 0.16, 0),
+          text: `D ${activeModule.config.depth}`,
+          variant: 'dim-sky',
+        },
+      );
+    }
+
+    // 2. Live Magnetic Snap Guide Labels
+    for (const g of activeSnapGuides) {
+      items.push({
+        id: `guide-${g.id}`,
+        worldPos: [
+          ((g.fromMm.x + g.toMm.x) / 2) * MM,
+          ((g.fromMm.y + g.toMm.y) / 2) * MM + 0.06,
+          ((g.fromMm.z + g.toMm.z) / 2) * MM,
+        ],
+        text: g.label,
+        variant: 'snap-guide',
+        colorHex: g.colorHex,
+      });
+    }
+
+    // 3. Interactive 2-Click OSNAP Badges
+    if (props.pointSnapMode && !props.isolatedStudio && activeModule) {
+      const src = props.pointSnapSource ?? null;
+      if (src) {
+        items.push({
+          id: 'osnap-source',
+          worldPos: [
+            src.worldMm.x * MM,
+            src.worldMm.y * MM + 0.08,
+            src.worldMm.z * MM,
+          ],
+          text: `Gốc: ${src.label}`,
+          variant: 'snap-source',
+        });
+      }
+      if (hoveredSnapPoint) {
+        items.push({
+          id: 'osnap-hover',
+          worldPos: [
+            hoveredSnapPoint.worldMm.x * MM,
+            hoveredSnapPoint.worldMm.y * MM + 0.075,
+            hoveredSnapPoint.worldMm.z * MM,
+          ],
+          text: hoveredSnapPoint.label,
+          variant: 'snap-hover',
+        });
+      }
+      if (src && hoveredSnapPoint) {
+        const move = computePointToPointMove(
+          activeModule,
+          src,
+          hoveredSnapPoint,
+          effectiveSnapConfig.axisLock,
+          props.room,
+        );
+        items.push({
+          id: 'osnap-delta',
+          worldPos: [
+            ((src.worldMm.x + hoveredSnapPoint.worldMm.x) / 2) * MM,
+            ((src.worldMm.y + hoveredSnapPoint.worldMm.y) / 2) * MM + 0.06,
+            ((src.worldMm.z + hoveredSnapPoint.worldMm.z) / 2) * MM,
+          ],
+          text: `ΔX:${move.delta.x} · ΔY:${move.delta.y} · ΔZ:${move.delta.z} mm`,
+          variant: 'snap-delta',
+        });
+      }
+    }
+
+    return items;
+  }, [
+    props.hideHtmlOverlays,
+    props.showDimensions3D,
+    props.room,
+    props.pointSnapMode,
+    props.isolatedStudio,
+    props.pointSnapSource,
+    activeModule,
+    activeSnapGuides,
+    hoveredSnapPoint,
+    effectiveSnapConfig.axisLock,
+  ]);
+
+  const overlayLabelsRef = useRef<OverlayLabel3D[]>(overlayLabels);
+  overlayLabelsRef.current = overlayLabels;
 
   // Reactive THREE.Plane for Section Cut (Mặt cắt 3D thời gian thực)
   const clipPlanes = useMemo<THREE.Plane[]>(() => {
@@ -1724,7 +2397,7 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
   }
 
   return (
-    <div className="h-full w-full bg-[#EEF2F6]">
+    <div className="relative h-full w-full overflow-hidden bg-[#DCE3EC]">
       <Canvas
         shadows={!IS_SOFTWARE_GL}
         dpr={IS_SOFTWARE_GL ? 1 : [1, 2]}
@@ -1748,8 +2421,8 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
           });
         }}
       >
-        <color attach="background" args={['#EEF2F6']} />
-        <fog attach="fog" args={['#EEF2F6', 10, 26]} />
+        <color attach="background" args={['#DCE3EC']} />
+        <fog attach="fog" args={['#DCE3EC', 11, 28]} />
 
         <StudioEnvironment />
 
@@ -1774,17 +2447,18 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
           color="#DBEAFE"
         />
 
+        {/* High-Contrast Architectural CAD Floor Grid (100mm minor / 500mm major) */}
         <Grid
-          position={[0, -0.001, 0]}
+          position={[0, 0.0015, 0]}
           args={[16, 16]}
           cellSize={0.1}
-          cellThickness={0.5}
-          cellColor="#CBD5E1"
+          cellThickness={0.75}
+          cellColor="#7B8EA5"
           sectionSize={0.5}
-          sectionThickness={1}
-          sectionColor="#94A3B8"
-          fadeDistance={12}
-          fadeStrength={1.4}
+          sectionThickness={1.4}
+          sectionColor="#334155"
+          fadeDistance={14}
+          fadeStrength={1.2}
         />
 
         {!props.isolatedStudio && (
@@ -1802,13 +2476,19 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
             <ModuleGroup3D
               key={mod.id}
               mod={mod}
+              allModules={props.modules}
               room={props.room}
               panels={panelsByModule.get(mod.id) ?? []}
               accessories={accessoriesByModule.get(mod.id) ?? []}
               ops={opsByModule.get(mod.id) ?? []}
               isActiveModule={mod.id === props.activeModuleId}
+              isAlignReference={
+                Boolean(props.alignReferenceId) &&
+                mod.id === props.alignReferenceId
+              }
               selectionMode={props.selectionMode}
-              moveMode={props.moveMode}
+              moveMode={props.moveMode && !props.pointSnapMode}
+              snapConfig={effectiveSnapConfig}
               partVisibility={props.partVisibility}
               openDoors={props.openDoors}
               explodeAmount={props.explodeAmount}
@@ -1819,20 +2499,45 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
               hideHtmlOverlays={props.hideHtmlOverlays}
               joineryVisibility={props.joineryVisibility}
               selectedPanelId={props.selectedPanelId}
+              hiddenPanelIds={props.hiddenPanelIds}
               errorPanelIds={props.errorPanelIds}
               clipPlanes={clipPlanes}
               sectionEnabled={props.sectionCut.enabled}
               onClickPanel={props.onClickPanel}
               onDoubleClickPanel={props.onDoubleClickPanel}
               onMoveModule={props.onMoveModule}
+              onActiveGuidesChange={setActiveSnapGuides}
+              liveDragOriginRef={liveDragOriginRef}
             />
           ))}
+
+          {/* Live Magnetic Snap Alignment Laser Guides */}
+          <SnapGuides3D guides={activeSnapGuides} />
+
+          {/* Interactive 2-Click Point-to-Point OSNAP Markers */}
+          {props.pointSnapMode &&
+            !props.isolatedStudio &&
+            activeModule &&
+            props.onSelectPointSnapSource &&
+            props.onSnapToTargetPoint && (
+              <ObjectSnap3DOverlay
+                activeModule={activeModule}
+                modules={props.modules}
+                room={props.room}
+                snapConfig={effectiveSnapConfig}
+                sourcePoint={props.pointSnapSource ?? null}
+                onSelectSourcePoint={props.onSelectPointSnapSource}
+                onSnapToTargetPoint={props.onSnapToTargetPoint}
+                onHoverPointChange={setHoveredSnapPoint}
+              />
+            )}
 
           {props.showJoinery && (
             <SystemInstancedDrillHoles
               ops={props.ops}
               visibility={props.joineryVisibility}
               partVisibility={props.partVisibility}
+              hiddenPanelIds={props.hiddenPanelIds}
               explodeAmount={props.explodeAmount}
               panelsById={panelsById}
               clipPlanes={clipPlanes}
@@ -1843,12 +2548,18 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
         <OrbitControls
           ref={controlsRef}
           makeDefault
+          screenSpacePanning
           enableDamping={!IS_SOFTWARE_GL}
           dampingFactor={0.08}
           minDistance={0.55}
           maxDistance={12}
           maxPolarAngle={Math.PI / 2 - 0.02}
           target={[0, 0.9, -0.4]}
+        />
+
+        <SketchUpNavigationRig
+          controlsRef={controlsRef}
+          navTool={props.navTool ?? 'select'}
         />
 
         <CameraRig
@@ -1858,7 +2569,62 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
           presetTick={props.presetTick}
           controlsRef={controlsRef}
         />
+
+        <ScreenLabelProjector
+          labelsRef={overlayLabelsRef}
+          domNodesRef={labelDomNodesRef}
+          liveDragOriginRef={liveDragOriginRef}
+        />
       </Canvas>
+
+      {/* React-19-native 2D Screen-Space Projected Label Layer (Zero nested roots, zero z-index bleed) */}
+      {overlayLabels.length > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden select-none">
+          {overlayLabels.map((item) => {
+            let badgeClass =
+              'rounded border border-blue-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700 shadow-xs whitespace-nowrap tabular-nums';
+            if (item.variant === 'dim-sky') {
+              badgeClass =
+                'rounded border border-sky-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 shadow-xs whitespace-nowrap tabular-nums';
+            } else if (item.variant === 'snap-guide') {
+              badgeClass =
+                'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white shadow-sm whitespace-nowrap';
+            } else if (item.variant === 'snap-source') {
+              badgeClass =
+                'rounded bg-orange-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white shadow-sm whitespace-nowrap';
+            } else if (item.variant === 'snap-hover') {
+              badgeClass =
+                'rounded border border-blue-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-800 shadow-sm whitespace-nowrap';
+            } else if (item.variant === 'snap-delta') {
+              badgeClass =
+                'rounded bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-semibold text-white shadow-sm whitespace-nowrap tabular-nums';
+            }
+
+            return (
+              <div
+                key={item.id}
+                ref={(node) => {
+                  if (node) labelDomNodesRef.current.set(item.id, node);
+                  else labelDomNodesRef.current.delete(item.id);
+                }}
+                className="absolute top-0 left-0 will-change-transform"
+                style={{opacity: 0}}
+              >
+                <div
+                  className={badgeClass}
+                  style={
+                    item.variant === 'snap-guide' && item.colorHex
+                      ? {backgroundColor: item.colorHex}
+                      : undefined
+                  }
+                >
+                  {item.text}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

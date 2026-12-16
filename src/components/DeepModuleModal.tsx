@@ -1,19 +1,23 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Box,
+  Check,
   Columns3,
   DoorOpen,
   Eye,
+  EyeOff,
   Layers,
   Move3d,
   Paintbrush,
   PenTool,
   Plus,
+  Redo2,
   RotateCcw,
   Ruler,
   SlidersHorizontal,
   SplitSquareHorizontal,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
@@ -40,6 +44,7 @@ import {
   CabinetModule,
   CabinetPresetId,
   CameraViewId,
+  CustomShellOptions,
   DoorFaceStyle,
   DoorOverlayType,
   DoorSwingType,
@@ -52,6 +57,7 @@ import {
   ProjectMaterial,
   RoomConfig,
 } from '../types/cabinet';
+import {CarcassJointControls, CustomPanelsEditor} from './CabinetJointControls';
 import {NumericInput} from './NumericInput';
 import {PanelContourEditor} from './PanelContourEditor';
 
@@ -71,6 +77,10 @@ interface DeepModuleModalProps {
   joineryRules: JoineryRules;
   onUpdateModule: (updated: CabinetModule) => void;
   onOpenProjectCatalog: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 const EDGE_OPTIONS = [0, 0.4, 1.0, 2.0];
@@ -152,6 +162,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   joineryRules,
   onUpdateModule,
   onOpenProjectCatalog,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
 }) => {
   const [activeTab, setActiveTab] = useState<DeepTabId>(initialTab);
   const [viewMode, setViewMode] = useState<StudioViewMode>(initialViewMode);
@@ -160,7 +174,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   );
   const [activeBayIdx, setActiveBayIdx] = useState(0);
 
-  // Isolated 3D studio viewport controls
+  // Isolated 3D studio viewport controls (including full Hide/Show controls)
   const [studioCam, setStudioCam] = useState<CameraViewId>('iso');
   const [studioCamTick, setStudioCamTick] = useState(0);
   const [studioOpenDoors, setStudioOpenDoors] = useState(false);
@@ -170,6 +184,11 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   const [studioShowEdge, setStudioShowEdge] = useState(false);
   const [studioShowDims, setStudioShowDims] = useState(true);
   const [studioShowDoors, setStudioShowDoors] = useState(true);
+  const [studioShowCarcass, setStudioShowCarcass] = useState(true);
+  const [studioShowInternals, setStudioShowInternals] = useState(true);
+  const [studioShowBack, setStudioShowBack] = useState(true);
+  const [studioHiddenLocalIds, setStudioHiddenLocalIds] = useState<string[]>([]);
+  const [studioHiddenMenuOpen, setStudioHiddenMenuOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -180,8 +199,14 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
       }
       setStudioCam('iso');
       setStudioCamTick((t) => t + 1);
+      setStudioHiddenMenuOpen(false);
     }
   }, [isOpen, initialTab, initialViewMode, initialSelectedPanelLocalId]);
+
+  useEffect(() => {
+    setStudioHiddenLocalIds([]);
+    setStudioHiddenMenuOpen(false);
+  }, [module.id]);
 
   // Build an isolated, centered copy of ONLY this module for crystal-clear 3D editing
   const isolatedModule = useMemo<CabinetModule>(() => {
@@ -228,10 +253,70 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
     () => ({
       ...DEFAULT_PART_VISIBILITY,
       doors: studioShowDoors,
+      carcass: studioShowCarcass,
+      internals: studioShowInternals,
+      back: studioShowBack,
       walls: false,
     }),
-    [studioShowDoors],
+    [studioShowDoors, studioShowCarcass, studioShowInternals, studioShowBack],
   );
+
+  const studioHiddenLocalSet = useMemo(
+    () => new Set(studioHiddenLocalIds),
+    [studioHiddenLocalIds],
+  );
+
+  const studioHiddenPanelIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of isolatedPanels) {
+      if (studioHiddenLocalSet.has(p.localId)) {
+        set.add(p.id);
+      }
+    }
+    return set;
+  }, [isolatedPanels, studioHiddenLocalSet]);
+
+  const studioHiddenPanels = useMemo(
+    () => isolatedPanels.filter((p) => studioHiddenLocalSet.has(p.localId)),
+    [isolatedPanels, studioHiddenLocalSet],
+  );
+
+  const handleToggleHideLocalPanel = useCallback((localId: string) => {
+    setStudioHiddenLocalIds((prev) =>
+      prev.includes(localId)
+        ? prev.filter((id) => id !== localId)
+        : [...prev, localId],
+    );
+  }, []);
+
+  const handleUnhideAllStudio = useCallback(() => {
+    setStudioHiddenLocalIds([]);
+    setStudioShowDoors(true);
+    setStudioShowCarcass(true);
+    setStudioShowInternals(true);
+    setStudioShowBack(true);
+    setStudioHiddenMenuOpen(false);
+  }, []);
+
+  // H = hide selected panel, U = show all panels inside Deep Studio
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'h' && selectedPanel) {
+        e.preventDefault();
+        handleToggleHideLocalPanel(selectedPanel.localId);
+      } else if (key === 'u') {
+        e.preventDefault();
+        handleUnhideAllStudio();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, selectedPanel, handleToggleHideLocalPanel, handleUnhideAllStudio]);
 
   const emptyErrors = useMemo(() => new Set<string>(), []);
 
@@ -436,6 +521,30 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {onUndo && onRedo && (
+            <div className="flex items-center rounded-md border border-slate-200 bg-white p-0.5">
+              <button
+                type="button"
+                disabled={!canUndo}
+                onClick={onUndo}
+                title="Hoàn tác (Ctrl+Z)"
+                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Undo</span>
+              </button>
+              <span className="h-4 w-px bg-slate-200" />
+              <button
+                type="button"
+                disabled={!canRedo}
+                onClick={onRedo}
+                title="Làm lại (Ctrl+Y)"
+                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -489,6 +598,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                 isolatedStudio
                 joineryVisibility={STUDIO_JOINERY_VIS}
                 selectedPanelId={selectedPanel?.id ?? null}
+                hiddenPanelIds={studioHiddenPanelIdSet}
                 errorPanelIds={emptyErrors}
                 cameraView={studioCam}
                 presetTick={studioCamTick}
@@ -498,32 +608,113 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                 onMoveModule={() => {}}
               />
 
-              {/* Top-left Isolated Studio Quick Hints & Selected Panel Bar */}
+              {/* Top-left Isolated Studio Selected Panel & Hide/Show Bar */}
               <div className="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2">
-                <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-[11px] shadow-xs">
+                <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] shadow-xs">
                   <span className="font-semibold text-slate-800">
                     {selectedPanel
-                      ? `Đang chọn: ${selectedPanel.code} · ${selectedPanel.name}`
-                      : 'Nhấp vào tấm trên 3D để chọn sửa biên dạng / vật liệu'}
+                      ? `${selectedPanel.code} · ${selectedPanel.name}`
+                      : 'Nhấp vào tấm trên 3D để chọn sửa hoặc ẩn/hiện'}
                   </span>
                   {selectedPanel && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('contour');
-                        setViewMode('split');
-                      }}
-                      className="flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
-                    >
-                      <PenTool className="h-3 w-3" />
-                      <span>Vẽ biên dạng tấm này</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleToggleHideLocalPanel(selectedPanel.localId)
+                        }
+                        title="Ẩn/Hiện tấm đang chọn (phím H)"
+                        className={`flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                          studioHiddenLocalSet.has(selectedPanel.localId)
+                            ? 'bg-amber-600 text-white hover:bg-amber-700'
+                            : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {studioHiddenLocalSet.has(selectedPanel.localId) ? (
+                          <>
+                            <Eye className="h-3 w-3" />
+                            <span>Hiện tấm (H)</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="h-3 w-3" />
+                            <span>Ẩn tấm (H)</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('contour');
+                          setViewMode('split');
+                        }}
+                        className="flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
+                      >
+                        <PenTool className="h-3 w-3" />
+                        <span>Vẽ biên dạng</span>
+                      </button>
+                    </>
                   )}
                 </div>
+
+                {/* Hidden Panels Restore Dropdown */}
+                {studioHiddenPanels.length > 0 && (
+                  <div className="pointer-events-auto relative">
+                    <button
+                      type="button"
+                      onClick={() => setStudioHiddenMenuOpen((v) => !v)}
+                      className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 shadow-xs hover:bg-amber-100"
+                    >
+                      <EyeOff className="h-3.5 w-3.5" />
+                      <span>Đã ẩn ({studioHiddenPanels.length})</span>
+                    </button>
+                    {studioHiddenMenuOpen && (
+                      <div className="absolute top-full left-0 z-30 mt-1.5 w-64 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                        <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1.5">
+                          <span className="text-[11px] font-semibold text-slate-800">
+                            Chi tiết đang ẩn trong khối
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleUnhideAllStudio}
+                            className="rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
+                          >
+                            Hiện tất cả (U)
+                          </button>
+                        </div>
+                        <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto">
+                          {studioHiddenPanels.map((hp) => (
+                            <div
+                              key={hp.localId}
+                              className="flex items-center justify-between gap-2 py-1 text-[11px]"
+                            >
+                              <span className="truncate text-slate-700">
+                                <span className="mr-1 font-mono font-semibold text-slate-900">
+                                  {hp.code}
+                                </span>
+                                {hp.name}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleHideLocalPanel(hp.localId)
+                                }
+                                className="flex shrink-0 items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50"
+                              >
+                                <Eye className="h-3 w-3" />
+                                <span>Hiện</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Top-right Compact Camera Angles */}
-              <div className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-1 shadow-xs">
+              <div className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
                 {(
                   [
                     {id: 'iso', label: '3D'},
@@ -552,19 +743,59 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                 ))}
               </div>
 
-              {/* Bottom Isolated Studio Visual Bar */}
-              <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 shadow-sm">
-                <button
-                  type="button"
-                  onClick={() => setStudioShowDoors((v) => !v)}
-                  className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
-                    studioShowDoors
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {studioShowDoors ? 'Hiện cánh' : 'Ẩn cánh'}
-                </button>
+              {/* Bottom Isolated Studio Visual & Hide/Show Bar */}
+              <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[96%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
+                {/* Category Hide/Show Toggles */}
+                {(
+                  [
+                    {
+                      key: 'doors',
+                      label: 'Cánh',
+                      active: studioShowDoors,
+                      toggle: () => setStudioShowDoors((v) => !v),
+                    },
+                    {
+                      key: 'carcass',
+                      label: 'Thùng',
+                      active: studioShowCarcass,
+                      toggle: () => setStudioShowCarcass((v) => !v),
+                    },
+                    {
+                      key: 'internals',
+                      label: 'Đợt/Kéo',
+                      active: studioShowInternals,
+                      toggle: () => setStudioShowInternals((v) => !v),
+                    },
+                    {
+                      key: 'back',
+                      label: 'Hậu',
+                      active: studioShowBack,
+                      toggle: () => setStudioShowBack((v) => !v),
+                    },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={item.toggle}
+                    title={item.active ? `Ẩn ${item.label}` : `Hiện ${item.label}`}
+                    className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
+                      item.active
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-400 line-through hover:text-slate-700'
+                    }`}
+                  >
+                    {item.active ? (
+                      <Eye className="h-3 w-3" />
+                    ) : (
+                      <EyeOff className="h-3 w-3" />
+                    )}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+
+                <div className="mx-0.5 h-4 w-px bg-slate-200" />
+
                 <button
                   type="button"
                   onClick={() => setStudioOpenDoors((v) => !v)}
@@ -597,7 +828,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  Nẹp cạnh
+                  Nẹp
                 </button>
                 <button
                   type="button"
@@ -622,9 +853,9 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   <Ruler className="h-3 w-3" />
                   <span>KT</span>
                 </button>
-                <div className="mx-1 h-4 w-px bg-slate-200" />
+                <div className="mx-0.5 h-4 w-px bg-slate-200" />
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
-                  <span className="whitespace-nowrap">Tách khối</span>
+                  <span className="whitespace-nowrap">Tách</span>
                   <input
                     type="range"
                     min={0}
@@ -632,7 +863,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     step={0.05}
                     value={studioExplode}
                     onChange={(e) => setStudioExplode(Number(e.target.value))}
-                    className="h-1.5 w-16 accent-blue-600"
+                    className="h-1.5 w-14 accent-blue-600"
                   />
                 </div>
               </div>
@@ -767,11 +998,111 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   </div>
                 </div>
 
+                {/* Structural Shell Toggles (Custom Block & Empty Frame Editing) */}
                 <div className="border-t border-slate-200 pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-slate-900">
+                      Bật / Tắt từng mặt vỏ thùng
+                    </h3>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchConfig({
+                            plinthHeight: 0,
+                            baseStyle: 'none',
+                            customShell: {
+                              left: false,
+                              right: false,
+                              top: false,
+                              bottom: false,
+                              back: false,
+                              plinth: false,
+                            },
+                          })
+                        }
+                        className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        Khung trống
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchConfig({
+                            customShell: {
+                              left: true,
+                              right: true,
+                              top: true,
+                              bottom: true,
+                              back: true,
+                              plinth: true,
+                            },
+                          })
+                        }
+                        className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-100"
+                      >
+                        Đủ vỏ
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        {key: 'left', label: 'Hồi trái'},
+                        {key: 'right', label: 'Hồi phải'},
+                        {key: 'top', label: 'Nóc tủ'},
+                        {key: 'bottom', label: 'Đáy tủ'},
+                        {key: 'back', label: 'Hậu tủ'},
+                        {key: 'plinth', label: 'Len chân'},
+                      ] as {key: keyof CustomShellOptions; label: string}[]
+                    ).map((sItem) => {
+                      const currentShell: CustomShellOptions = {
+                        left: config.customShell?.left ?? true,
+                        right: config.customShell?.right ?? true,
+                        top: config.customShell?.top ?? true,
+                        bottom: config.customShell?.bottom ?? true,
+                        back: config.customShell?.back ?? true,
+                        plinth: config.customShell?.plinth ?? true,
+                      };
+                      const on = currentShell[sItem.key];
+                      return (
+                        <button
+                          key={sItem.key}
+                          type="button"
+                          onClick={() => {
+                            const nextShell: CustomShellOptions = {
+                              ...currentShell,
+                              [sItem.key]: !on,
+                            };
+                            patchConfig({customShell: nextShell});
+                          }}
+                          className={`flex items-center justify-between rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                            on
+                              ? 'border-blue-600 bg-blue-50/70 text-blue-900'
+                              : 'border-slate-200 bg-slate-50 text-slate-400 hover:bg-white hover:text-slate-700'
+                          }`}
+                        >
+                          <span>{sItem.label}</span>
+                          <span
+                            className={`flex h-3.5 w-3.5 items-center justify-center rounded border ${
+                              on
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          >
+                            {on && <Check className="h-2.5 w-2.5" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-200 pt-4 space-y-3.5">
                   <h3 className="text-xs font-semibold text-slate-900">
-                    Kết cấu thùng & Rãnh hậu CNC
+                    Kết cấu thùng, Độ dày & Đợt chuẩn
                   </h3>
-                  <div className="mt-2.5 grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                     <div className="col-span-2">
                       <label className="mb-1 block text-[11px] font-medium text-slate-700">
                         Kiểu nóc thùng tủ
@@ -826,31 +1157,42 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         <option value={6}>6 mm</option>
                         <option value={9}>9 mm (Chuẩn)</option>
                         <option value={12}>12 mm</option>
+                        <option value={17}>17 mm (Hậu dày)</option>
                       </select>
                     </div>
 
-                    <NumberField
-                      label="Lùi rãnh hậu"
-                      value={config.backInset}
-                      min={8}
-                      max={35}
-                      onChange={(v) => patchConfig({backInset: v})}
-                    />
-                    <NumberField
-                      label="Sâu phay rãnh"
-                      value={config.grooveDepth}
-                      min={4}
-                      max={12}
-                      onChange={(v) => patchConfig({grooveDepth: v})}
-                    />
-                    <NumberField
-                      label="Đợt lùi mép trước"
-                      value={config.shelfSetback}
-                      min={10}
-                      max={80}
-                      onChange={(v) => patchConfig({shelfSetback: v})}
-                    />
+                    <div className="col-span-2">
+                      <NumberField
+                        label="Đợt lùi so với mép trước"
+                        value={config.shelfSetback}
+                        min={0}
+                        max={120}
+                        onChange={(v) => patchConfig({shelfSetback: v})}
+                      />
+                    </div>
                   </div>
+                </div>
+
+                {/* Deep Carcass Joint Controls: Nóc/Đáy lọt-phủ & Hậu phủ trái/phủ phải/chành hèm */}
+                <div className="border-t border-slate-200 pt-4">
+                  <CarcassJointControls
+                    config={config}
+                    onPatchConfig={patchConfig}
+                  />
+                </div>
+
+                {/* Add/Edit Individual Functional Panels (Empty-frame & Deep Customization) */}
+                <div className="border-t border-slate-200 pt-4">
+                  <CustomPanelsEditor
+                    config={config}
+                    projectMaterials={projectMaterials}
+                    onChangeCustomPanels={(next) =>
+                      patchConfig({customPanels: next})
+                    }
+                    onSelectLocalPanel={(localId) =>
+                      setSelectedLocalId(localId)
+                    }
+                  />
                 </div>
 
                 <div className="border-t border-slate-200 pt-4 space-y-3">
@@ -1359,6 +1701,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                 <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
                   {isolatedPanels.map((p) => {
                     const isSel = selectedPanel?.localId === p.localId;
+                    const isHidden = studioHiddenLocalSet.has(p.localId);
                     const ov = module.panelContourOverrides?.[p.localId];
                     return (
                       <div
@@ -1368,25 +1711,50 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           if (viewMode === '3d') setViewMode('split');
                         }}
                         className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 transition-colors ${
-                          isSel ? 'bg-blue-50/80' : 'hover:bg-slate-50'
+                          isHidden
+                            ? 'bg-amber-50/40 opacity-65'
+                            : isSel
+                              ? 'bg-blue-50/80'
+                              : 'hover:bg-slate-50'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[11px] font-bold text-slate-900">
-                              {p.code}
-                            </span>
-                            <span className="truncate text-xs font-medium text-slate-800">
-                              {p.name}
-                            </span>
-                          </div>
-                          <div className="font-mono text-[10px] text-slate-500 tabular-nums">
-                            {p.cutLength} × {p.cutWidth} × {p.thickness} mm
-                            {ov && (
-                              <span className="ml-1.5 font-sans font-semibold text-blue-700">
-                                · {ov.presetLabel ?? `${ov.points.length} đỉnh`}
-                              </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            title={isHidden ? 'Hiện lại tấm này' : 'Ẩn tấm này trên 3D'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleHideLocalPanel(p.localId);
+                            }}
+                            className={`rounded p-1 transition-colors shrink-0 ${
+                              isHidden
+                                ? 'text-amber-600 hover:bg-amber-100'
+                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700'
+                            }`}
+                          >
+                            {isHidden ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
                             )}
+                          </button>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-[11px] font-bold text-slate-900">
+                                {p.code}
+                              </span>
+                              <span className="truncate text-xs font-medium text-slate-800">
+                                {p.name}
+                              </span>
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-500 tabular-nums">
+                              {p.cutLength} × {p.cutWidth} × {p.thickness} mm
+                              {ov && (
+                                <span className="ml-1.5 font-sans font-semibold text-blue-700">
+                                  · {ov.presetLabel ?? `${ov.points.length} đỉnh`}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
 
@@ -1618,21 +1986,46 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   <div className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">
                     {isolatedPanels.map((p) => {
                       const isSel = selectedPanel?.localId === p.localId;
+                      const isHidden = studioHiddenLocalSet.has(p.localId);
                       return (
-                        <button
+                        <div
                           key={p.localId}
-                          type="button"
                           onClick={() => setSelectedLocalId(p.localId)}
-                          className={`flex w-full items-center justify-between px-2.5 py-1.5 text-left text-xs ${
-                            isSel ? 'bg-blue-50 font-semibold text-blue-900' : 'hover:bg-slate-50'
+                          className={`flex w-full cursor-pointer items-center justify-between gap-1.5 px-2 py-1.5 text-left text-xs ${
+                            isHidden
+                              ? 'bg-amber-50/40 opacity-65'
+                              : isSel
+                                ? 'bg-blue-50 font-semibold text-blue-900'
+                                : 'hover:bg-slate-50'
                           }`}
                         >
-                          <span className="truncate">
-                            <span className="font-mono text-[11px] mr-1.5">
-                              {p.code}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <button
+                              type="button"
+                              title={isHidden ? 'Hiện lại tấm này' : 'Ẩn tấm này trên 3D'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleHideLocalPanel(p.localId);
+                              }}
+                              className={`rounded p-0.5 shrink-0 ${
+                                isHidden
+                                  ? 'text-amber-600 hover:bg-amber-100'
+                                  : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700'
+                              }`}
+                            >
+                              {isHidden ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <span className="truncate">
+                              <span className="font-mono text-[11px] mr-1.5">
+                                {p.code}
+                              </span>
+                              {p.name}
                             </span>
-                            {p.name}
-                          </span>
+                          </div>
                           <span className="flex items-center gap-1.5 shrink-0">
                             <span
                               className="h-2.5 w-2.5 rounded-xs border border-slate-300"
@@ -1642,7 +2035,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                               {p.cutLength}×{p.cutWidth}
                             </span>
                           </span>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>

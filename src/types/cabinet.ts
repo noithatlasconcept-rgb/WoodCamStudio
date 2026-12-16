@@ -121,6 +121,76 @@ export interface SectionCutState {
 
 export type SelectionMode = 'group' | 'panel';
 
+export type ViewportNavTool = 'select' | 'orbit' | 'pan';
+
+export type ShortcutActionId =
+  | 'selectTool'
+  | 'orbitTool'
+  | 'panTool'
+  | 'moveModule'
+  | 'hideSelected'
+  | 'unhideAll'
+  | 'alignPanel'
+  | 'pointSnap'
+  | 'toggleDoors'
+  | 'toggleXray'
+  | 'zoomFit';
+
+export type ShortcutMap = Record<ShortcutActionId, string>;
+
+// -----------------------------------------------------------------------------
+// 3D Object Snapping (OSNAP / Truy bắt điểm) & Quick Align Commands
+// -----------------------------------------------------------------------------
+export type SnapPointKind = 'corner' | 'midpoint' | 'center' | 'wall';
+
+export type SnapAxisLock = 'xyz' | 'xz' | 'x' | 'y' | 'z';
+
+export interface SnapPoint3D {
+  id: string;
+  kind: SnapPointKind;
+  label: string;
+  sourceId: string; // moduleId or '__room__'
+  sourceCode: string; // e.g. 'M1' or 'Phòng'
+  worldMm: {x: number; y: number; z: number};
+}
+
+export interface SnapConfig {
+  enabled: boolean; // Magnetic OSNAP active during drag
+  corners: boolean; // Bắt điểm góc (Endpoint)
+  midpoints: boolean; // Bắt trung điểm cạnh (Midpoint)
+  centers: boolean; // Bắt tâm mặt / tâm khối (Center)
+  walls: boolean; // Bắt tường bao & mặt sàn
+  gridStepMm: number; // Lưới bắt điểm (mm, e.g. 10)
+  toleranceMm: number; // Bán kính hút từ tính (mm, e.g. 35)
+  axisLock: SnapAxisLock; // Khóa trục khi bắt điểm 2-chạm
+}
+
+export interface SnapGuide3D {
+  id: string;
+  axis: 'x' | 'y' | 'z';
+  fromMm: {x: number; y: number; z: number};
+  toMm: {x: number; y: number; z: number};
+  colorHex: string;
+  label: string;
+}
+
+export type AlignActionId =
+  | 'butt_left' // Đặt sát cạnh trái khối chuẩn
+  | 'butt_right' // Đặt sát cạnh phải khối chuẩn
+  | 'align_left' // Thẳng mép trái (X min)
+  | 'align_center_x' // Đồng tâm ngang (X mid)
+  | 'align_right' // Thẳng mép phải (X max)
+  | 'stack_top' // Chồng khít lên đỉnh khối chuẩn
+  | 'align_top' // Thẳng đỉnh / nóc (Y max)
+  | 'align_center_y' // Đồng tâm chiều cao (Y mid)
+  | 'align_bottom' // Thẳng đáy (Y min)
+  | 'drop_floor' // Hạ sát mặt sàn (Y = 0)
+  | 'align_front' // Thẳng mặt trước (Z max)
+  | 'align_back' // Thẳng mặt sau (Z min)
+  | 'flush_rear_wall' // Áp sát tường sau (Z = 0)
+  | 'flush_left_wall' // Áp sát tường trái (X = 0)
+  | 'flush_right_wall'; // Áp sát tường phải (X max)
+
 // -----------------------------------------------------------------------------
 // ABF / OneClick & User-Defined Custom Joinery System Options
 // -----------------------------------------------------------------------------
@@ -211,6 +281,67 @@ export interface RoomConfig {
   ceilingHeight: number;
   wallThickness: number;
   wallDisplay: WallDisplayMode;
+  wallColor?: string;
+  floorColor?: string;
+}
+
+export interface CustomShellOptions {
+  left: boolean; // Hồi trái
+  right: boolean; // Hồi phải
+  top: boolean; // Nóc tủ / giằng nóc
+  bottom: boolean; // Đáy tủ
+  back: boolean; // Hậu tủ
+  plinth: boolean; // Len chân đế
+}
+
+export type HorizontalJointType =
+  | 'inset' // Lọt giữa 2 hồi
+  | 'overlay' // Phủ trùm cả 2 hồi
+  | 'overlay_left' // Phủ hồi trái, lọt hồi phải
+  | 'overlay_right'; // Lọt hồi trái, phủ hồi phải
+
+export type BackEdgeMode =
+  | 'groove' // Lùa rãnh CNC
+  | 'rabbet' // Chành hèm (phay hèm bậc sát mặt sau)
+  | 'overlay' // Phủ mép (ốp phủ ra ngoài hồi/nóc/đáy)
+  | 'inset'; // Lọt lòng (nằm hẳn bên trong thùng)
+
+export type BackMountPreset =
+  | 'groove' // Hậu lùa rãnh 4 cạnh
+  | 'rabbet' // Hậu chành hèm 4 cạnh
+  | 'overlay_full' // Hậu phủ toàn phần 4 cạnh
+  | 'overlay_left' // Hậu phủ trái (trái phủ, phải hèm/rãnh)
+  | 'overlay_right' // Hậu phủ phải (phải phủ, trái hèm/rãnh)
+  | 'inset' // Hậu lọt lòng 4 cạnh
+  | 'custom'; // Tùy chỉnh riêng 4 cạnh hậu
+
+export interface BackEdgeConfig {
+  left: BackEdgeMode;
+  right: BackEdgeMode;
+  top: BackEdgeMode;
+  bottom: BackEdgeMode;
+}
+
+export type CustomPanelKind =
+  | 'horizontal_shelf' // Đợt ngang tùy vị trí Y & khoảng rộng
+  | 'vertical_divider' // Vách đứng tùy vị trí X & chiều cao
+  | 'stretcher_rail' // Thanh giằng ngang (trước/sau/tùy cao độ)
+  | 'front_filler' // Đố mặt / tấm chắn đứng mặt trước
+  | 'side_cladding'; // Tấm ốp hồi ngoài (trái/phải)
+
+export interface CustomFunctionalPanel {
+  id: string;
+  name: string;
+  kind: CustomPanelKind;
+  xStartMm: number; // Tọa độ X tính từ mép trái tủ (mm)
+  spanWidthMm: number; // Chiều rộng tấm (0 = tự động lọt khoang)
+  yStartMm: number; // Tọa độ Y tính từ sàn tủ (mm)
+  spanHeightMm: number; // Chiều cao tấm (0 = tự động cao lọt thùng)
+  depthMm: number; // Chiều sâu tấm (0 = tự động sâu lọt thùng)
+  frontSetbackMm: number; // Lùi vào so với mặt trước tủ (mm)
+  anchor?: 'front' | 'back' | 'left' | 'right' | 'center';
+  thicknessOverride?: number;
+  materialId?: string;
 }
 
 export interface CabinetConfig {
@@ -226,9 +357,14 @@ export interface CabinetConfig {
   autoEdgeRule: AutoEdgeRuleId;
   // Deep engineering parameters (PolyBoard / Bazis / ABF style)
   topStyle: 'full' | 'stretchers';
+  topJoint?: HorizontalJointType; // Nóc lọt / Nóc phủ / Phủ trái / Phủ phải
+  bottomJoint?: HorizontalJointType; // Đáy lọt / Đáy phủ / Phủ trái / Phủ phải
   doorGap: number; // Khe hở cánh (mm, mặc định 3)
   backInset: number; // Khoảng lùi rãnh hậu từ mép sau (mm, mặc định 16)
   grooveDepth: number; // Chiều sâu rãnh hậu (mm, mặc định 8)
+  rabbetDepth?: number; // Chiều sâu chành hèm hậu (mm, mặc định 10)
+  backMountPreset?: BackMountPreset; // Kiểu lắp hậu (lùa rãnh, chành hèm, phủ trái/phải...)
+  backEdges?: BackEdgeConfig; // Tùy biến độc lập 4 cạnh hậu (trái, phải, trên, dưới)
   shelfSetback: number; // Khoảng lùi đợt từ mép trước (mm, mặc định 24)
   shelfCount: number;
   drawerCount: number;
@@ -249,6 +385,9 @@ export interface CabinetConfig {
   countertopThickness?: number;
   hasBacksplash?: boolean;
   columns?: CabinetColumnConfig[];
+  // Custom Block Builder: selective structural shell panels & functional panels
+  customShell?: CustomShellOptions;
+  customPanels?: CustomFunctionalPanel[];
 }
 
 export interface ContourPoint2D {

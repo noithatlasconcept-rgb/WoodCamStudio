@@ -1204,6 +1204,30 @@ export const CABINET_PRESETS: Record<CabinetPresetId, PresetDefinition> = {
   },
 };
 
+export const WALL_COLOR_PRESETS: {label: string; hex: string}[] = [
+  {label: 'Xanh ghi', hex: '#B8C7D6'},
+  {label: 'Xám xi măng', hex: '#CBD5E1'},
+  {label: 'Kem cát ấm', hex: '#DDD3C4'},
+  {label: 'Xanh lam nhẹ', hex: '#A9C4DC'},
+  {label: 'Xanh olive', hex: '#BACBBF'},
+  {label: 'Đất nung nhạt', hex: '#D6BEB0'},
+  {label: 'Ghi đậm', hex: '#7C8EA3'},
+];
+
+export const DEFAULT_SHORTCUTS = {
+  selectTool: 'Space',
+  orbitTool: 'O',
+  panTool: 'P',
+  moveModule: 'M',
+  hideSelected: 'H',
+  unhideAll: 'U',
+  alignPanel: 'A',
+  pointSnap: 'S',
+  toggleDoors: 'D',
+  toggleXray: 'K',
+  zoomFit: 'Z',
+} as const;
+
 export const DEFAULT_ROOM_CONFIG: RoomConfig = {
   layout: 'l_wall',
   width: 3200,
@@ -1211,6 +1235,8 @@ export const DEFAULT_ROOM_CONFIG: RoomConfig = {
   ceilingHeight: 2650,
   wallThickness: 150,
   wallDisplay: 'full',
+  wallColor: '#B8C7D6',
+  floorColor: '#C5CED9',
 };
 
 export interface SystemTemplate {
@@ -1296,6 +1322,8 @@ export function createWardrobeSystem(): SystemTemplate {
       ceilingHeight: 2650,
       wallThickness: 150,
       wallDisplay: 'full',
+      wallColor: '#B8C7D6',
+      floorColor: '#C5CED9',
     },
     modules: [
       {
