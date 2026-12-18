@@ -33,9 +33,89 @@ export type DoorFaceStyle =
   | 'louver'
   | 'bevel_45';
 
-export type DrawerFrontMountStyle = 'overlay' | 'inset' | 'inner_hidden';
+export type Bevel45EdgeMode =
+  | 'auto'
+  | 'top'
+  | 'bottom'
+  | 'vertical_open'
+  | 'both_horizontal';
+
+export interface PanelBevel45Info {
+  edge: 'top' | 'bottom' | 'left' | 'right' | 'top_bottom';
+  gapMm: number;
+  angleDeg: number;
+}
+
+export type DrawerFrontMountStyle =
+  | 'overlay'
+  | 'half_overlay'
+  | 'inset'
+  | 'inner_hidden';
+
+export type DrawerSplitMode = 'separate_boxes' | 'split_front_only';
 
 export type HandleStyle = 'bar' | 'gola' | 'j_pull' | 'push_open';
+
+export type HandlePosition =
+  | 'auto'
+  | 'top_edge'
+  | 'middle'
+  | 'bottom_edge'
+  | 'top_center'
+  | 'bottom_center'
+  | 'center';
+
+export type HandleOrientation = 'auto' | 'vertical' | 'horizontal';
+
+export type DrawerBoxKind = 'standard' | 'internal_hinge_spacer';
+
+export type DrawerSpacerSides = 'both' | 'left' | 'right';
+
+export type DrawerBottomMountPreset =
+  | 'groove'
+  | 'rabbet'
+  | 'overlay'
+  | 'inset'
+  | 'custom';
+
+export interface DrawerBottomEdgeConfig {
+  left: BackEdgeMode;
+  right: BackEdgeMode;
+  front: BackEdgeMode;
+  back: BackEdgeMode;
+}
+
+export interface DrawerBoxConfig {
+  boxKind: DrawerBoxKind;
+  // Kích thước thành ngăn kéo & ray trượt
+  sideHeightMode: 'auto' | 'fixed';
+  sideHeightMm: number;
+  wallThicknessMm: number; // 0 = theo dày ván thùng (T)
+  boxDepthMm: number; // 0 = tự động theo sâu thùng
+  sideClearanceMm: number; // 0 = tự động theo loại ray (13mm ray bi / 5mm ray âm)
+  // Liên kết đáy ngăn kéo (giống hậu tủ)
+  bottomMountPreset: DrawerBottomMountPreset;
+  bottomEdges?: DrawerBottomEdgeConfig;
+  bottomThicknessMm: number; // 0 = theo dày hậu (Tb)
+  bottomInsetMm: number; // Khoảng lùi đáy từ mép dưới thành (mm)
+  bottomGrooveDepthMm: number; // Sâu rãnh âm vào thành (mm)
+  bottomRabbetDepthMm: number; // Sâu hèm vào thành (mm)
+  // Bạ gia giảm chống vướng bản lề khi lắp ngăn kéo âm bên trong cánh mở
+  spacerEnabled: boolean;
+  spacerSides: DrawerSpacerSides;
+  spacerThicknessMm: number; // Tổng độ dày bạ mỗi bên (mm, VD 36mm = 2 lớp 18mm)
+  spacerSplitLayers: boolean; // Tách thành nhiều tấm dày = T để cắt CNC trên khổ ván chuẩn
+  spacerFrontSetbackMm: number; // Lùi mặt ngăn kéo âm vào sau cánh ngoài (mm)
+  spacerDepthMode?: 'box' | 'carcass'; // Chiều sâu thanh bạ: bằng chiều sâu hộp/ray hoặc suốt thùng
+}
+
+export interface DrawerBottomWallMeta {
+  edgeMode: BackEdgeMode;
+  bottomThicknessMm: number;
+  bottomInsetMm: number;
+  grooveDepthMm: number;
+  rabbetDepthMm: number;
+}
 
 export type BaseSupportStyle = 'plinth' | 'legs' | 'none';
 
@@ -57,7 +137,9 @@ export interface CabinetColumnConfig {
   shelfCount: number; // Số đợt trong khoang
   slantedShelves: boolean; // Đợt nghiêng đựng giày 18° (Zapatera)
   hasHangingRod: boolean; // Thanh treo đồ inox 3D
-  drawerCount: number; // Số ngăn kéo riêng của khoang
+  drawerCount: number; // Số ngăn kéo riêng của khoang (chia dọc / số hàng)
+  drawerCols?: number; // Số cột chia ngang mặt thoại (1..4, mặc định 1)
+  drawerSplitMode?: DrawerSplitMode; // Kết cấu chia ngang: hộc độc lập có vách / chia mặt trên 1 hộc
   drawersPosition: 'bottom' | 'top'; // Vị trí cụm ngăn kéo
   doorMode: DoorSwingType; // Kiểu cánh riêng của khoang
   doorStyle?: DoorFaceStyle; // Kiểu mặt cánh riêng của khoang (nếu khác tủ)
@@ -74,21 +156,33 @@ export interface CompartmentSpaceAttachment {
   id: string;
   spaceKey: string;
   label: string;
+  /** true khi là vùng gộp nhiều ô chia để lắp chung bộ cánh */
+  isMergedGroup?: boolean;
+  /** Danh sách spaceKey của các ô chia đã được gộp thành vùng cánh này */
+  mergedSpaceKeys?: string[];
   xMinMm: number; // Mép lọt lòng trái tính từ mép trái tủ (mm)
   xMaxMm: number; // Mép lọt lòng phải tính từ mép trái tủ (mm)
   yMinMm: number; // Mép lọt lòng dưới tính từ sàn tủ (mm)
   yMaxMm: number; // Mép lọt lòng trên tính từ sàn tủ (mm)
-  // Gắn thoại (ngăn kéo / hộc kéo) theo ô chia
-  drawerCount: number; // 0 = không gắn thoại
-  drawerFrontStyle?: DrawerFrontMountStyle; // Mặt phủ / Mặt lọt / Thoại âm trong cánh
+  // Gắn thoại (ngăn kéo / hộc kéo) theo ô chia — hỗ trợ chia 2 phương (hàng dọc × cột ngang)
+  drawerCount: number; // 0 = không gắn thoại (số hàng theo phương dọc)
+  drawerCols?: number; // Số cột chia theo phương ngang (1..4, mặc định 1)
+  drawerSplitMode?: DrawerSplitMode; // Hộc độc lập có vách giữa | Chia mặt thoại trên 1 hộc lớn
+  drawerFrontStyle?: DrawerFrontMountStyle; // Phủ ngoài / Nửa cạnh / Lọt lòng / Thoại âm trong cánh
   drawerSlideType?: DrawerSlideType;
   drawerDepthMm?: number; // 0 = tự động theo chiều sâu thùng
   drawerHandleStyle?: HandleStyle;
-  // Gắn cánh tủ theo ô chia
+  drawerHandlePosition?: HandlePosition;
+  drawerStyle?: DoorFaceStyle; // Kiểu mặt thoại (đồng bộ với doorStyle nếu không chọn riêng)
+  drawerBoxConfig?: Partial<DrawerBoxConfig>; // Tùy chỉnh riêng hộp ngăn kéo / bạ gia giảm cho ô này
+  // Gắn cánh tủ theo ô chia hoặc vùng gộp
   doorMode: DoorSwingType;
   doorStyle?: DoorFaceStyle;
   doorOverlay?: DoorOverlayType;
   doorHandleStyle?: HandleStyle;
+  doorHandlePosition?: HandlePosition;
+  bevel45GapMm?: number; // Khe hở móc tay riêng cho cánh vát 45° vùng này (mm)
+  bevel45Edge?: Bevel45EdgeMode; // Vị trí cạnh vát 45° riêng cho vùng này
   frontMaterialId?: string; // Vật liệu riêng cho cánh / mặt thoại ô này
 }
 
@@ -298,6 +392,17 @@ export interface ManualJoineryOp {
   colorHex?: string;
 }
 
+export interface TargetedPanelJoint {
+  id: string;
+  moduleId: string;
+  panelALocalId: string;
+  panelBLocalId: string;
+  connector: JoineryConnectorType;
+  edgeSetback?: number;
+  maxSpacing?: number;
+  flipCamFace?: boolean;
+}
+
 export interface JoineryRules {
   carcassConnector: JoineryConnectorType;
   shelfConnector: JoineryConnectorType | 'shelf_pin';
@@ -308,6 +413,7 @@ export interface JoineryRules {
   flipCamFace: boolean;
   customConnectors?: CustomConnectorDef[];
   manualOps?: ManualJoineryOp[];
+  targetedJoints?: TargetedPanelJoint[];
 }
 
 // -----------------------------------------------------------------------------
@@ -433,13 +539,45 @@ export type DoorStopperPlacement =
   | 'bottom'
   | 'top_bottom'
   | 'center_vertical'
-  | 'sides';
+  | 'sides'
+  | 'perimeter_4'
+  | 'custom';
+
+export type DoorStopperOrientation = 'flat' | 'edge';
+export type DoorStopperScope =
+  | 'all_bays'
+  | 'doors_only'
+  | 'inset_only'
+  | 'selected_bays';
+export type DoorStopperMaterialMode = 'carcass' | 'front' | 'custom';
+export type DoorStopperJoineryMode = 'screw' | 'dowel' | 'cam' | 'glue_only';
+
+export interface DoorStopperSidesMask {
+  top: boolean;
+  bottom: boolean;
+  left: boolean;
+  right: boolean;
+  centerVertical: boolean;
+}
 
 export interface DoorStopperConfig {
   enabled: boolean;
-  placement: DoorStopperPlacement; // Vị trí thanh chặn cánh
-  widthMm: number; // Bản rộng thanh chặn cánh (20..100mm, mặc định 40)
-  setbackMm: number; // Lùi từ mặt trước thùng tủ (mm, mặc định 19mm cho cánh lọt 17mm)
+  placement: DoorStopperPlacement; // Preset vị trí thanh chặn cánh
+  customSides?: DoorStopperSidesMask; // Tùy chọn bật/tắt từng thanh chặn độc lập
+  orientation?: DoorStopperOrientation; // 'flat' (bản đứng song song cánh) | 'edge' (thanh gờ áp sát hồi/nóc)
+  widthMm: number; // Bản rộng thanh chặn cánh (15..120mm, mặc định 40)
+  thicknessMm?: number; // Độ dày ván thanh chặn (0 = theo ván thùng T)
+  autoSetbackByDoor?: boolean; // Tự động lùi bằng dày cánh + đệm giảm chấn
+  setbackMm: number; // Lùi thủ công từ mặt trước thùng tủ (mm, mặc định 19mm)
+  bumperThicknessMm?: number; // Độ dày nút đệm giảm chấn silicon (0..5mm, mặc định 2mm)
+  hingeClearanceMm?: number; // Khoảng hở thụt đầu tránh cấn chén bản lề 35mm (0..120mm)
+  scope?: DoorStopperScope; // Phạm vi áp dụng theo khoang
+  targetBayIndices?: number[]; // Danh sách chỉ số khoang khi scope === 'selected_bays'
+  applyToMergedZones?: boolean; // Tự động thêm thanh chặn cho vùng cánh gộp / ô chia có cánh
+  materialMode?: DoorStopperMaterialMode; // Vật liệu: theo thùng / theo cánh / mã ván riêng
+  materialId?: string; // Mã vật liệu riêng khi materialMode === 'custom'
+  edgeBandingFront?: boolean; // Dán chỉ mặt cạnh nhìn thấy của thanh chặn
+  joineryMode?: DoorStopperJoineryMode; // Quy cách liên kết thanh chặn vào thùng
 }
 
 export type NotchCornerRelief = 'dogbone' | 'tbone' | 'none';
@@ -496,6 +634,8 @@ export interface CabinetConfig {
   shelfSetback: number; // Khoảng lùi đợt từ mép trước (mm, mặc định 24)
   shelfCount: number;
   drawerCount: number;
+  drawerCols?: number; // Số cột chia ngang mặt thoại mặc định (1..4)
+  drawerSplitMode?: DrawerSplitMode;
   doorOverlay: DoorOverlayType;
   doorSwing: DoorSwingType;
   slideType: DrawerSlideType;
@@ -507,7 +647,15 @@ export interface CabinetConfig {
   snapAdjacent: SnapAdjacentMode;
   // MelaminaPRO Dynamic Component Architecture
   doorStyle?: DoorFaceStyle;
+  bevel45GapMm?: number; // Khe hở móc tay cánh vát 45° (mm, mặc định 22)
+  bevel45Edge?: Bevel45EdgeMode; // Vị trí cạnh vát 45° (auto / trên / dưới / cạnh mở đứng / trên & dưới)
+  bevel45AngleDeg?: number; // Góc vát cạnh (mặc định 45°)
+  bevel45ShadowBacking?: boolean; // Thanh lót nền khe vát chống lọt sáng phía sau khe móc tay
   handleStyle?: HandleStyle;
+  handlePosition?: HandlePosition;
+  handleOrientation?: HandleOrientation;
+  handleEdgeOffsetMm?: number; // Khoảng lùi tâm tay nắm tính từ mép cánh/thoại (mm, mặc định 32)
+  drawerBoxConfig?: DrawerBoxConfig; // Cấu hình hộp ngăn kéo, đáy ngăn kéo & bạ gia giảm chống vướng bản lề
   baseStyle?: BaseSupportStyle;
   hasCountertop?: boolean;
   countertopThickness?: number;
@@ -530,6 +678,19 @@ export interface PanelContourOverride {
   presetLabel?: string;
 }
 
+export type ManualNotchMode = 'auto' | 'half_lap' | 'mortise_tenon';
+
+export interface ManualNotchPair {
+  id: string;
+  panelALocalId: string;
+  panelBLocalId: string;
+  mode?: ManualNotchMode; // 'auto' = giao chéo thì khấu 50/50, tiếp xúc T thì khấu âm dương mộng/hèm
+  clearanceMm: number;
+  toolDiameterMm: number;
+  cornerRelief: NotchCornerRelief;
+  tenonDepthMm?: number; // Chiều sâu mộng âm dương cho khớp chữ T (mặc định = nửa chiều dày tấm nhận)
+}
+
 export interface CabinetModule {
   id: string;
   code: string;
@@ -543,6 +704,8 @@ export interface CabinetModule {
   panelMaterialOverrides: Record<string, string>; // localId -> ProjectMaterial.id
   panelContourOverrides?: Record<string, PanelContourOverride>; // localId -> custom 2D polygon
   panelPositionOverrides?: Record<string, Vec3>; // localId -> {x: dx, y: dy, z: dz} clamped inside cabinet W×H×D
+  deletedPanelLocalIds?: string[]; // localIds deleted by user (via Delete key or button)
+  manualNotchPairs?: ManualNotchPair[]; // Explicit 2+ panel interlocking notch pairs (khấu âm dương)
 }
 
 export type PanelRole =
@@ -567,7 +730,8 @@ export type PanelRole =
   | 'drawer_side'
   | 'drawer_back'
   | 'drawer_inner_front'
-  | 'drawer_bottom';
+  | 'drawer_bottom'
+  | 'drawer_spacer';
 
 export interface Vec3 {
   x: number;
@@ -612,7 +776,12 @@ export interface Panel {
   leftBoundaryLocalId?: string;
   rightBoundaryLocalId?: string;
   doorStyle?: DoorFaceStyle;
+  bevel45Info?: PanelBevel45Info;
   handleStyle?: HandleStyle;
+  handlePosition?: HandlePosition;
+  handleOrientation?: HandleOrientation;
+  handleEdgeOffsetMm?: number;
+  drawerBottomMeta?: DrawerBottomWallMeta;
   customContour?: ContourPoint2D[]; // Custom 2D geometric contour in panel UV mm coordinates
   customContourLabel?: string;
   autoNotches?: PanelNotchSpec[]; // Auto-detected orthogonal intersection notches with dogbone/T-bone relief

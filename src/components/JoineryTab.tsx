@@ -8,10 +8,12 @@ import {
   Eye,
   EyeOff,
   Layers,
+  Link2,
   Pencil,
   Play,
   Plus,
   Printer,
+  Scissors,
   Trash2,
   Wrench,
   X,
@@ -24,6 +26,7 @@ import {
   generateBOMCSV,
   generateLabelsCSV,
 } from '../engine/bom';
+import {detectJoinablePairs} from '../engine/notches';
 import {
   AuditIssue,
   BuiltinJoineryConnectorType,
@@ -35,6 +38,7 @@ import {
   MachiningOp,
   ManualJoineryOp,
   NestingResult,
+  NotchCornerRelief,
   Panel,
   ProjectDeclaration,
 } from '../types/cabinet';
@@ -61,6 +65,23 @@ interface JoineryTabProps {
   visibility: JoineryVisibility;
   onChangeVisibility: (next: JoineryVisibility) => void;
   selectedPanelId: string | null;
+  selectedPanelIds: string[];
+  multiSelectMode: boolean;
+  onToggleMultiSelectMode: () => void;
+  onToggleSelectPanelId: (panelId: string) => void;
+  onClearSelectedPanels: () => void;
+  onApplyManualNotchToSelected: (
+    panelIds: string[],
+    cornerRelief: NotchCornerRelief,
+    toolDiameterMm: number,
+    clearanceMm: number,
+  ) => {created: number; totalPairs: number};
+  onRemoveManualNotchPair: (moduleId: string, pairId: string) => void;
+  onApplyTargetedJoineryToSelected: (
+    panelIds: string[],
+    connector: JoineryConnectorType,
+  ) => {created: number; totalPairs: number};
+  onRemoveTargetedJoint: (jointId: string) => void;
   onSelectPanel: (panelId: string | null, moduleId?: string) => void;
   attachedJoineryByModule: Record<
     string,
@@ -374,6 +395,15 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
   visibility,
   onChangeVisibility,
   selectedPanelId,
+  selectedPanelIds,
+  multiSelectMode,
+  onToggleMultiSelectMode,
+  onToggleSelectPanelId,
+  onClearSelectedPanels,
+  onApplyManualNotchToSelected,
+  onRemoveManualNotchPair,
+  onApplyTargetedJoineryToSelected,
+  onRemoveTargetedJoint,
   onSelectPanel,
   attachedJoineryByModule,
   joineryTargetModuleIds,
@@ -429,6 +459,79 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
 
   const customConnectors = joineryRules.customConnectors ?? [];
   const manualOps = joineryRules.manualOps ?? [];
+  const targetedJoints = joineryRules.targetedJoints ?? [];
+
+  // Multi-panel targeted joinery & interlocking notch UI state
+  const [pickerModuleId, setPickerModuleId] = useState<string>('');
+  const [targetedConnector, setTargetedConnector] =
+    useState<JoineryConnectorType>(joineryRules.carcassConnector);
+  const [notchRelief, setNotchRelief] = useState<NotchCornerRelief>('dogbone');
+  const [notchToolDia, setNotchToolDia] = useState<number>(6);
+  const [notchClearance, setNotchClearance] = useState<number>(0.4);
+  const [multiFeedback, setMultiFeedback] = useState<string | null>(null);
+  const [showPanelChecklist, setShowPanelChecklist] = useState(false);
+
+  const selectedPanelsList = useMemo(() => {
+    const byId = new Map(panels.map((p) => [p.id, p]));
+    return selectedPanelIds
+      .map((id) => byId.get(id))
+      .filter((p): p is Panel => Boolean(p));
+  }, [panels, selectedPanelIds]);
+
+  const detectedMultiPairs = useMemo(
+    () =>
+      selectedPanelsList.length >= 2
+        ? detectJoinablePairs(selectedPanelsList)
+        : [],
+    [selectedPanelsList],
+  );
+
+  const effectivePickerModuleId = useMemo(() => {
+    if (pickerModuleId && modules.some((m) => m.id === pickerModuleId)) {
+      return pickerModuleId;
+    }
+    if (selectedPanelsList[0]) return selectedPanelsList[0].moduleId;
+    return modules[0]?.id ?? '';
+  }, [pickerModuleId, modules, selectedPanelsList]);
+
+  const pickerPanels = useMemo(
+    () => panels.filter((p) => p.moduleId === effectivePickerModuleId),
+    [panels, effectivePickerModuleId],
+  );
+
+  const allManualNotchEntries = useMemo(() => {
+    const list: {
+      moduleId: string;
+      moduleCode: string;
+      pairId: string;
+      labelA: string;
+      labelB: string;
+      relief: NotchCornerRelief;
+      toolDia: number;
+      modeLabel: string;
+    }[] = [];
+    const panelByKey = new Map(
+      panels.map((p) => [`${p.moduleId}::${p.localId}`, p]),
+    );
+    for (const m of modules) {
+      for (const np of m.manualNotchPairs ?? []) {
+        const pA = panelByKey.get(`${m.id}::${np.panelALocalId}`);
+        const pB = panelByKey.get(`${m.id}::${np.panelBLocalId}`);
+        list.push({
+          moduleId: m.id,
+          moduleCode: m.code,
+          pairId: np.id,
+          labelA: pA ? `${pA.code} (${pA.name})` : np.panelALocalId,
+          labelB: pB ? `${pB.code} (${pB.name})` : np.panelBLocalId,
+          relief: np.cornerRelief,
+          toolDia: np.toolDiameterMm,
+          modeLabel:
+            np.mode === 'half_lap' ? 'Khấu giao 50/50' : 'Khấu âm dương T',
+        });
+      }
+    }
+    return list;
+  }, [modules, panels]);
 
   const sheetIndexByPanelId = useMemo(() => {
     const map = new Map<string, number>();
@@ -849,6 +952,366 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 </button>
               )}
             </div>
+          </section>
+
+          {/* MULTI-PANEL TARGETED JOINERY & INTERLOCKING NOTCHES (2+ SELECTED PANELS) */}
+          <section className="space-y-2.5 bg-cyan-500/[0.04] p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold text-cyan-200">
+                  <Layers className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>Chọn 2+ chi tiết: Khấu âm dương & Liên kết</span>
+                </h2>
+                <p className="text-[10px] text-slate-400">
+                  Giữ <kbd className="rounded bg-white/[0.1] px-1 font-mono text-[9px]">Ctrl</kbd> /{' '}
+                  <kbd className="rounded bg-white/[0.1] px-1 font-mono text-[9px]">Shift</kbd> + Click tấm trên 3D hoặc chọn trong danh sách
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleMultiSelectMode}
+                className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
+                  multiSelectMode
+                    ? 'bg-cyan-500 text-slate-950 shadow-xs'
+                    : 'border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                }`}
+              >
+                {multiSelectMode ? '✓ Đang chọn 3D' : 'Chọn nhiều 3D'}
+              </button>
+            </div>
+
+            {/* Expandable Inline Panel Picker Checklist */}
+            <div className="rounded-lg border border-white/[0.08] bg-[#141822]">
+              <button
+                type="button"
+                onClick={() => setShowPanelChecklist((v) => !v)}
+                className="flex w-full items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-white/[0.04]"
+              >
+                <span>
+                  Chọn nhanh từ danh sách tấm ({selectedPanelsList.length} đang chọn)
+                </span>
+                <span className="text-[10px] text-cyan-300">
+                  {showPanelChecklist ? 'Thu gọn ▲' : 'Mở danh sách ▼'}
+                </span>
+              </button>
+
+              {showPanelChecklist && (
+                <div className="space-y-1.5 border-t border-white/[0.08] p-2">
+                  {modules.length > 1 && (
+                    <select
+                      value={effectivePickerModuleId}
+                      onChange={(e) => setPickerModuleId(e.target.value)}
+                      className="h-7 w-full rounded border border-white/[0.1] bg-[#10141E] px-2 text-[11px] text-slate-100"
+                    >
+                      {modules.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.code} · {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                    {pickerPanels.map((p) => {
+                      const picked = selectedPanelIds.includes(p.id);
+                      return (
+                        <label
+                          key={p.id}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded border px-2 py-1 text-[11px] transition-colors ${
+                            picked
+                              ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100'
+                              : 'border-white/[0.06] bg-[#10141E] text-slate-300 hover:border-white/[0.14]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={picked}
+                              onChange={() => onToggleSelectPanelId(p.id)}
+                              className="h-3.5 w-3.5 shrink-0 rounded border-white/[0.2] text-cyan-500"
+                            />
+                            <span className="font-mono text-[10px] font-bold text-cyan-400">
+                              {p.code}
+                            </span>
+                            <span className="truncate">{p.name}</span>
+                          </div>
+                          <span className="shrink-0 font-mono text-[9px] text-slate-400">
+                            {p.cutLength}×{p.cutWidth}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Selected Panel Chips + Live Pair Detection */}
+            {selectedPanelsList.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-medium text-slate-300">
+                    Chi tiết đang chọn ({selectedPanelsList.length}):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClearSelectedPanels}
+                    className="text-slate-400 hover:text-slate-100"
+                  >
+                    Bỏ chọn hết
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {selectedPanelsList.map((sp) => (
+                    <span
+                      key={sp.id}
+                      className="inline-flex items-center gap-1 rounded border border-cyan-400/35 bg-[#10141E] px-1.5 py-0.5 text-[10px] text-cyan-200"
+                    >
+                      <span className="font-mono font-bold">{sp.code}</span>
+                      <span className="max-w-[95px] truncate text-slate-300">
+                        {sp.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onToggleSelectPanelId(sp.id)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                {selectedPanelsList.length >= 2 && (
+                  <div className="rounded border border-white/[0.08] bg-[#10141E] px-2 py-1.5 text-[10px]">
+                    {detectedMultiPairs.length > 0 ? (
+                      <div className="space-y-0.5">
+                        <div className="font-semibold text-emerald-300">
+                          ✓ Tìm thấy {detectedMultiPairs.length} cặp vuông góc hợp lệ:
+                        </div>
+                        {detectedMultiPairs.slice(0, 4).map((dp, i) => (
+                          <div key={i} className="font-mono text-[9px] text-slate-300">
+                            • {dp.panelA.code} ↔ {dp.panelB.code} (
+                            {dp.kind === 'cross_lap'
+                              ? 'Giao chéo 50/50'
+                              : `Tiếp xúc T · ${Math.round(dp.ovLen)}mm`}
+                            )
+                          </div>
+                        ))}
+                        {detectedMultiPairs.length > 4 && (
+                          <div className="text-[9px] text-slate-400">
+                            + {detectedMultiPairs.length - 4} cặp khác...
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-amber-300">
+                        Chưa có cặp tấm vuông góc nào giao cắt hoặc tiếp xúc trong {selectedPanelsList.length} tấm đã chọn.
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Action 1: Targeted CNC Joinery for Selected 2+ Panels */}
+            <div className="space-y-1.5 rounded-lg border border-white/[0.09] bg-[#141822] p-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-100">
+                <Link2 className="h-3.5 w-3.5 text-blue-400" />
+                <span>1. Gắn liên kết CNC giữa các chi tiết chọn</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={targetedConnector}
+                  onChange={(e) =>
+                    setTargetedConnector(e.target.value as JoineryConnectorType)
+                  }
+                  className="h-7 flex-1 rounded border border-white/[0.1] bg-[#10141E] px-2 text-[11px] text-slate-100"
+                >
+                  {(
+                    Object.keys(
+                      JOINERY_CONNECTORS,
+                    ) as BuiltinJoineryConnectorType[]
+                  ).map((k) => (
+                    <option key={k} value={k}>
+                      {JOINERY_CONNECTORS[k].label}
+                    </option>
+                  ))}
+                  {customConnectors.map((cc) => (
+                    <option key={cc.id} value={cc.id}>
+                      ★ {cc.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={detectedMultiPairs.length === 0}
+                  onClick={() => {
+                    const res = onApplyTargetedJoineryToSelected(
+                      selectedPanelIds,
+                      targetedConnector,
+                    );
+                    setMultiFeedback(
+                      res.created > 0
+                        ? `✓ Đã gắn liên kết CNC cho ${res.created} cặp chi tiết`
+                        : 'Chọn ít nhất 2 tấm vuông góc tiếp xúc/giao nhau',
+                    );
+                  }}
+                  className="h-7 shrink-0 rounded bg-blue-600 px-2.5 text-[11px] font-semibold text-white hover:bg-blue-500 disabled:opacity-40"
+                >
+                  Gắn ({detectedMultiPairs.length})
+                </button>
+              </div>
+            </div>
+
+            {/* Action 2: Interlocking Notches (Khấu âm dương) for Selected 2+ Panels */}
+            <div className="space-y-1.5 rounded-lg border border-white/[0.09] bg-[#141822] p-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-100">
+                <Scissors className="h-3.5 w-3.5 text-amber-400" />
+                <span>2. Khấu âm dương cho các chi tiết chọn</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <select
+                  value={notchRelief}
+                  onChange={(e) =>
+                    setNotchRelief(e.target.value as NotchCornerRelief)
+                  }
+                  className="col-span-2 h-7 rounded border border-white/[0.1] bg-[#10141E] px-1.5 text-[10px] text-slate-100"
+                >
+                  <option value="dogbone">Khử góc Dogbone</option>
+                  <option value="tbone">Khử góc T-Bone</option>
+                  <option value="none">Góc vuông</option>
+                </select>
+                <NumericInput
+                  value={notchToolDia}
+                  min={2}
+                  max={12}
+                  step={1}
+                  onChange={setNotchToolDia}
+                  className="h-7 rounded border border-white/[0.1] bg-[#10141E] px-1.5 font-mono text-[10px] text-slate-100"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                  <span>Khe hở lắp (mm):</span>
+                  <NumericInput
+                    value={notchClearance}
+                    min={0}
+                    max={2}
+                    step={0.1}
+                    onChange={setNotchClearance}
+                    className="h-6 w-14 rounded border border-white/[0.1] bg-[#10141E] px-1.5 font-mono text-[10px] text-slate-100"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={detectedMultiPairs.length === 0}
+                  onClick={() => {
+                    const res = onApplyManualNotchToSelected(
+                      selectedPanelIds,
+                      notchRelief,
+                      notchToolDia,
+                      notchClearance,
+                    );
+                    setMultiFeedback(
+                      res.created > 0
+                        ? `✓ Đã tạo khấu âm dương cho ${res.created} cặp chi tiết`
+                        : 'Chọn ít nhất 2 tấm vuông góc giao hoặc tiếp xúc',
+                    );
+                  }}
+                  className="h-7 shrink-0 rounded bg-amber-500/25 px-2.5 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/45 hover:bg-amber-500/35 disabled:opacity-40"
+                >
+                  Tạo khấu ({detectedMultiPairs.length})
+                </button>
+              </div>
+            </div>
+
+            {multiFeedback && (
+              <div className="flex items-center justify-between rounded bg-emerald-500/15 px-2.5 py-1.5 text-[10px] text-emerald-300">
+                <span>{multiFeedback}</span>
+                <button
+                  type="button"
+                  onClick={() => setMultiFeedback(null)}
+                  className="text-emerald-200 hover:text-white"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            {/* Active Targeted Joints & Manual Notch Pairs List */}
+            {(targetedJoints.length > 0 || allManualNotchEntries.length > 0) && (
+              <div className="space-y-1 pt-0.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Đã áp dụng theo cặp chọn (
+                  {targetedJoints.length + allManualNotchEntries.length})
+                </div>
+                <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                  {targetedJoints.map((tj) => {
+                    const pA = panels.find(
+                      (p) =>
+                        p.moduleId === tj.moduleId &&
+                        p.localId === tj.panelALocalId,
+                    );
+                    const pB = panels.find(
+                      (p) =>
+                        p.moduleId === tj.moduleId &&
+                        p.localId === tj.panelBLocalId,
+                    );
+                    const connLabel =
+                      JOINERY_CONNECTORS[
+                        tj.connector as BuiltinJoineryConnectorType
+                      ]?.label ??
+                      customConnectors.find((c) => c.id === tj.connector)
+                        ?.label ??
+                      tj.connector;
+                    return (
+                      <div
+                        key={tj.id}
+                        className="flex items-center justify-between gap-1.5 rounded border border-blue-500/30 bg-blue-500/10 px-2 py-1 text-[10px]"
+                      >
+                        <div className="min-w-0 truncate text-blue-100">
+                          <span className="font-semibold text-blue-300">
+                            [LK]
+                          </span>{' '}
+                          {pA?.code ?? tj.panelALocalId} ↔{' '}
+                          {pB?.code ?? tj.panelBLocalId} · {connLabel}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveTargetedJoint(tj.id)}
+                          title="Xóa liên kết cặp này"
+                          className="shrink-0 text-slate-400 hover:text-red-300"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {allManualNotchEntries.map((mn) => (
+                    <div
+                      key={mn.pairId}
+                      className="flex items-center justify-between gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px]"
+                    >
+                      <div className="min-w-0 truncate text-amber-100">
+                        <span className="font-semibold text-amber-300">
+                          [Khấu]
+                        </span>{' '}
+                        {mn.labelA} ↔ {mn.labelB} · {mn.modeLabel}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRemoveManualNotchPair(mn.moduleId, mn.pairId)
+                        }
+                        title="Xóa khấu âm dương cặp này"
+                        className="shrink-0 text-slate-400 hover:text-red-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* ABF / OneClick Connector Selector */}

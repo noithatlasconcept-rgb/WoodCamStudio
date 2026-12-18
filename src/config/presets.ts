@@ -10,6 +10,11 @@ import {
   CncTool,
   DoorFaceStyle,
   DoorSwingType,
+  DrawerBottomEdgeConfig,
+  DrawerBottomMountPreset,
+  DrawerBoxConfig,
+  HandleOrientation,
+  HandlePosition,
   HandleStyle,
   JoineryConnectorType,
   JoineryRules,
@@ -601,6 +606,155 @@ export const HANDLE_STYLE_META: Record<
     desc: 'Cánh phẳng trơn hoàn toàn, nhấn đẩy tự mở',
   },
 };
+
+export const HANDLE_POSITION_META: Record<
+  HandlePosition,
+  {id: HandlePosition; label: string; desc: string}
+> = {
+  auto: {
+    id: 'auto',
+    label: 'Tự động theo loại cánh',
+    desc: 'Cánh tủ đặt giữa cạnh mở, cánh lật đặt mép dưới, ngăn kéo đặt giữa trên',
+  },
+  top_edge: {
+    id: 'top_edge',
+    label: 'Mép trên (góc mở)',
+    desc: 'Đặt tay nắm sát mép trên phía cạnh mở (cánh dưới / tủ bếp dưới)',
+  },
+  middle: {
+    id: 'middle',
+    label: 'Giữa chiều cao (cạnh mở)',
+    desc: 'Đặt tay nắm giữa chiều cao cánh ở cạnh đối diện bản lề',
+  },
+  bottom_edge: {
+    id: 'bottom_edge',
+    label: 'Mép dưới (góc mở)',
+    desc: 'Đặt tay nắm sát mép dưới phía cạnh mở (tủ treo tường / tủ trên)',
+  },
+  top_center: {
+    id: 'top_center',
+    label: 'Giữa mép trên',
+    desc: 'Nằm ngang chính giữa cạnh trên của mặt cánh hoặc mặt ngăn kéo',
+  },
+  bottom_center: {
+    id: 'bottom_center',
+    label: 'Giữa mép dưới',
+    desc: 'Nằm ngang chính giữa cạnh dưới của mặt cánh hoặc mặt ngăn kéo',
+  },
+  center: {
+    id: 'center',
+    label: 'Chính giữa tâm mặt',
+    desc: 'Đặt ngay chính giữa tâm mặt cánh hoặc mặt ngăn kéo',
+  },
+};
+
+export const HANDLE_ORIENTATION_META: Record<
+  HandleOrientation,
+  {id: HandleOrientation; label: string}
+> = {
+  auto: {id: 'auto', label: 'Tự động'},
+  vertical: {id: 'vertical', label: 'Đặt đứng'},
+  horizontal: {id: 'horizontal', label: 'Đặt ngang'},
+};
+
+export const DRAWER_BOTTOM_PRESET_META: Record<
+  DrawerBottomMountPreset,
+  {id: DrawerBottomMountPreset; label: string; shortDesc: string}
+> = {
+  groove: {
+    id: 'groove',
+    label: 'Lùa rãnh âm 4 cạnh',
+    shortDesc: 'Xoi rãnh CNC trên 4 thành ngăn kéo, đẩy đáy lọt rãnh chắc chắn',
+  },
+  rabbet: {
+    id: 'rabbet',
+    label: 'Chành hèm CNC 4 cạnh',
+    shortDesc: 'Phay hèm bậc sát mép dưới 4 thành, lắp đáy bằng phẳng từ dưới lên',
+  },
+  overlay: {
+    id: 'overlay',
+    label: 'Phủ dưới 4 thành',
+    shortDesc: 'Bắn vít/đinh tấm đáy phủ trọn mặt dưới 4 thành (không cần xoi rãnh)',
+  },
+  inset: {
+    id: 'inset',
+    label: 'Lọt lòng trong 4 thành',
+    shortDesc: 'Tấm đáy cắt lọt lòng nằm gọn giữa 4 thành (liên kết vít/chốt ngang)',
+  },
+  custom: {
+    id: 'custom',
+    label: 'Tùy chỉnh 4 cạnh riêng',
+    shortDesc: 'Chọn độc lập kiểu liên kết cho từng cạnh Trái / Phải / Trước / Sau',
+  },
+};
+
+export const DEFAULT_DRAWER_BOX_CONFIG: DrawerBoxConfig = {
+  boxKind: 'standard',
+  sideHeightMode: 'auto',
+  sideHeightMm: 140,
+  wallThicknessMm: 0,
+  boxDepthMm: 0,
+  sideClearanceMm: 0,
+  bottomMountPreset: 'groove',
+  bottomEdges: {
+    left: 'groove',
+    right: 'groove',
+    front: 'groove',
+    back: 'groove',
+  },
+  bottomThicknessMm: 0,
+  bottomInsetMm: 12,
+  bottomGrooveDepthMm: 6,
+  bottomRabbetDepthMm: 8,
+  spacerEnabled: false,
+  spacerSides: 'both',
+  spacerThicknessMm: 36,
+  spacerSplitLayers: true,
+  spacerFrontSetbackMm: 26,
+  spacerDepthMode: 'carcass',
+};
+
+export function resolveDrawerBottomEdges(
+  cfg?: Partial<DrawerBoxConfig>,
+): DrawerBottomEdgeConfig {
+  const preset = cfg?.bottomMountPreset ?? 'groove';
+  if (preset === 'custom' && cfg?.bottomEdges) {
+    return {...cfg.bottomEdges};
+  }
+  const mode =
+    preset === 'rabbet'
+      ? 'rabbet'
+      : preset === 'overlay'
+        ? 'overlay'
+        : preset === 'inset'
+          ? 'inset'
+          : 'groove';
+  return {left: mode, right: mode, front: mode, back: mode};
+}
+
+export function mergeDrawerBoxConfig(
+  base?: DrawerBoxConfig,
+  override?: Partial<DrawerBoxConfig>,
+): DrawerBoxConfig {
+  const merged: DrawerBoxConfig = {
+    ...DEFAULT_DRAWER_BOX_CONFIG,
+    ...(base ?? {}),
+    ...(override ?? {}),
+  };
+  merged.bottomEdges = resolveDrawerBottomEdges({
+    ...merged,
+    bottomEdges: override?.bottomEdges ?? base?.bottomEdges ?? DEFAULT_DRAWER_BOX_CONFIG.bottomEdges,
+  });
+  // Keep boxKind and spacerEnabled synchronized
+  if (override?.boxKind === 'internal_hinge_spacer' && override.spacerEnabled === undefined) {
+    merged.spacerEnabled = true;
+  } else if (override?.boxKind === 'standard' && override.spacerEnabled === undefined) {
+    merged.spacerEnabled = false;
+  } else if (merged.boxKind === 'internal_hinge_spacer') {
+    merged.spacerEnabled = true;
+  }
+  return merged;
+}
 
 export function createDefaultColumn(
   index = 0,

@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
+  AlertTriangle,
   Box,
   Check,
   Columns3,
@@ -28,17 +29,28 @@ import {
   DEFAULT_SECTION_CUT,
   DOOR_STYLE_META,
   DOOR_SWING_META,
+  DRAWER_BOTTOM_PRESET_META,
+  HANDLE_ORIENTATION_META,
+  HANDLE_POSITION_META,
   HANDLE_STYLE_META,
+  mergeDrawerBoxConfig,
 } from '../config/presets';
 import {generateSystemJoineryOps} from '../engine/joinery';
 import {
   computeSystemAccessories,
   generateSystemPanels,
+  mapDoorOverlayToDrawerMount,
   resolveModuleColumns,
 } from '../engine/parametric';
+import {
+  analyzeModuleOversize,
+  STANDARD_SHEET_LENGTH_MM,
+  STANDARD_SHEET_WIDTH_MM,
+} from '../engine/sheetSplit';
 import {CabinetScene3D} from '../three/CabinetScene3D';
 import {
   AutoEdgeRuleId,
+  Bevel45EdgeMode,
   CabinetColumnConfig,
   CabinetConfig,
   CabinetModule,
@@ -49,7 +61,10 @@ import {
   DoorOverlayType,
   DoorSwingType,
   DrawerSlideType,
+  DrawerSplitMode,
   EdgeBanding,
+  HandleOrientation,
+  HandlePosition,
   HandleStyle,
   JoineryRules,
   Panel,
@@ -58,8 +73,13 @@ import {
   RoomConfig,
   Vec3,
 } from '../types/cabinet';
-import {CarcassJointControls, CustomPanelsEditor} from './CabinetJointControls';
+import {
+  CarcassJointControls,
+  CustomPanelsEditor,
+  DoorStopperControls,
+} from './CabinetJointControls';
 import {CompartmentAttachmentsEditor} from './CompartmentAttachmentsEditor';
+import {DrawerConfigModal} from './DrawerConfigModal';
 import {NumericInput} from './NumericInput';
 import {PanelContourEditor} from './PanelContourEditor';
 
@@ -78,6 +98,8 @@ interface DeepModuleModalProps {
   projectMaterials: ProjectMaterial[];
   joineryRules: JoineryRules;
   onUpdateModule: (updated: CabinetModule) => void;
+  onCommitModuleDimensions?: (updated: CabinetModule) => void;
+  onRequestOversizeSplit?: (moduleId: string) => void;
   onResetSinglePanel?: (localId: string) => void;
   onResetModuleOverrides?: () => void;
   onOpenProjectCatalog: () => void;
@@ -100,6 +122,7 @@ function NumberField({
   unit = 'mm',
   hint,
   onChange,
+  onCommit,
 }: {
   label: string;
   value: number;
@@ -109,6 +132,7 @@ function NumberField({
   unit?: string;
   hint?: string;
   onChange: (val: number) => void;
+  onCommit?: (val: number) => void;
 }) {
   return (
     <div>
@@ -127,6 +151,7 @@ function NumberField({
           max={max}
           step={step}
           onChange={onChange}
+          onCommit={onCommit}
           className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] pr-9 pl-2.5 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
         />
         <span className="pointer-events-none absolute right-2 text-[10px] text-slate-400">
@@ -167,6 +192,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   projectMaterials,
   joineryRules,
   onUpdateModule,
+  onCommitModuleDimensions,
+  onRequestOversizeSplit,
   onResetSinglePanel,
   onResetModuleOverrides,
   onOpenProjectCatalog,
@@ -199,6 +226,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   const [studioShowBack, setStudioShowBack] = useState(true);
   const [studioHiddenLocalIds, setStudioHiddenLocalIds] = useState<string[]>([]);
   const [studioHiddenMenuOpen, setStudioHiddenMenuOpen] = useState(false);
+  const [drawerModalOpen, setDrawerModalOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -325,11 +353,34 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
       } else if (key === 'u') {
         e.preventDefault();
         handleUnhideAllStudio();
+      } else if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedPanel
+      ) {
+        e.preventDefault();
+        const nextDeleted = Array.from(
+          new Set([
+            ...(module.deletedPanelLocalIds ?? []),
+            selectedPanel.localId,
+          ]),
+        );
+        onUpdateModule({
+          ...module,
+          deletedPanelLocalIds: nextDeleted,
+        });
+        setSelectedLocalId('');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, selectedPanel, handleToggleHideLocalPanel, handleUnhideAllStudio]);
+  }, [
+    isOpen,
+    selectedPanel,
+    handleToggleHideLocalPanel,
+    handleUnhideAllStudio,
+    module,
+    onUpdateModule,
+  ]);
 
   const emptyErrors = useMemo(() => new Set<string>(), []);
 
@@ -1084,25 +1135,43 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       label="Rộng phủ bì (W)"
                       value={config.width}
                       min={250}
-                      max={4800}
+                      max={12000}
                       step={10}
                       onChange={(v) => patchConfig({width: v})}
+                      onCommit={(v) =>
+                        onCommitModuleDimensions?.({
+                          ...module,
+                          config: {...config, width: v},
+                        })
+                      }
                     />
                     <NumberField
                       label="Cao tổng (H)"
                       value={config.height}
                       min={300}
-                      max={3600}
+                      max={6000}
                       step={10}
                       onChange={(v) => patchConfig({height: v})}
+                      onCommit={(v) =>
+                        onCommitModuleDimensions?.({
+                          ...module,
+                          config: {...config, height: v},
+                        })
+                      }
                     />
                     <NumberField
                       label="Sâu thùng (D)"
                       value={config.depth}
                       min={200}
-                      max={1600}
+                      max={2440}
                       step={10}
                       onChange={(v) => patchConfig({depth: v})}
+                      onCommit={(v) =>
+                        onCommitModuleDimensions?.({
+                          ...module,
+                          config: {...config, depth: v},
+                        })
+                      }
                     />
                     <NumberField
                       label="Chân đế / Len"
@@ -1114,6 +1183,51 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       onChange={(v) => patchConfig({plinthHeight: v})}
                     />
                   </div>
+                  {(() => {
+                    const ovAnalysis = analyzeModuleOversize(
+                      config,
+                      room,
+                      projectMaterials,
+                      STANDARD_SHEET_LENGTH_MM,
+                      STANDARD_SHEET_WIDTH_MM,
+                    );
+                    return (
+                      <div className="mt-3 space-y-2">
+                        {ovAnalysis.isOversize && (
+                          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                            <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                Vượt khổ ván chuẩn {STANDARD_SHEET_WIDTH_MM}×
+                                {STANDARD_SHEET_LENGTH_MM}mm
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[10px] text-amber-200/90">
+                              {ovAnalysis.summaryReason}
+                            </div>
+                          </div>
+                        )}
+                        {onRequestOversizeSplit && (
+                          <button
+                            type="button"
+                            onClick={() => onRequestOversizeSplit(module.id)}
+                            className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                              ovAnalysis.isOversize
+                                ? 'border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                                : 'border-blue-500/35 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20'
+                            }`}
+                          >
+                            <SplitSquareHorizontal className="h-3.5 w-3.5" />
+                            <span>
+                              {ovAnalysis.isOversize
+                                ? `Tách không gian ngay (Gợi ý ${ovAnalysis.recommendedSplitCols}×${ovAnalysis.recommendedSplitRows} khối)`
+                                : 'Tách khối & quy định kích thước từng module'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Structural Shell Toggles (Custom Block & Empty Frame Editing) */}
@@ -1296,6 +1410,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   <CarcassJointControls
                     config={config}
                     onPatchConfig={patchConfig}
+                    projectMaterials={projectMaterials}
                   />
                 </div>
 
@@ -1470,7 +1585,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             {col.label}
                           </div>
                           <div className="text-[10px] text-slate-400">
-                            {col.shelfCount} đợt · {col.drawerCount} kéo
+                            {col.shelfCount} đợt ·{' '}
+                            {(col.drawerCols ?? 1) > 1 && col.drawerCount > 0
+                              ? `${col.drawerCount}×${col.drawerCols} kéo`
+                              : `${col.drawerCount} kéo`}
                           </div>
                         </button>
                       );
@@ -1537,11 +1655,12 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             )}
                           </select>
                         </div>
-                        {activeCol.doorMode !== 'none' && (
+                        {(activeCol.doorMode !== 'none' ||
+                          activeCol.drawerCount > 0) && (
                           <>
                             <div>
                               <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                                Loại mặt cánh khoang
+                                Loại mặt cánh / thoại
                               </label>
                               <select
                                 value={activeCol.doorStyle ?? ''}
@@ -1566,7 +1685,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             </div>
                             <div>
                               <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                                Kiểu phủ cánh khoang
+                                Kiểu trùm cánh / thoại
                               </label>
                               <select
                                 value={activeCol.doorOverlay ?? ''}
@@ -1596,13 +1715,56 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           onChange={(v) => patchActiveColumn({shelfCount: v})}
                         />
                         <NumberField
-                          label="Ngăn kéo"
+                          label="Ngăn kéo (hàng dọc)"
                           value={activeCol.drawerCount}
                           min={0}
                           max={6}
-                          unit="ngăn"
+                          unit="hàng"
                           onChange={(v) => patchActiveColumn({drawerCount: v})}
                         />
+                        {activeCol.drawerCount > 0 && (
+                          <>
+                            <NumberField
+                              label="Chia ngang thoại"
+                              value={activeCol.drawerCols ?? 1}
+                              min={1}
+                              max={4}
+                              unit="cột"
+                              onChange={(v) =>
+                                patchActiveColumn({
+                                  drawerCols: Math.max(1, Math.min(4, Math.round(v))),
+                                })
+                              }
+                            />
+                            {(activeCol.drawerCols ?? 1) > 1 && (
+                              <div>
+                                <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                                  Kết cấu chia ngang
+                                </label>
+                                <select
+                                  value={
+                                    activeCol.drawerSplitMode ??
+                                    'separate_boxes'
+                                  }
+                                  onChange={(e) =>
+                                    patchActiveColumn({
+                                      drawerSplitMode: e.target
+                                        .value as DrawerSplitMode,
+                                    })
+                                  }
+                                  className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
+                                >
+                                  <option value="separate_boxes">
+                                    Hộc độc lập (có vách giữa)
+                                  </option>
+                                  <option value="split_front_only">
+                                    Chia mặt trên 1 hộc lớn
+                                  </option>
+                                </select>
+                              </div>
+                            )}
+                          </>
+                        )}
                         <NumberField
                           label="Tầng trên (Loft)"
                           value={activeCol.topLoftHeight}
@@ -1693,82 +1855,274 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   />
                 </div>
 
-                {/* Door Face Style & Handle / Gola */}
+                {/* Compact Dropdowns: Door Style, Handle Style & Position, Overlay & Drawer Box Config */}
                 <div className="border-t border-white/[0.09] pt-4 space-y-3">
                   <h3 className="text-xs font-semibold text-slate-100">
-                    Phong cách cánh & Tay nắm toàn khối
+                    Phong cách cánh, Tay nắm & Kết cấu ngăn kéo
                   </h3>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(Object.keys(DOOR_STYLE_META) as DoorFaceStyle[]).map((st) => {
-                      const meta = DOOR_STYLE_META[st];
-                      const active = (config.doorStyle ?? 'flat') === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => patchConfig({doorStyle: st})}
-                          className={`rounded-md border p-2 text-left transition-colors ${
-                            active
-                              ? 'border-blue-600 bg-blue-500/15'
-                              : 'border-white/[0.09] bg-[#151924] hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          <div className="text-[11px] font-semibold text-slate-100">
-                            {meta.label}
-                          </div>
-                          <div className="mt-0.5 truncate text-[10px] text-slate-400">
-                            {meta.desc}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    {(Object.keys(HANDLE_STYLE_META) as HandleStyle[]).map((hs) => {
-                      const meta = HANDLE_STYLE_META[hs];
-                      const active = (config.handleStyle ?? 'bar') === hs;
-                      return (
-                        <button
-                          key={hs}
-                          type="button"
-                          onClick={() => patchConfig({handleStyle: hs})}
-                          className={`rounded-md border p-2 text-left transition-colors ${
-                            active
-                              ? 'border-blue-600 bg-blue-500/15'
-                              : 'border-white/[0.09] bg-[#151924] hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          <div className="text-[11px] font-semibold text-slate-100">
-                            {meta.label}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate">
-                            {meta.desc}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  {/* Row 1: Loại mặt cánh & Kiểu trùm cánh/thoại */}
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                        Kiểu trùm cánh
+                        Loại mặt cánh
                       </label>
                       <select
-                        value={config.doorOverlay}
+                        value={config.doorStyle ?? 'flat'}
                         onChange={(e) =>
                           patchConfig({
-                            doorOverlay: e.target.value as DoorOverlayType,
+                            doorStyle: e.target.value as DoorFaceStyle,
                           })
                         }
                         className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                       >
+                        {(Object.keys(DOOR_STYLE_META) as DoorFaceStyle[]).map(
+                          (st) => (
+                            <option key={st} value={st}>
+                              {DOOR_STYLE_META[st].label}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        Kiểu trùm cánh & mặt thoại
+                      </label>
+                      <select
+                        value={config.doorOverlay}
+                        onChange={(e) => {
+                          const nextOv = e.target.value as DoorOverlayType;
+                          const mappedMount =
+                            mapDoorOverlayToDrawerMount(nextOv);
+                          const syncedCols = columns.map((c) => ({
+                            ...c,
+                            doorOverlay: undefined,
+                          }));
+                          const syncedAtt = config.spaceAttachments?.map(
+                            (a) => ({
+                              ...a,
+                              doorOverlay: nextOv,
+                              drawerFrontStyle:
+                                a.drawerFrontStyle === 'inner_hidden'
+                                  ? 'inner_hidden'
+                                  : mappedMount,
+                            }),
+                          );
+                          patchConfig({
+                            doorOverlay: nextOv,
+                            columns: syncedCols,
+                            ...(syncedAtt
+                              ? {spaceAttachments: syncedAtt}
+                              : {}),
+                          });
+                        }}
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
+                      >
                         <option value="full_overlay">Phủ ngoài (Thẳng)</option>
-                        <option value="half_overlay">Nửa phủ (Cong vừa)</option>
+                        <option value="half_overlay">Nửa cạnh (Cong vừa)</option>
                         <option value="inset">Lọt lòng (Cong nhiều)</option>
                       </select>
                     </div>
+                  </div>
+
+                  {(config.doorStyle ?? 'flat') === 'bevel_45' && (
+                    <div className="space-y-2.5 rounded-lg border border-cyan-500/35 bg-cyan-500/[0.07] p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-cyan-300">
+                          Thông số khe hở cánh vát 45° (móc tay không tay nắm)
+                        </span>
+                        <span className="font-mono text-[11px] font-bold text-cyan-200">
+                          {config.bevel45GapMm ?? 22} mm · {config.bevel45AngleDeg ?? 45}°
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="mb-1 block text-[10px] font-medium text-slate-300">
+                            Khe hở móc tay vát 45° (mm)
+                          </label>
+                          <div className="flex items-center gap-1">
+                            <NumericInput
+                              value={config.bevel45GapMm ?? 22}
+                              min={0}
+                              max={45}
+                              step={1}
+                              onChange={(v) => patchConfig({bevel45GapMm: v})}
+                              className="h-7 w-16 rounded border border-white/[0.1] bg-[#10141E] px-2 font-mono text-xs tabular-nums text-slate-100"
+                            />
+                            {[15, 20, 22, 25, 30].map((gp) => (
+                              <button
+                                key={gp}
+                                type="button"
+                                onClick={() => patchConfig({bevel45GapMm: gp})}
+                                className={`h-7 flex-1 rounded border font-mono text-[10px] font-semibold ${
+                                  (config.bevel45GapMm ?? 22) === gp
+                                    ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
+                                    : 'border-white/[0.09] bg-[#10141E] text-slate-400 hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                {gp}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[10px] font-medium text-slate-300">
+                            Góc vát cạnh cánh
+                          </label>
+                          <div className="grid grid-cols-2 gap-1">
+                            {[45, 35].map((deg) => (
+                              <button
+                                key={deg}
+                                type="button"
+                                onClick={() => patchConfig({bevel45AngleDeg: deg})}
+                                className={`h-7 rounded border font-mono text-[11px] font-semibold ${
+                                  (config.bevel45AngleDeg ?? 45) === deg
+                                    ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
+                                    : 'border-white/[0.09] bg-[#10141E] text-slate-400 hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                Vát {deg}°
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10px] font-medium text-slate-300">
+                          Vị trí cạnh vát 45° & tạo khe hở móc tay
+                        </label>
+                        <select
+                          value={config.bevel45Edge ?? 'auto'}
+                          onChange={(e) =>
+                            patchConfig({
+                              bevel45Edge: e.target.value as Bevel45EdgeMode,
+                            })
+                          }
+                          className="h-7 w-full rounded border border-white/[0.1] bg-[#10141E] px-2 text-[11px] text-slate-100"
+                        >
+                          <option value="auto">
+                            Tự động (Tủ dưới/thoại: trên · Tủ treo/lật: dưới · Tủ cao: cạnh đứng)
+                          </option>
+                          <option value="top">Cạnh trên (tạo khe hở phía trên cánh/thoại)</option>
+                          <option value="bottom">Cạnh dưới (tạo khe hở phía dưới cánh)</option>
+                          <option value="vertical_open">
+                            Cạnh đứng mở cánh (tạo khe giữa 2 cánh / cạnh mở tủ cao)
+                          </option>
+                          <option value="both_horizontal">
+                            Cả 2 cạnh trên & dưới (tạo khe móc 2 đầu)
+                          </option>
+                        </select>
+                      </div>
+
+                      <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.08] bg-[#10141E] px-2.5 py-1.5 text-[11px] text-slate-300">
+                        <span>Tự sinh thanh lót nền khe vát chống lọt sáng (đồng bộ CNC)</span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(config.bevel45ShadowBacking)}
+                          onChange={(e) =>
+                            patchConfig({bevel45ShadowBacking: e.target.checked})
+                          }
+                          className="h-3.5 w-3.5 rounded border-white/[0.15] text-cyan-500"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {/* Row 2: Loại tay nắm & Vị trí tay nắm (compact dropdowns) */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        Loại tay nắm
+                      </label>
+                      <select
+                        value={config.handleStyle ?? 'bar'}
+                        onChange={(e) =>
+                          patchConfig({
+                            handleStyle: e.target.value as HandleStyle,
+                          })
+                        }
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
+                      >
+                        {(Object.keys(HANDLE_STYLE_META) as HandleStyle[]).map(
+                          (hs) => (
+                            <option key={hs} value={hs}>
+                              {HANDLE_STYLE_META[hs].label}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        Vị trí tay nắm
+                      </label>
+                      <select
+                        value={config.handlePosition ?? 'auto'}
+                        disabled={
+                          (config.handleStyle ?? 'bar') === 'push_open' ||
+                          (config.handleStyle ?? 'bar') === 'gola'
+                        }
+                        onChange={(e) =>
+                          patchConfig({
+                            handlePosition: e.target.value as HandlePosition,
+                          })
+                        }
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100 disabled:opacity-45"
+                      >
+                        {(
+                          Object.keys(HANDLE_POSITION_META) as HandlePosition[]
+                        ).map((hp) => (
+                          <option key={hp} value={hp}>
+                            {HANDLE_POSITION_META[hp].label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Row 3: Hướng tay nắm, Lùi mép tay nắm & Khe hở cánh */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[10px] font-medium text-slate-300">
+                        Hướng tay nắm
+                      </label>
+                      <select
+                        value={config.handleOrientation ?? 'auto'}
+                        disabled={
+                          (config.handleStyle ?? 'bar') === 'push_open' ||
+                          (config.handleStyle ?? 'bar') === 'gola'
+                        }
+                        onChange={(e) =>
+                          patchConfig({
+                            handleOrientation: e.target
+                              .value as HandleOrientation,
+                          })
+                        }
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100 disabled:opacity-45"
+                      >
+                        {(
+                          Object.keys(
+                            HANDLE_ORIENTATION_META,
+                          ) as HandleOrientation[]
+                        ).map((ho) => (
+                          <option key={ho} value={ho}>
+                            {HANDLE_ORIENTATION_META[ho].label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <NumberField
+                      label="Lùi mép tay nắm"
+                      value={config.handleEdgeOffsetMm ?? 32}
+                      min={14}
+                      max={120}
+                      step={2}
+                      onChange={(v) => patchConfig({handleEdgeOffsetMm: v})}
+                    />
                     <NumberField
                       label="Khe hở cánh"
                       value={config.doorGap}
@@ -1779,27 +2133,90 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        {id: 'undermount', title: 'Ray âm giảm chấn'},
-                        {id: 'side_mount', title: 'Ray bi 3 tầng'},
-                      ] as {id: DrawerSlideType; title: string}[]
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => patchConfig({slideType: opt.id})}
-                        className={`rounded-md border px-2.5 py-2 text-left text-xs font-medium ${
-                          config.slideType === opt.id
-                            ? 'border-blue-600 bg-blue-500/15 text-blue-200'
-                            : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        {opt.title}
-                      </button>
-                    ))}
-                  </div>
+                  {/* Row 4: Ray trượt & Nút mở hộp thoại Tùy chỉnh hộp ngăn kéo / Đáy / Bạ gia giảm */}
+                  {(() => {
+                    const drwCfg = mergeDrawerBoxConfig(config.drawerBoxConfig);
+                    const hasSpacer =
+                      drwCfg.spacerEnabled ||
+                      drwCfg.boxKind === 'internal_hinge_spacer';
+                    const bottomPresetLabel =
+                      DRAWER_BOTTOM_PRESET_META[drwCfg.bottomMountPreset].label;
+                    return (
+                      <div className="space-y-2 rounded-lg border border-white/[0.09] bg-[#141925] p-2.5">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="mb-1 block text-[10px] font-medium text-slate-300">
+                              Ray trượt ngăn kéo
+                            </label>
+                            <select
+                              value={config.slideType}
+                              onChange={(e) =>
+                                patchConfig({
+                                  slideType: e.target.value as DrawerSlideType,
+                                })
+                              }
+                              className="h-8 w-full rounded-md border border-white/[0.09] bg-[#10141E] px-2 text-xs text-slate-100"
+                            >
+                              <option value="undermount">
+                                Ray âm giảm chấn
+                              </option>
+                              <option value="side_mount">Ray bi 3 tầng</option>
+                            </select>
+                          </div>
+                          <div className="flex flex-col justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setDrawerModalOpen(true)}
+                              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-amber-500/45 bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5" />
+                              Tùy chỉnh hộp ngăn kéo
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                          <span className="rounded border border-white/[0.08] bg-[#10141E] px-1.5 py-0.5 text-slate-300">
+                            Đáy: {bottomPresetLabel} (
+                            {drwCfg.bottomThicknessMm > 0
+                              ? drwCfg.bottomThicknessMm
+                              : config.backThickness}
+                            mm)
+                          </span>
+                          <span className="rounded border border-white/[0.08] bg-[#10141E] px-1.5 py-0.5 text-slate-300">
+                            Thành:{' '}
+                            {drwCfg.sideHeightMode === 'fixed'
+                              ? `H${drwCfg.sideHeightMm}`
+                              : 'Auto'}{' '}
+                            · dày{' '}
+                            {drwCfg.wallThicknessMm > 0
+                              ? drwCfg.wallThicknessMm
+                              : config.boardThickness}
+                            mm
+                          </span>
+                          {hasSpacer && (
+                            <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-300">
+                              Bạ gia giảm {drwCfg.spacerThicknessMm}mm (
+                              {drwCfg.spacerSides === 'both'
+                                ? '2 bên'
+                                : drwCfg.spacerSides === 'left'
+                                  ? 'Trái'
+                                  : 'Phải'}
+                              )
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Deep Door Stopper Controls surfaced directly inside Cánh & Khoang tab */}
+                <div className="border-t border-white/[0.09] pt-4">
+                  <DoorStopperControls
+                    config={config}
+                    onPatchConfig={patchConfig}
+                    projectMaterials={projectMaterials}
+                  />
                 </div>
               </div>
             )}
@@ -2522,6 +2939,20 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
           </div>
         </aside>
       </div>
+
+      <DrawerConfigModal
+        isOpen={drawerModalOpen}
+        title={`Tùy chỉnh hộp ngăn kéo · ${module.code}`}
+        boardThickness={config.boardThickness}
+        backThickness={config.backThickness}
+        slideType={config.slideType}
+        value={config.drawerBoxConfig}
+        onChangeSlideType={(nextSlide) => patchConfig({slideType: nextSlide})}
+        onApply={(nextDrawerBoxConfig) =>
+          patchConfig({drawerBoxConfig: nextDrawerBoxConfig})
+        }
+        onClose={() => setDrawerModalOpen(false)}
+      />
     </div>
   );
 };

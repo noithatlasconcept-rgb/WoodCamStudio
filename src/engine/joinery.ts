@@ -6,8 +6,10 @@ import {
   MachiningOp,
   ManualJoineryOp,
   Panel,
+  TargetedPanelJoint,
   Vec3,
 } from '../types/cabinet';
+import {detectJoinablePairs, projectToPanelUV} from './notches';
 import {
   DEFAULT_BASE_FRAME,
   resolveBackPlane,
@@ -1013,14 +1015,80 @@ export function generateSystemJoineryOps(
                 x: round1(sideU),
                 y: round1(sideV),
                 diameter: 5,
-                depth: 10,
+                depth: Math.min(10, Math.max(6, sidePanel.thickness - 4)),
               },
-              localPanelToModulePos(sidePanel, sideU, sideV, T / 2 + 0.3, nVec),
+              localPanelToModulePos(
+                sidePanel,
+                sideU,
+                sideV,
+                sidePanel.thickness / 2 + 0.3,
+                nVec,
+              ),
               nVec,
             );
           }
         }
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4b. Rãnh / Chành hèm đáy ngăn kéo (giống quy cách hậu tủ)
+    // -------------------------------------------------------------------------
+    for (const dp of modPanels) {
+      const dm = dp.drawerBottomMeta;
+      if (!dm) continue;
+      if (dm.edgeMode !== 'groove' && dm.edgeMode !== 'rabbet') continue;
+      const isRabbet = dm.edgeMode === 'rabbet';
+      const cutWidthV = round1(dm.bottomThicknessMm + 0.5);
+      const cutDepth = round1(
+        Math.min(
+          Math.max(2, dp.thickness - 2),
+          isRabbet ? dm.rabbetDepthMm : dm.grooveDepthMm,
+        ),
+      );
+      const vGroove = isRabbet
+        ? round1(cutWidthV / 2)
+        : round1(dm.bottomInsetMm + dm.bottomThicknessMm / 2);
+      if (vGroove < 0 || vGroove > dp.cutWidth) continue;
+
+      const startU = 0;
+      const endU = dp.cutLength;
+      const midU = dp.cutLength / 2;
+      const grooveLen = Math.max(10, endU - startU);
+      const {origin, uAxis, vAxis, nAxis} = dp.axisMap;
+      const du = midU - dp.cutLength / 2;
+      const dv = vGroove - dp.cutWidth / 2;
+      const faceOffset = dp.thickness / 2 - cutDepth / 2 + 0.35;
+
+      const localPos: Vec3 = {
+        x: origin.x + uAxis.x * du + vAxis.x * dv + nAxis.x * faceOffset,
+        y: origin.y + uAxis.y * du + vAxis.y * dv + nAxis.y * faceOffset,
+        z: origin.z + uAxis.z * du + vAxis.z * dv + nAxis.z * faceOffset,
+      };
+      const grooveSize3D: Vec3 =
+        dp.role === 'drawer_side'
+          ? {x: cutDepth, y: cutWidthV, z: grooveLen}
+          : {x: grooveLen, y: cutWidthV, z: cutDepth};
+
+      pushOp(
+        dp,
+        {
+          kind: 'back_groove',
+          label: isRabbet
+            ? `Chành hèm đáy kéo ${cutWidthV}×${cutDepth}mm`
+            : `Rãnh đáy kéo ${cutWidthV}×${cutDepth}mm`,
+          face: 'front',
+          x: round1(startU),
+          y: round1(vGroove),
+          x2: round1(endU),
+          y2: round1(vGroove),
+          diameter: cutWidthV,
+          depth: cutDepth,
+          grooveSize3D,
+        },
+        localPos,
+        {...nAxis},
+      );
     }
     // -------------------------------------------------------------------------
     // 5. Lỗ khoan & Liên kết thủ công tùy chọn trên từng tấm (Manual Ops)
@@ -1271,5 +1339,427 @@ export function buildManualJoineryOps(
     });
   }
   return result;
+}
+
+function getVecAxisVal(v: Vec3, axis: Vec3): number {
+  if (Math.abs(axis.x) > 0.5) return v.x;
+  if (Math.abs(axis.y) > 0.5) return v.y;
+  return v.z;
+}
+
+function setVecAxisVal(base: Vec3, axis: Vec3, val: number): Vec3 {
+  if (Math.abs(axis.x) > 0.5) return {x: val, y: base.y, z: base.z};
+  if (Math.abs(axis.y) > 0.5) return {x: base.x, y: val, z: base.z};
+  return {x: base.x, y: base.y, z: val};
+}
+
+/**
+ * Generates exact opposing CNC joinery operations between explicit user-selected
+ * pairs of panels (2+ panels selected via 3D Ctrl/Shift-click or Joinery panel picker).
+ * Works independently of whether full-cabinet auto-joinery has been run.
+ */
+export function buildTargetedPanelJoineryOps(
+  panels: Panel[],
+  targetedJoints: TargetedPanelJoint[],
+  rules: JoineryRules,
+): MachiningOp[] {
+  if (!targetedJoints || targetedJoints.length === 0) return [];
+
+  const panelsByKey = new Map<string, Panel>();
+  for (const p of panels) {
+    panelsByKey.set(`${p.moduleId}::${p.localId}`, p);
+  }
+  const customConnectorMap = new Map<string, CustomConnectorDef>(
+    (rules.customConnectors ?? []).map((c) => [c.id, c]),
+  );
+
+  const ops: MachiningOp[] = [];
+  let seq = 1;
+
+  const pushTargetedOp = (
+    panel: Panel,
+    jointId: string,
+    opData: Omit<
+      MachiningOp,
+      | 'id'
+      | 'panelId'
+      | 'moduleId'
+      | 'panelCode'
+      | 'localPos'
+      | 'localNormal'
+      | 'worldPos'
+      | 'worldNormal'
+    >,
+    localPos: Vec3,
+    localNormal: Vec3,
+  ) => {
+    const worldPos = transformLocalToRoomWorld(
+      localPos,
+      panel.moduleOriginWorld,
+      panel.moduleRotationYRad,
+    );
+    const worldNormal = rotateVectorY(localNormal, panel.moduleRotationYRad);
+    ops.push({
+      ...opData,
+      id: `tj_${jointId}_${seq++}`,
+      panelId: panel.id,
+      moduleId: panel.moduleId,
+      panelCode: panel.code,
+      localPos,
+      localNormal,
+      worldPos,
+      worldNormal,
+    });
+  };
+
+  for (const tj of targetedJoints) {
+    const pA = panelsByKey.get(`${tj.moduleId}::${tj.panelALocalId}`);
+    const pB = panelsByKey.get(`${tj.moduleId}::${tj.panelBLocalId}`);
+    if (!pA || !pB || pA.id === pB.id) continue;
+
+    const detected = detectJoinablePairs([pA, pB])[0];
+    if (!detected) continue;
+
+    const abut = detected.abuttingPanel;
+    const recv = detected.receivingPanel;
+    const lineAxis = detected.lineAxis;
+    const recvN = recv.axisMap.nAxis;
+    const abutN = abut.axisMap.nAxis;
+
+    const edgeSetback = tj.edgeSetback ?? rules.edgeSetback;
+    const maxSpacing = tj.maxSpacing ?? rules.maxSpacing;
+    const positions = computeConnectorPositions(
+      detected.ovLen,
+      edgeSetback,
+      maxSpacing,
+    );
+
+    const abutPosOnRecvN = getVecAxisVal(abut.localPosition, recvN);
+    const recvPosOnRecvN = getVecAxisVal(recv.localPosition, recvN);
+    const dirToAbut = abutPosOnRecvN >= recvPosOnRecvN ? 1 : -1;
+
+    // Contact plane coordinate on recv's face facing abut
+    const recvFaceCoord = recvPosOnRecvN + dirToAbut * (recv.thickness / 2);
+    const abutCenterOnAbutN = getVecAxisVal(abut.localPosition, abutN);
+
+    const recvCanonN: Vec3 = {
+      x: Math.abs(recvN.x) > 0.5 ? 1 : 0,
+      y: Math.abs(recvN.y) > 0.5 ? 1 : 0,
+      z: Math.abs(recvN.z) > 0.5 ? 1 : 0,
+    };
+    const recvNormal: Vec3 = {
+      x: recvCanonN.x * dirToAbut,
+      y: recvCanonN.y * dirToAbut,
+      z: recvCanonN.z * dirToAbut,
+    };
+    const flipSign = (tj.flipCamFace ?? rules.flipCamFace) ? -1 : 1;
+    const abutNormal: Vec3 = {
+      x: abutN.x * flipSign,
+      y: abutN.y * flipSign,
+      z: abutN.z * flipSign,
+    };
+
+    const connector = tj.connector;
+    const customDef = customConnectorMap.get(connector);
+    const abutT = abut.thickness;
+    const recvT = recv.thickness;
+
+    const emitOnRecv = (
+      posL: number,
+      kind: MachiningOp['kind'],
+      label: string,
+      diameter: number,
+      depth: number,
+      customConnectorId?: string,
+      customColorHex?: string,
+    ) => {
+      let pt = {...recv.localPosition};
+      pt = setVecAxisVal(pt, lineAxis, posL);
+      pt = setVecAxisVal(pt, abutN, abutCenterOnAbutN);
+      const uv = projectToPanelUV(recv, pt);
+      if (
+        uv.x < 5 ||
+        uv.x > recv.cutLength - 5 ||
+        uv.y < 5 ||
+        uv.y > recv.cutWidth - 5
+      ) {
+        return;
+      }
+      const lPos = localPanelToModulePos(
+        recv,
+        round1(uv.x),
+        round1(uv.y),
+        recvT / 2 + 0.35,
+        recvNormal,
+      );
+      pushTargetedOp(
+        recv,
+        tj.id,
+        {
+          kind,
+          label,
+          face: 'front',
+          x: round1(uv.x),
+          y: round1(uv.y),
+          diameter,
+          depth: Math.min(recvT - 1, depth),
+          customConnectorId,
+          customColorHex,
+        },
+        lPos,
+        recvNormal,
+      );
+    };
+
+    const emitOnAbut = (
+      posL: number,
+      setbackFromContact: number,
+      kind: MachiningOp['kind'],
+      label: string,
+      diameter: number,
+      depth: number,
+      customConnectorId?: string,
+      customColorHex?: string,
+    ) => {
+      // Shift inward from contact face into `abut` along `dirToAbut * recvN`
+      let pt = {...abut.localPosition};
+      pt = setVecAxisVal(pt, lineAxis, posL);
+      pt = setVecAxisVal(
+        pt,
+        recvN,
+        recvFaceCoord + dirToAbut * setbackFromContact,
+      );
+      const uv = projectToPanelUV(abut, pt);
+      if (
+        uv.x < 5 ||
+        uv.x > abut.cutLength - 5 ||
+        uv.y < 5 ||
+        uv.y > abut.cutWidth - 5
+      ) {
+        return;
+      }
+      const lPos = localPanelToModulePos(
+        abut,
+        round1(uv.x),
+        round1(uv.y),
+        abutT / 2 + 0.35,
+        abutNormal,
+      );
+      pushTargetedOp(
+        abut,
+        tj.id,
+        {
+          kind,
+          label,
+          face: 'front',
+          x: round1(uv.x),
+          y: round1(uv.y),
+          diameter,
+          depth: Math.min(abutT - 1, depth),
+          customConnectorId,
+          customColorHex,
+        },
+        lPos,
+        abutNormal,
+      );
+    };
+
+    const midL = (detected.ovMinL + detected.ovMaxL) / 2;
+
+    for (const distL of positions) {
+      const posL = detected.ovMinL + distL;
+      const dowelDir = posL < midL ? 1 : -1;
+
+      if (connector === 'cam_dowel') {
+        emitOnAbut(
+          posL,
+          CAM_SETBACK,
+          'cam_housing',
+          `Lỗ cam Ø15 (${recv.code})`,
+          CAM_HOUSING_DIA,
+          CAM_HOUSING_DEPTH,
+        );
+        emitOnRecv(
+          posL,
+          'cam_bolt',
+          `Lỗ ty cam Ø8 (${abut.code})`,
+          DOWEL_DIA,
+          DOWEL_DEPTH,
+        );
+        if (detected.ovLen >= 90) {
+          emitOnRecv(
+            posL + dowelDir * SYSTEM_32_OFFSET,
+            'dowel',
+            `Chốt gỗ Ø8 (${abut.code})`,
+            DOWEL_DIA,
+            DOWEL_DEPTH,
+          );
+        }
+      } else if (connector === 'rafix') {
+        emitOnAbut(
+          posL,
+          RAFIX_SETBACK,
+          'rafix_housing',
+          `Cam Rafix Ø20 (${recv.code})`,
+          RAFIX_DIA,
+          RAFIX_DEPTH,
+        );
+        emitOnRecv(
+          posL,
+          'cam_bolt',
+          `Ty Rafix Ø5 (${abut.code})`,
+          5,
+          11,
+        );
+      } else if (connector === 'cabineo') {
+        for (const off of [11.5, 21.5, 31.5]) {
+          emitOnAbut(
+            posL,
+            off,
+            'cabineo_slot',
+            `Khớp Cabineo Ø15 (${recv.code})`,
+            CABINEO_DIA,
+            CABINEO_DEPTH,
+          );
+        }
+        emitOnRecv(
+          posL,
+          'cam_bolt',
+          `Lỗ vít Cabineo Ø5 (${abut.code})`,
+          5,
+          11,
+        );
+      } else if (connector === 'confirmat') {
+        emitOnRecv(
+          posL,
+          'confirmat_hole',
+          `Vít Confirmat Ø7 (${abut.code})`,
+          CONFIRMAT_DIA,
+          recvT - 1.5,
+        );
+        if (detected.ovLen >= 90) {
+          emitOnRecv(
+            posL + dowelDir * SYSTEM_32_OFFSET,
+            'dowel',
+            `Chốt định vị Ø8 (${abut.code})`,
+            DOWEL_DIA,
+            DOWEL_DEPTH,
+          );
+        }
+      } else if (connector === 'double_dowel') {
+        emitOnRecv(
+          posL,
+          'dowel',
+          `Chốt gỗ đôi Ø8 (${abut.code})`,
+          DOWEL_DIA,
+          DOWEL_DEPTH,
+        );
+        if (detected.ovLen >= 80) {
+          emitOnRecv(
+            posL + dowelDir * SYSTEM_32_OFFSET,
+            'dowel',
+            `Chốt gỗ đôi Ø8 (${abut.code})`,
+            DOWEL_DIA,
+            DOWEL_DEPTH,
+          );
+        }
+      } else if (customDef) {
+        if (customDef.faceBoreEnabled) {
+          const count = Math.max(1, Math.min(4, customDef.faceBoreCount));
+          for (let bi = 0; bi < count; bi++) {
+            emitOnAbut(
+              posL,
+              customDef.faceBoreSetback + bi * customDef.faceBorePitch,
+              'custom_connector',
+              `${customDef.label} Ø${customDef.faceBoreDia}`,
+              customDef.faceBoreDia,
+              customDef.faceBoreDepth,
+              customDef.id,
+              customDef.colorHex,
+            );
+          }
+        }
+        if (customDef.sideBoreEnabled) {
+          emitOnRecv(
+            posL,
+            'custom_connector',
+            `${customDef.label} Ø${customDef.sideBoreDia}`,
+            customDef.sideBoreDia,
+            customDef.sideBoreDepth,
+            customDef.id,
+            customDef.colorHex,
+          );
+        }
+        if (customDef.dowelEnabled && detected.ovLen >= 80) {
+          const dirs = customDef.dowelSymmetric ? [-1, 1] : [dowelDir];
+          for (const d of dirs) {
+            emitOnRecv(
+              posL + d * customDef.dowelOffset,
+              'dowel',
+              `Chốt ${customDef.label} Ø${customDef.dowelDia}`,
+              customDef.dowelDia,
+              customDef.dowelDepth,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return ops;
+}
+
+/**
+ * Generates live CNC Dogbone / T-Bone relief hole ops for panels that have
+ * `autoNotches` (including manual 2+ panel Khấu âm dương), skipping modules
+ * that already have attached system joinery ops (which include them).
+ */
+export function buildNotchReliefOps(
+  panels: Panel[],
+  attachedModuleIds: Set<string>,
+): MachiningOp[] {
+  const ops: MachiningOp[] = [];
+  let seq = 1;
+  for (const p of panels) {
+    if (attachedModuleIds.has(p.moduleId)) continue;
+    if (!p.autoNotches || p.autoNotches.length === 0) continue;
+    for (const notch of p.autoNotches) {
+      if (notch.cornerRelief === 'none') continue;
+      for (const pt of notch.reliefCentersUV) {
+        const u = round1(Math.max(2, Math.min(p.cutLength - 2, pt.x)));
+        const v = round1(Math.max(2, Math.min(p.cutWidth - 2, pt.y)));
+        const localPos = localPanelToModulePos(p, u, v, p.thickness / 2 + 0.35);
+        const localNormal = {...p.axisMap.nAxis};
+        const worldPos = transformLocalToRoomWorld(
+          localPos,
+          p.moduleOriginWorld,
+          p.moduleRotationYRad,
+        );
+        const worldNormal = rotateVectorY(localNormal, p.moduleRotationYRad);
+        ops.push({
+          id: `nrel_${seq++}`,
+          panelId: p.id,
+          moduleId: p.moduleId,
+          panelCode: p.code,
+          kind: 'custom_hole',
+          label:
+            notch.cornerRelief === 'dogbone'
+              ? `Khử góc dao Dogbone Ø${notch.toolDiameterMm} (${notch.withPanelCode})`
+              : `Khử góc dao T-Bone Ø${notch.toolDiameterMm} (${notch.withPanelCode})`,
+          face: 'front',
+          x: u,
+          y: v,
+          diameter: notch.toolDiameterMm,
+          depth: p.thickness,
+          localPos,
+          localNormal,
+          worldPos,
+          worldNormal,
+          customColorHex: '#DC2626',
+        });
+      }
+    }
+  }
+  return ops;
 }
 

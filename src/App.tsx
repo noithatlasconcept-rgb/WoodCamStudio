@@ -42,8 +42,11 @@ import {
 } from './engine/gcode';
 import {
   buildManualJoineryOps,
+  buildNotchReliefOps,
+  buildTargetedPanelJoineryOps,
   generateSystemJoineryOps,
 } from './engine/joinery';
+import {detectJoinablePairs} from './engine/notches';
 import {runKsuNesting} from './engine/nesting';
 import {
   computeSystemAccessories,
@@ -100,12 +103,15 @@ import {
   CamMachineSetup,
   CamWorkerRequest,
   CamWorkerResponse,
+  JoineryConnectorType,
   JoineryRules,
   JoineryVisibility,
   MachiningOp,
+  ManualNotchPair,
   NestedSheet,
   NestingConfig,
   NestingResult,
+  NotchCornerRelief,
   Panel,
   PartVisibility,
   ProjectDeclaration,
@@ -117,6 +123,7 @@ import {
   ShortcutMap,
   SnapConfig,
   SnapPoint3D,
+  TargetedPanelJoint,
   ViewportNavTool,
 } from './types/cabinet';
 
@@ -282,7 +289,27 @@ export default function App() {
   });
   const [cameraView, setCameraView] = useState<CameraViewId>('iso');
   const [presetTick, setPresetTick] = useState(0);
-  const [selectedPanelId, setSelectedPanelId] = useState<string | null>(null);
+  const [selectedPanelIds, setSelectedPanelIds] = useState<string[]>([]);
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const selectedPanelId =
+    selectedPanelIds.length > 0
+      ? selectedPanelIds[selectedPanelIds.length - 1]
+      : null;
+  const setSelectedPanelId = useCallback(
+    (
+      next:
+        | string
+        | null
+        | ((prev: string | null) => string | null),
+    ) => {
+      setSelectedPanelIds((prev) => {
+        const cur = prev.length > 0 ? prev[prev.length - 1] : null;
+        const resolved = typeof next === 'function' ? next(cur) : next;
+        return resolved ? [resolved] : [];
+      });
+    },
+    [],
+  );
   const [hiddenPanelIds, setHiddenPanelIds] = useState<string[]>([]);
   const [navTool, setNavTool] = useState<ViewportNavTool>('select');
   const [shortcuts, setShortcuts] = useState<ShortcutMap>(() =>
@@ -330,6 +357,9 @@ export default function App() {
     analysis: OversizeAnalysis;
   } | null>(null);
   const dismissedOversizeSigRef = useRef<Record<string, string>>({});
+  const oversizeTimerRef = useRef<number | null>(null);
+  const modulesRef = useRef<CabinetModule[]>(modules);
+  modulesRef.current = modules;
 
   const anyOverlayOpen =
     isDeepEditorOpen ||
@@ -607,7 +637,7 @@ export default function App() {
     [attachedJoineryByModule],
   );
 
-  // Active machining ops = ONLY explicitly attached per-module joinery ops + user manual holes
+  // Active machining ops = per-module attached joinery + manual holes + targeted multi-panel joints + notch reliefs
   const machiningOps = useMemo<MachiningOp[]>(() => {
     const result: MachiningOp[] = [];
     for (const m of modules) {
@@ -623,8 +653,29 @@ export default function App() {
     if (liveManualOps.length > 0) {
       result.push(...liveManualOps);
     }
+    const liveTargetedOps = buildTargetedPanelJoineryOps(
+      panels,
+      joineryRules.targetedJoints ?? [],
+      joineryRules,
+    );
+    if (liveTargetedOps.length > 0) {
+      result.push(...liveTargetedOps);
+    }
+    const liveNotchReliefOps = buildNotchReliefOps(
+      panels,
+      attachedJoineryModuleIds,
+    );
+    if (liveNotchReliefOps.length > 0) {
+      result.push(...liveNotchReliefOps);
+    }
     return result;
-  }, [modules, panels, attachedJoineryByModule, joineryRules.manualOps]);
+  }, [
+    modules,
+    panels,
+    attachedJoineryByModule,
+    attachedJoineryModuleIds,
+    joineryRules,
+  ]);
 
   // Manual Joinery Runner for selected cabinet modules ONLY
   const handleRunJoineryForModules = useCallback(
@@ -720,6 +771,14 @@ export default function App() {
     [panels, selectedPanelId],
   );
 
+  const selectedPanels = useMemo(() => {
+    if (selectedPanelIds.length === 0) return [];
+    const byId = new Map(panels.map((p) => [p.id, p]));
+    return selectedPanelIds
+      .map((id) => byId.get(id))
+      .filter((p): p is Panel => Boolean(p));
+  }, [panels, selectedPanelIds]);
+
   const hiddenPanelIdSet = useMemo(
     () => new Set(hiddenPanelIds),
     [hiddenPanelIds],
@@ -739,7 +798,7 @@ export default function App() {
     setHiddenPanelIds((prev) =>
       prev.includes(panelId) ? prev : [...prev, panelId],
     );
-    setSelectedPanelId((cur) => (cur === panelId ? null : cur));
+    setSelectedPanelIds((prev) => prev.filter((id) => id !== panelId));
   }, []);
 
   const handleUnhidePanel = useCallback((panelId: string) => {
@@ -750,6 +809,184 @@ export default function App() {
     setHiddenPanelIds([]);
   }, []);
 
+  // Delete 1 or more selected panels (persisted in module.deletedPanelLocalIds; Undo-able via Ctrl+Z)
+  const handleDeletePanels = useCallback(
+    (panelIdsToDelete: string[]) => {
+      if (panelIdsToDelete.length === 0) return;
+      const toDelete = panels.filter((p) => panelIdsToDelete.includes(p.id));
+      if (toDelete.length === 0) return;
+
+      const byMod = new Map<string, string[]>();
+      for (const p of toDelete) {
+        const list = byMod.get(p.moduleId) ?? [];
+        if (!list.includes(p.localId)) list.push(p.localId);
+        byMod.set(p.moduleId, list);
+      }
+
+      setModules((prev) =>
+        prev.map((m) => {
+          const added = byMod.get(m.id);
+          if (!added || added.length === 0) return m;
+          const merged = Array.from(
+            new Set([...(m.deletedPanelLocalIds ?? []), ...added]),
+          );
+          return {...m, deletedPanelLocalIds: merged};
+        }),
+      );
+      const delSet = new Set(panelIdsToDelete);
+      setSelectedPanelIds((prev) => prev.filter((id) => !delSet.has(id)));
+      setHiddenPanelIds((prev) => prev.filter((id) => !delSet.has(id)));
+    },
+    [panels],
+  );
+
+  const handleRestoreDeletedPanels = useCallback((moduleId: string) => {
+    setModules((prev) =>
+      prev.map((m) =>
+        m.id === moduleId ? {...m, deletedPanelLocalIds: undefined} : m,
+      ),
+    );
+  }, []);
+
+  // Apply interlocking notches (Khấu âm dương) across all valid orthogonal pairs among 2+ selected panels
+  const handleApplyManualNotchToSelected = useCallback(
+    (
+      panelIds: string[],
+      cornerRelief: NotchCornerRelief,
+      toolDiameterMm: number,
+      clearanceMm: number,
+    ): {created: number; totalPairs: number} => {
+      const picked = panels.filter((p) => panelIds.includes(p.id));
+      if (picked.length < 2) return {created: 0, totalPairs: 0};
+
+      const detected = detectJoinablePairs(picked);
+      if (detected.length === 0) return {created: 0, totalPairs: 0};
+
+      const byMod = new Map<string, ManualNotchPair[]>();
+      for (const pair of detected) {
+        const modId = pair.panelA.moduleId;
+        const list = byMod.get(modId) ?? [];
+        list.push({
+          id: `mn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          panelALocalId: pair.panelA.localId,
+          panelBLocalId: pair.panelB.localId,
+          mode: pair.kind === 'cross_lap' ? 'half_lap' : 'mortise_tenon',
+          clearanceMm,
+          toolDiameterMm,
+          cornerRelief,
+        });
+        byMod.set(modId, list);
+      }
+
+      const normKey = (a: string, b: string) => (a < b ? `${a}::${b}` : `${b}::${a}`);
+      setModules((prev) =>
+        prev.map((m) => {
+          const incoming = byMod.get(m.id);
+          if (!incoming || incoming.length === 0) return m;
+          const existing = m.manualNotchPairs ?? [];
+          const incomingKeys = new Set(
+            incoming.map((x) => normKey(x.panelALocalId, x.panelBLocalId)),
+          );
+          const kept = existing.filter(
+            (ex) => !incomingKeys.has(normKey(ex.panelALocalId, ex.panelBLocalId)),
+          );
+          return {...m, manualNotchPairs: [...kept, ...incoming]};
+        }),
+      );
+
+      if (cornerRelief !== 'none') {
+        setShowJoinery3D(true);
+      }
+      return {created: detected.length, totalPairs: detected.length};
+    },
+    [panels],
+  );
+
+  const handleRemoveManualNotchPair = useCallback(
+    (moduleId: string, pairId: string) => {
+      setModules((prev) =>
+        prev.map((m) => {
+          if (m.id !== moduleId) return m;
+          const next = (m.manualNotchPairs ?? []).filter((p) => p.id !== pairId);
+          return {...m, manualNotchPairs: next.length > 0 ? next : undefined};
+        }),
+      );
+    },
+    [],
+  );
+
+  // Apply CNC joinery connectors across all valid orthogonal pairs among 2+ selected panels
+  const handleApplyTargetedJoineryToSelected = useCallback(
+    (
+      panelIds: string[],
+      connector: JoineryConnectorType,
+    ): {created: number; totalPairs: number} => {
+      const picked = panels.filter((p) => panelIds.includes(p.id));
+      if (picked.length < 2) return {created: 0, totalPairs: 0};
+
+      const detected = detectJoinablePairs(picked);
+      if (detected.length === 0) return {created: 0, totalPairs: 0};
+
+      const normKey = (mId: string, a: string, b: string) =>
+        a < b ? `${mId}::${a}::${b}` : `${mId}::${b}::${a}`;
+
+      const incoming: TargetedPanelJoint[] = detected.map((pair) => ({
+        id: `tj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        moduleId: pair.panelA.moduleId,
+        panelALocalId: pair.panelA.localId,
+        panelBLocalId: pair.panelB.localId,
+        connector,
+      }));
+
+      const incomingKeys = new Set(
+        incoming.map((x) =>
+          normKey(x.moduleId, x.panelALocalId, x.panelBLocalId),
+        ),
+      );
+
+      setJoineryRules((prev) => {
+        const existing = prev.targetedJoints ?? [];
+        const kept = existing.filter(
+          (ex) =>
+            !incomingKeys.has(
+              normKey(ex.moduleId, ex.panelALocalId, ex.panelBLocalId),
+            ),
+        );
+        return {...prev, targetedJoints: [...kept, ...incoming]};
+      });
+
+      setShowJoinery3D(true);
+      return {created: detected.length, totalPairs: detected.length};
+    },
+    [panels],
+  );
+
+  const handleRemoveTargetedJoint = useCallback((jointId: string) => {
+    setJoineryRules((prev) => ({
+      ...prev,
+      targetedJoints: (prev.targetedJoints ?? []).filter(
+        (j) => j.id !== jointId,
+      ),
+    }));
+  }, []);
+
+  const handleToggleSelectPanelId = useCallback(
+    (panelId: string) => {
+      const target = panels.find((p) => p.id === panelId);
+      if (target) {
+        setActiveModuleId(target.moduleId);
+        setSelectionMode('panel');
+        setMoveMode(false);
+      }
+      setSelectedPanelIds((prev) =>
+        prev.includes(panelId)
+          ? prev.filter((id) => id !== panelId)
+          : [...prev, panelId],
+      );
+    },
+    [panels],
+  );
+
   // Bug #4 Fix: Auto-clean stale panel & module references when modules/panels change
   useEffect(() => {
     const validPanelIds = new Set(panels.map((p) => p.id));
@@ -757,7 +994,10 @@ export default function App() {
       const filtered = prev.filter((id) => validPanelIds.has(id));
       return filtered.length === prev.length ? prev : filtered;
     });
-    setSelectedPanelId((cur) => (cur && !validPanelIds.has(cur) ? null : cur));
+    setSelectedPanelIds((prev) => {
+      const filtered = prev.filter((id) => validPanelIds.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
   }, [panels]);
 
   useEffect(() => {
@@ -817,14 +1057,29 @@ export default function App() {
           panelContourOverrides: undefined,
           panelMaterialOverrides: {},
           manualEdgeOverrides: {},
+          deletedPanelLocalIds: undefined,
+          manualNotchPairs: undefined,
         };
       }),
     );
     setJoineryRules((prev) => {
       const manualOps = prev.manualOps ?? [];
-      const filtered = manualOps.filter((op) => op.moduleId !== moduleId);
-      if (filtered.length === manualOps.length) return prev;
-      return {...prev, manualOps: filtered};
+      const filteredManual = manualOps.filter((op) => op.moduleId !== moduleId);
+      const targetedJoints = prev.targetedJoints ?? [];
+      const filteredTargeted = targetedJoints.filter(
+        (tj) => tj.moduleId !== moduleId,
+      );
+      if (
+        filteredManual.length === manualOps.length &&
+        filteredTargeted.length === targetedJoints.length
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        manualOps: filteredManual,
+        targetedJoints: filteredTargeted,
+      };
     });
   }, []);
 
@@ -1031,8 +1286,29 @@ export default function App() {
           setNavTool('select');
         } else if (moveMode) {
           setMoveMode(false);
+        } else if (selectedPanelIds.length > 0) {
+          setSelectedPanelIds([]);
         }
         return;
+      }
+
+      // Delete / Backspace key: delete selected panel(s), or active module in Group mode
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        if (selectedPanelIds.length > 0) {
+          e.preventDefault();
+          handleDeletePanels(selectedPanelIds);
+          return;
+        }
+        if (selectionMode === 'group' && activeModule) {
+          e.preventDefault();
+          handleDeleteModule(activeModule.id);
+          return;
+        }
       }
 
       const combo = eventToShortcutString(e);
@@ -1120,6 +1396,10 @@ export default function App() {
     moveMode,
     handleHideSelected,
     handleUnhideAllPanels,
+    selectedPanelIds,
+    selectionMode,
+    activeModule,
+    handleDeletePanels,
   ]);
 
   const errorPanelIds = useMemo(() => {
@@ -1253,7 +1533,11 @@ export default function App() {
 
   const checkAndPromptOversize = useCallback(
     (mod: CabinetModule, force = false) => {
-      const dimSig = `${mod.config.width}x${mod.config.height}x${mod.config.depth}`;
+      if (oversizeTimerRef.current !== null) {
+        window.clearTimeout(oversizeTimerRef.current);
+        oversizeTimerRef.current = null;
+      }
+      const dimSig = `${mod.config.width}x${mod.config.height}x${mod.config.depth}x${mod.config.customShell?.back !== false ? '1' : '0'}`;
       if (!force && dismissedOversizeSigRef.current[mod.id] === dimSig) {
         return;
       }
@@ -1261,8 +1545,8 @@ export default function App() {
         mod.config,
         room,
         project.materials,
-        nestingConfig.sheetLength || 2440,
-        nestingConfig.sheetWidth || 1220,
+        Math.max(600, nestingConfig.sheetLength || 2440),
+        Math.max(300, nestingConfig.sheetWidth || 1220),
       );
       if (analysis.isOversize) {
         setOversizePrompt({moduleId: mod.id, analysis});
@@ -1271,19 +1555,54 @@ export default function App() {
     [room, project.materials, nestingConfig.sheetLength, nestingConfig.sheetWidth],
   );
 
+  const scheduleOversizePrompt = useCallback(
+    (mod: CabinetModule) => {
+      if (oversizeTimerRef.current !== null) {
+        window.clearTimeout(oversizeTimerRef.current);
+      }
+      oversizeTimerRef.current = window.setTimeout(() => {
+        oversizeTimerRef.current = null;
+        const latest =
+          modulesRef.current.find((m) => m.id === mod.id) ?? mod;
+        checkAndPromptOversize(latest, false);
+      }, 450);
+    },
+    [checkAndPromptOversize],
+  );
+
+  const handleCommitModuleDimensions = useCallback(
+    (mod: CabinetModule) => {
+      checkAndPromptOversize(mod, false);
+    },
+    [checkAndPromptOversize],
+  );
+
   const handleRequestOversizeSplit = useCallback(
     (moduleId: string) => {
-      const target = modules.find((m) => m.id === moduleId);
+      const target = modulesRef.current.find((m) => m.id === moduleId);
       if (!target) return;
-      checkAndPromptOversize(target, true);
+      if (oversizeTimerRef.current !== null) {
+        window.clearTimeout(oversizeTimerRef.current);
+        oversizeTimerRef.current = null;
+      }
+      const analysis = analyzeModuleOversize(
+        target.config,
+        room,
+        project.materials,
+        Math.max(600, nestingConfig.sheetLength || 2440),
+        Math.max(300, nestingConfig.sheetWidth || 1220),
+      );
+      setOversizePrompt({moduleId: target.id, analysis});
     },
-    [modules, checkAndPromptOversize],
+    [room, project.materials, nestingConfig.sheetLength, nestingConfig.sheetWidth],
   );
 
   const handleConfirmOversizeSplit = useCallback(
     (options: SplitModuleOptions) => {
       if (!oversizePrompt) return;
-      const target = modules.find((m) => m.id === oversizePrompt.moduleId);
+      const target = modulesRef.current.find(
+        (m) => m.id === oversizePrompt.moduleId,
+      );
       if (!target) {
         setOversizePrompt(null);
         return;
@@ -1316,36 +1635,49 @@ export default function App() {
       setActiveModuleId(splitMods[0].id);
       setSelectedPanelId(null);
       setOversizePrompt(null);
+      // Close isolated editors when split creates multiple modules so user immediately sees all modules in 3D
+      if (splitMods.length > 1) {
+        setIsDeepEditorOpen(false);
+        setIsCustomBlockOpen(false);
+      }
     },
-    [oversizePrompt, modules],
+    [oversizePrompt],
   );
 
   const handleKeepOversizeSingle = useCallback(() => {
+    if (oversizeTimerRef.current !== null) {
+      window.clearTimeout(oversizeTimerRef.current);
+      oversizeTimerRef.current = null;
+    }
     if (oversizePrompt) {
-      const target = modules.find((m) => m.id === oversizePrompt.moduleId);
+      const target = modulesRef.current.find(
+        (m) => m.id === oversizePrompt.moduleId,
+      );
       if (target) {
         dismissedOversizeSigRef.current[target.id] =
-          `${target.config.width}x${target.config.height}x${target.config.depth}`;
+          `${target.config.width}x${target.config.height}x${target.config.depth}x${target.config.customShell?.back !== false ? '1' : '0'}`;
       }
     }
     setOversizePrompt(null);
-  }, [oversizePrompt, modules]);
+  }, [oversizePrompt]);
 
   // Module management actions
   const handleUpdateActiveModule = (updated: CabinetModule) => {
-    const prevMod = modules.find((m) => m.id === updated.id);
-    const dimChanged =
+    const prevMod = modulesRef.current.find((m) => m.id === updated.id);
+    const dimOrBackChanged =
       prevMod &&
       (prevMod.config.width !== updated.config.width ||
         prevMod.config.height !== updated.config.height ||
-        prevMod.config.depth !== updated.config.depth);
+        prevMod.config.depth !== updated.config.depth ||
+        (prevMod.config.customShell?.back !== false) !==
+          (updated.config.customShell?.back !== false));
 
     setModules((prev) =>
       prev.map((m) => (m.id === updated.id ? updated : m)),
     );
 
-    if (dimChanged) {
-      checkAndPromptOversize(updated, false);
+    if (dimOrBackChanged) {
+      scheduleOversizePrompt(updated);
     }
   };
 
@@ -1412,6 +1744,7 @@ export default function App() {
     setNestingTargetModuleIds((prev) => [...prev, newMod.id]);
     setActiveModuleId(newMod.id);
     setSelectedPanelId(null);
+    checkAndPromptOversize(newMod, true);
   };
 
   const handleInsertCustomModule = (payload: {
@@ -1453,7 +1786,7 @@ export default function App() {
     setActiveModuleId(newMod.id);
     setSelectedPanelId(null);
     setActiveTab('modeling');
-    checkAndPromptOversize(newMod, false);
+    checkAndPromptOversize(newMod, true);
   };
 
   const handleReplaceActiveModule = (presetId: CabinetPresetId) => {
@@ -1497,6 +1830,12 @@ export default function App() {
       panelMaterialOverrides: {...(src.panelMaterialOverrides ?? {})},
       panelContourOverrides: structuredClone(src.panelContourOverrides ?? {}),
       panelPositionOverrides: structuredClone(src.panelPositionOverrides ?? {}),
+      deletedPanelLocalIds: src.deletedPanelLocalIds
+        ? [...src.deletedPanelLocalIds]
+        : undefined,
+      manualNotchPairs: src.manualNotchPairs
+        ? structuredClone(src.manualNotchPairs)
+        : undefined,
     };
     setModules((prev) => [...prev, clone]);
     setJoineryTargetModuleIds((prev) => [...prev, clone.id]);
@@ -1649,6 +1988,21 @@ export default function App() {
     setMoveMode(false);
     setCameraView('iso');
     setPresetTick((t) => t + 1);
+
+    // Check if any module in the loaded system template exceeds standard 1220x2440 sheet
+    for (const m of tpl.modules) {
+      const analysis = analyzeModuleOversize(
+        m.config,
+        tpl.room,
+        project.materials,
+        Math.max(600, nestingConfig.sheetLength || 2440),
+        Math.max(300, nestingConfig.sheetWidth || 1220),
+      );
+      if (analysis.isOversize) {
+        setOversizePrompt({moduleId: m.id, analysis});
+        break;
+      }
+    }
   };
 
   const handleTabChange = (tab: ActiveTab) => {
@@ -1658,13 +2012,29 @@ export default function App() {
     }
   };
 
-  // Group vs Panel click handling in 3D Viewport
-  const handleClick3DPanel = (panelId: string, moduleId: string) => {
+  // Group vs Panel click handling in 3D Viewport (supports Ctrl/Shift multi-select & Multi-Select toggle)
+  const handleClick3DPanel = (
+    panelId: string,
+    moduleId: string,
+    additive = false,
+  ) => {
     setActiveModuleId(moduleId);
-    if (selectionMode === 'panel') {
-      setSelectedPanelId(panelId);
+    const shouldMulti = additive || multiSelectMode;
+    if (shouldMulti) {
+      setSelectionMode('panel');
+      setMoveMode(false);
+      setSelectedPanelIds((prev) =>
+        prev.includes(panelId)
+          ? prev.filter((id) => id !== panelId)
+          : [...prev, panelId],
+      );
+      return;
+    }
+    if (selectionMode === 'panel' || activeTab === 'joinery') {
+      setSelectionMode('panel');
+      setSelectedPanelIds([panelId]);
     } else {
-      setSelectedPanelId(null);
+      setSelectedPanelIds([]);
     }
   };
 
@@ -1987,6 +2357,26 @@ export default function App() {
                 visibility={joineryVisibility}
                 onChangeVisibility={setJoineryVisibility}
                 selectedPanelId={selectedPanelId}
+                selectedPanelIds={selectedPanelIds}
+                multiSelectMode={multiSelectMode}
+                onToggleMultiSelectMode={() => {
+                  setMultiSelectMode((v) => {
+                    const next = !v;
+                    if (next) {
+                      setSelectionMode('panel');
+                      setMoveMode(false);
+                    }
+                    return next;
+                  });
+                }}
+                onToggleSelectPanelId={handleToggleSelectPanelId}
+                onClearSelectedPanels={() => setSelectedPanelIds([])}
+                onApplyManualNotchToSelected={handleApplyManualNotchToSelected}
+                onRemoveManualNotchPair={handleRemoveManualNotchPair}
+                onApplyTargetedJoineryToSelected={
+                  handleApplyTargetedJoineryToSelected
+                }
+                onRemoveTargetedJoint={handleRemoveTargetedJoint}
                 onSelectPanel={handleSelectPanelFromTable}
                 attachedJoineryByModule={attachedJoineryByModule}
                 joineryTargetModuleIds={joineryTargetModuleIds}
@@ -2077,6 +2467,7 @@ export default function App() {
                   hideHtmlOverlays={anyOverlayOpen}
                   joineryVisibility={joineryVisibility}
                   selectedPanelId={selectedPanelId}
+                  selectedPanelIds={selectedPanelIds}
                   hiddenPanelIds={hiddenPanelIdSet}
                   navTool={navTool}
                   errorPanelIds={errorPanelIds}
@@ -2084,7 +2475,7 @@ export default function App() {
                   presetTick={presetTick}
                   onClickPanel={handleClick3DPanel}
                   onDoubleClickPanel={handleDoubleClick3DPanel}
-                  onClearSelection={() => setSelectedPanelId(null)}
+                  onClearSelection={() => setSelectedPanelIds([])}
                   onMoveModule={handleMoveModule3D}
                 />
 
@@ -2253,14 +2644,38 @@ export default function App() {
                           pointSnapMode={pointSnapMode}
                           projectMaterials={project.materials}
                           selectedPanel={selectedPanel}
+                          selectedPanels={selectedPanels}
+                          multiSelectMode={multiSelectMode}
+                          onToggleMultiSelectMode={() => {
+                            setMultiSelectMode((v) => {
+                              const next = !v;
+                              if (next) {
+                                setSelectionMode('panel');
+                                setMoveMode(false);
+                              }
+                              return next;
+                            });
+                          }}
+                          onToggleSelectPanelId={handleToggleSelectPanelId}
+                          onDeletePanels={handleDeletePanels}
+                          onRestoreDeletedPanels={handleRestoreDeletedPanels}
+                          onApplyManualNotchToSelected={
+                            handleApplyManualNotchToSelected
+                          }
+                          onApplyTargetedJoineryToSelected={
+                            handleApplyTargetedJoineryToSelected
+                          }
+                          customConnectors={joineryRules.customConnectors ?? []}
                           onSelectPanel={(pid) =>
                             handleSelectPanelFromTable(pid)
                           }
                           selectionMode={selectionMode}
                           onChangeSelectionMode={(mode) => {
                             setSelectionMode(mode);
-                            if (mode === 'group') setSelectedPanelId(null);
-                            else setMoveMode(false);
+                            if (mode === 'group') {
+                              setSelectedPanelIds([]);
+                              setMultiSelectMode(false);
+                            } else setMoveMode(false);
                           }}
                           moveMode={moveMode}
                           onToggleMoveMode={() => {
@@ -2268,7 +2683,8 @@ export default function App() {
                               const next = !v;
                               if (next) {
                                 setSelectionMode('group');
-                                setSelectedPanelId(null);
+                                setSelectedPanelIds([]);
+                                setMultiSelectMode(false);
                               }
                               return next;
                             });
@@ -2280,6 +2696,7 @@ export default function App() {
                             openDeepEditor('front', '3d', null)
                           }
                           onRequestOversizeSplit={handleRequestOversizeSplit}
+                          onCommitModuleDimensions={handleCommitModuleDimensions}
                           onOpenPanelContourEditor={(panelLocalId) =>
                             openDeepEditor('contour', 'split', panelLocalId)
                           }
@@ -2593,6 +3010,8 @@ export default function App() {
           theme={theme}
           hasAttachedJoinery={attachedJoineryModuleIds.has(activeModule.id)}
           onUpdateModule={handleUpdateActiveModule}
+          onCommitModuleDimensions={handleCommitModuleDimensions}
+          onRequestOversizeSplit={handleRequestOversizeSplit}
           onResetSinglePanel={(localId) =>
             handleResetSinglePanel(activeModule.id, localId)
           }
@@ -2643,11 +3062,11 @@ export default function App() {
         return (
           <OversizeSplitModal
             isOpen={Boolean(oversizePrompt && oversizeMod)}
-            moduleCode={oversizeMod?.code ?? ''}
-            moduleLabel={oversizeMod?.label ?? ''}
-            width={oversizeMod?.config.width ?? 0}
-            height={oversizeMod?.config.height ?? 0}
-            depth={oversizeMod?.config.depth ?? 0}
+            sourceModule={oversizeMod ?? null}
+            room={room}
+            projectMaterials={project.materials}
+            sheetLength={nestingConfig.sheetLength || 2440}
+            sheetWidth={nestingConfig.sheetWidth || 1220}
             analysis={oversizePrompt?.analysis ?? null}
             onConfirmSplit={handleConfirmOversizeSplit}
             onKeepSingle={handleKeepOversizeSingle}

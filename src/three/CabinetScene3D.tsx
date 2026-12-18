@@ -1,7 +1,6 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Canvas, useFrame, useThree} from '@react-three/fiber';
 import {
-  Edges,
   Line,
   OrbitControls,
   TransformControls,
@@ -38,6 +37,96 @@ import {
 import {getProceduralBoardTexture} from './woodTextures';
 
 const MM = 0.001;
+
+interface SafeEdgesProps {
+  threshold?: number;
+  scale?: number;
+  color?: THREE.ColorRepresentation;
+  opacity?: number;
+  transparent?: boolean;
+  geometry?: THREE.BufferGeometry;
+}
+
+/**
+ * Safe drop-in replacement for @react-three/drei's <Edges>.
+ * Guards against uninitialized empty BufferGeometries (missing 'position' attribute)
+ * during React 19 / R3F v9 reconciliation and disposes EdgesGeometry instances cleanly.
+ */
+function Edges({
+  threshold = 15,
+  scale = 1,
+  color = '#475569',
+  opacity = 1,
+  transparent = false,
+  geometry: explicitGeometry,
+}: SafeEdgesProps) {
+  const ref = useRef<THREE.LineSegments>(null);
+  const lastGeomRef = useRef<THREE.BufferGeometry | null>(null);
+  const lastThresholdRef = useRef<number | null>(null);
+  const edgesGeomRef = useRef<THREE.EdgesGeometry | null>(null);
+
+  const syncEdges = () => {
+    const line = ref.current;
+    if (!line) return;
+    const parent = line.parent as THREE.Mesh | null;
+    const geom = explicitGeometry ?? parent?.geometry ?? null;
+    const posAttr =
+      geom && typeof geom.getAttribute === 'function'
+        ? geom.getAttribute('position')
+        : undefined;
+
+    if (!geom || !posAttr || posAttr.count === 0) {
+      if (edgesGeomRef.current) {
+        edgesGeomRef.current.dispose();
+        edgesGeomRef.current = null;
+      }
+      lastGeomRef.current = null;
+      line.visible = false;
+      return;
+    }
+
+    if (
+      lastGeomRef.current === geom &&
+      lastThresholdRef.current === threshold &&
+      edgesGeomRef.current
+    ) {
+      line.visible = true;
+      return;
+    }
+
+    lastGeomRef.current = geom;
+    lastThresholdRef.current = threshold;
+
+    const nextEdges = new THREE.EdgesGeometry(geom, threshold);
+    const prevEdges = edgesGeomRef.current;
+    edgesGeomRef.current = nextEdges;
+    line.geometry = nextEdges;
+    line.visible = true;
+    prevEdges?.dispose();
+  };
+
+  useLayoutEffect(syncEdges);
+  useEffect(syncEdges);
+
+  useEffect(() => {
+    return () => {
+      edgesGeomRef.current?.dispose();
+      edgesGeomRef.current = null;
+      lastGeomRef.current = null;
+    };
+  }, []);
+
+  return (
+    <lineSegments ref={ref} scale={scale} raycast={() => null}>
+      <lineBasicMaterial
+        color={color}
+        opacity={opacity}
+        transparent={transparent || opacity < 1}
+        toneMapped={false}
+      />
+    </lineSegments>
+  );
+}
 
 function detectSoftwareWebGL(): boolean {
   if (typeof document === 'undefined') return false;
@@ -164,7 +253,8 @@ function isPanelVisible(role: PanelRole, vis: PartVisibility): boolean {
     role === 'drawer_side' ||
     role === 'drawer_back' ||
     role === 'drawer_inner_front' ||
-    role === 'drawer_bottom'
+    role === 'drawer_bottom' ||
+    role === 'drawer_spacer'
   ) {
     return vis.internals;
   }
@@ -619,6 +709,8 @@ function getExplodeOffset(panel: Panel, amount: number): [number, number, number
     case 'drawer_inner_front':
     case 'drawer_bottom':
       return [0, 0, s * 0.85];
+    case 'drawer_spacer':
+      return [0, 0, s * 0.55];
     case 'divider':
       return [0, s * 0.15, 0];
     default:
@@ -705,7 +797,7 @@ interface ModulePanelMeshProps {
   xrayMode: boolean;
   showEdgeBanding3D: boolean;
   clipPlanes: THREE.Plane[];
-  onClickPanel: (panelId: string, moduleId: string) => void;
+  onClickPanel: (panelId: string, moduleId: string, additive?: boolean) => void;
   onDoubleClickPanel: (panelId: string, moduleId: string) => void;
   hingeCupOpsForDoor?: MachiningOp[];
   showHingeCups: boolean;
@@ -737,6 +829,11 @@ function buildCustomContourGeometry(panel: Panel): THREE.ExtrudeGeometry | null 
     bevelEnabled: false,
     curveSegments: 12,
   });
+  const posAttr = geom.getAttribute('position');
+  if (!posAttr || posAttr.count === 0) {
+    geom.dispose();
+    return null;
+  }
   // Center along Z before rotating into panel's (uAxis, vAxis, u×v) basis
   geom.translate(0, 0, -thickM / 2);
 
@@ -912,21 +1009,98 @@ function ModulePanelMesh({
   const sy = panel.size3D.y * MM;
   const sz = panel.size3D.z * MM;
 
+  const handlePosMode = panel.handlePosition ?? 'auto';
+  const handleOrientMode = panel.handleOrientation ?? 'auto';
+  const handleEdgeOffMm = Math.max(
+    14,
+    Math.min(120, panel.handleEdgeOffsetMm ?? 32),
+  );
+
+  const isHandleHorizontal = useMemo(() => {
+    if (handleOrientMode === 'horizontal') return true;
+    if (handleOrientMode === 'vertical') return false;
+    if (
+      panel.role === 'drawer_front' ||
+      panel.role === 'door_flip_up' ||
+      handlePosMode === 'top_center' ||
+      handlePosMode === 'bottom_center'
+    ) {
+      return true;
+    }
+    return false;
+  }, [handleOrientMode, handlePosMode, panel.role]);
+
+  const handleSize: [number, number, number] = useMemo(() => {
+    if (isHandleHorizontal) {
+      return [Math.min(0.15, Math.max(0.055, sx * 0.48)), 0.012, 0.016];
+    }
+    return [0.012, Math.min(0.15, Math.max(0.06, sy * 0.42)), 0.016];
+  }, [isHandleHorizontal, sx, sy]);
+
   const handlePos: [number, number, number] = useMemo(() => {
     const zFront = (panel.size3D.z / 2 + 12) * MM;
-    if (panel.role === 'door_left')
-      return [(panel.size3D.x / 2 - 28) * MM, 0, zFront];
-    if (panel.role === 'door_right' || panel.role === 'door_sliding')
-      return [(-panel.size3D.x / 2 + 28) * MM, 0, zFront];
-    if (panel.role === 'door_flip_up')
-      return [0, (-panel.size3D.y / 2 + 26) * MM, zFront];
-    return [0, (panel.size3D.y / 2 - 26) * MM, zFront];
-  }, [panel.role, panel.size3D.x, panel.size3D.y, panel.size3D.z]);
+    const wMm = panel.size3D.x;
+    const hMm = panel.size3D.y;
+    const hLenXMm = handleSize[0] / MM;
+    const hLenYMm = handleSize[1] / MM;
+    const clampX = (xMm: number) => {
+      const lim = Math.max(0, wMm / 2 - hLenXMm / 2 - 8);
+      return Math.max(-lim, Math.min(lim, xMm)) * MM;
+    };
+    const clampY = (yMm: number) => {
+      const lim = Math.max(0, hMm / 2 - hLenYMm / 2 - 8);
+      return Math.max(-lim, Math.min(lim, yMm)) * MM;
+    };
 
-  const handleSize: [number, number, number] =
-    panel.role === 'drawer_front' || panel.role === 'door_flip_up'
-      ? [0.14, 0.012, 0.016]
-      : [0.012, 0.14, 0.016];
+    const isDoorLeft = panel.role === 'door_left';
+    const isDoorRight =
+      panel.role === 'door_right' || panel.role === 'door_sliding';
+    const openSideXMm = isDoorLeft
+      ? wMm / 2 - handleEdgeOffMm - (isHandleHorizontal ? hLenXMm / 2 - 10 : 0)
+      : isDoorRight
+        ? -wMm / 2 +
+          handleEdgeOffMm +
+          (isHandleHorizontal ? hLenXMm / 2 - 10 : 0)
+        : 0;
+
+    const topYMm =
+      hMm / 2 - handleEdgeOffMm - (isHandleHorizontal ? 0 : hLenYMm / 2 - 10);
+    const botYMm =
+      -hMm / 2 + handleEdgeOffMm + (isHandleHorizontal ? 0 : hLenYMm / 2 - 10);
+
+    switch (handlePosMode) {
+      case 'top_edge':
+        return [clampX(openSideXMm), clampY(topYMm), zFront];
+      case 'middle':
+        return [clampX(openSideXMm), 0, zFront];
+      case 'bottom_edge':
+        return [clampX(openSideXMm), clampY(botYMm), zFront];
+      case 'top_center':
+        return [0, clampY(hMm / 2 - handleEdgeOffMm), zFront];
+      case 'bottom_center':
+        return [0, clampY(-hMm / 2 + handleEdgeOffMm), zFront];
+      case 'center':
+        return [0, 0, zFront];
+      case 'auto':
+      default:
+        if (isDoorLeft || isDoorRight) {
+          return [clampX(openSideXMm), 0, zFront];
+        }
+        if (panel.role === 'door_flip_up') {
+          return [0, clampY(-hMm / 2 + handleEdgeOffMm), zFront];
+        }
+        return [0, clampY(hMm / 2 - handleEdgeOffMm), zFront];
+    }
+  }, [
+    panel.role,
+    panel.size3D.x,
+    panel.size3D.y,
+    panel.size3D.z,
+    handlePosMode,
+    handleEdgeOffMm,
+    handleSize,
+    isHandleHorizontal,
+  ]);
 
   const baseOffset: [number, number, number] = isDoor
     ? [relX, relY, relZ]
@@ -951,7 +1125,12 @@ function ModulePanelMesh({
           position={baseOffset}
           onClick={(e) => {
             e.stopPropagation();
-            onClickPanel(panel.id, panel.moduleId);
+            const additive = Boolean(
+              e.nativeEvent.ctrlKey ||
+                e.nativeEvent.metaKey ||
+                e.nativeEvent.shiftKey,
+            );
+            onClickPanel(panel.id, panel.moduleId, additive);
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
@@ -1006,6 +1185,7 @@ function ModulePanelMesh({
         </group>
       ) : customGeom ? (
         <mesh
+          key="custom-mesh"
           position={baseOffset}
           geometry={customGeom}
           material={activeMat}
@@ -1013,7 +1193,12 @@ function ModulePanelMesh({
           receiveShadow={!IS_SOFTWARE_GL}
           onClick={(e) => {
             e.stopPropagation();
-            onClickPanel(panel.id, panel.moduleId);
+            const additive = Boolean(
+              e.nativeEvent.ctrlKey ||
+                e.nativeEvent.metaKey ||
+                e.nativeEvent.shiftKey,
+            );
+            onClickPanel(panel.id, panel.moduleId, additive);
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
@@ -1030,13 +1215,19 @@ function ModulePanelMesh({
         </mesh>
       ) : (
         <mesh
+          key="box-mesh"
           position={baseOffset}
           material={activeMat}
           castShadow={!IS_SOFTWARE_GL && !xrayMode}
           receiveShadow={!IS_SOFTWARE_GL}
           onClick={(e) => {
             e.stopPropagation();
-            onClickPanel(panel.id, panel.moduleId);
+            const additive = Boolean(
+              e.nativeEvent.ctrlKey ||
+                e.nativeEvent.metaKey ||
+                e.nativeEvent.shiftKey,
+            );
+            onClickPanel(panel.id, panel.moduleId, additive);
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
@@ -1156,28 +1347,69 @@ function ModulePanelMesh({
         );
       })()}
 
-      {/* Bevel 45° Chamfered Handleless Edge Strip */}
-      {isBevel45Front && (
-        <mesh
-          position={[
-            baseOffset[0],
-            baseOffset[1] +
-              (panel.role === 'door_flip_up'
-                ? -sy / 2 + 0.011
-                : sy / 2 - 0.011),
-            baseOffset[2] + sz / 2 + 0.0018,
-          ]}
-          rotation={[panel.role === 'door_flip_up' ? -0.55 : 0.55, 0, 0]}
-        >
-          <boxGeometry args={[Math.max(0.06, sx - 0.004), 0.018, 0.004]} />
-          <meshStandardMaterial
-            color="#334155"
-            roughness={0.48}
-            metalness={0.18}
-            clippingPlanes={clipPlanes}
-          />
-        </mesh>
-      )}
+      {/* Bevel 45° Chamfered Handleless Edge Strip (directional: top / bottom / left / right / top_bottom) */}
+      {isBevel45Front && (() => {
+        const bevelEdge =
+          panel.bevel45Info?.edge ??
+          (panel.role === 'door_flip_up' ? 'bottom' : 'top');
+        const bevelRad = (((panel.bevel45Info?.angleDeg ?? 45) * Math.PI) / 180) * 0.72;
+        const stripW = Math.min(0.022, Math.max(0.012, sz * 1.05));
+        const strips: {
+          key: string;
+          pos: [number, number, number];
+          rot: [number, number, number];
+          size: [number, number, number];
+        }[] = [];
+
+        if (bevelEdge === 'top' || bevelEdge === 'top_bottom') {
+          strips.push({
+            key: 'b_top',
+            pos: [baseOffset[0], baseOffset[1] + sy / 2 - stripW * 0.55, baseOffset[2] + sz / 2 + 0.0018],
+            rot: [bevelRad, 0, 0],
+            size: [Math.max(0.05, sx - 0.004), stripW, 0.004],
+          });
+        }
+        if (bevelEdge === 'bottom' || bevelEdge === 'top_bottom') {
+          strips.push({
+            key: 'b_bot',
+            pos: [baseOffset[0], baseOffset[1] - sy / 2 + stripW * 0.55, baseOffset[2] + sz / 2 + 0.0018],
+            rot: [-bevelRad, 0, 0],
+            size: [Math.max(0.05, sx - 0.004), stripW, 0.004],
+          });
+        }
+        if (bevelEdge === 'left') {
+          strips.push({
+            key: 'b_left',
+            pos: [baseOffset[0] - sx / 2 + stripW * 0.55, baseOffset[1], baseOffset[2] + sz / 2 + 0.0018],
+            rot: [0, bevelRad, 0],
+            size: [stripW, Math.max(0.05, sy - 0.004), 0.004],
+          });
+        }
+        if (bevelEdge === 'right') {
+          strips.push({
+            key: 'b_right',
+            pos: [baseOffset[0] + sx / 2 - stripW * 0.55, baseOffset[1], baseOffset[2] + sz / 2 + 0.0018],
+            rot: [0, -bevelRad, 0],
+            size: [stripW, Math.max(0.05, sy - 0.004), 0.004],
+          });
+        }
+
+        return (
+          <group>
+            {strips.map((st) => (
+              <mesh key={st.key} position={st.pos} rotation={st.rot}>
+                <boxGeometry args={st.size} />
+                <meshStandardMaterial
+                  color="#334155"
+                  roughness={0.44}
+                  metalness={0.22}
+                  clippingPlanes={clipPlanes}
+                />
+              </mesh>
+            ))}
+          </group>
+        );
+      })()}
 
       {showEdgeBanding3D && (
         <PanelEdgeBandOverlay
@@ -1206,26 +1438,47 @@ function ModulePanelMesh({
         </mesh>
       )}
 
-      {isOperableFront && !xrayMode && handleStyle === 'j_pull' && (
-        <mesh
-          position={[
-            baseOffset[0],
-            baseOffset[1] +
-              (panel.role === 'door_flip_up'
-                ? -sy / 2 + 0.008
-                : sy / 2 - 0.008),
-            baseOffset[2] + sz / 2 + 0.002,
-          ]}
-        >
-          <boxGeometry args={[Math.max(0.08, sx - 0.02), 0.012, 0.004]} />
-          <meshStandardMaterial
-            color="#475569"
-            metalness={0.6}
-            roughness={0.35}
-            clippingPlanes={clipPlanes}
-          />
-        </mesh>
-      )}
+      {isOperableFront &&
+        !xrayMode &&
+        handleStyle === 'j_pull' &&
+        (() => {
+          const isVerticalJPull =
+            (panel.role === 'door_left' ||
+              panel.role === 'door_right' ||
+              panel.role === 'door_sliding') &&
+            (handlePosMode === 'middle' || handleOrientMode === 'vertical');
+          const isBottomJPull =
+            handlePosMode === 'bottom_edge' ||
+            handlePosMode === 'bottom_center' ||
+            (handlePosMode === 'auto' && panel.role === 'door_flip_up');
+          const jpPos: [number, number, number] = isVerticalJPull
+            ? [
+                baseOffset[0] +
+                  (panel.role === 'door_left' ? sx / 2 - 0.008 : -sx / 2 + 0.008),
+                baseOffset[1],
+                baseOffset[2] + sz / 2 + 0.002,
+              ]
+            : [
+                baseOffset[0],
+                baseOffset[1] +
+                  (isBottomJPull ? -sy / 2 + 0.008 : sy / 2 - 0.008),
+                baseOffset[2] + sz / 2 + 0.002,
+              ];
+          const jpSize: [number, number, number] = isVerticalJPull
+            ? [0.012, Math.max(0.08, sy - 0.02), 0.004]
+            : [Math.max(0.08, sx - 0.02), 0.012, 0.004];
+          return (
+            <mesh position={jpPos}>
+              <boxGeometry args={jpSize} />
+              <meshStandardMaterial
+                color="#475569"
+                metalness={0.6}
+                roughness={0.35}
+                clippingPlanes={clipPlanes}
+              />
+            </mesh>
+          );
+        })()}
 
       {isDoor &&
         showHingeCups &&
@@ -1282,11 +1535,12 @@ interface ModuleGroup3DProps {
   hideHtmlOverlays?: boolean;
   joineryVisibility: JoineryVisibility;
   selectedPanelId: string | null;
+  selectedPanelIds?: string[];
   hiddenPanelIds?: Set<string>;
   errorPanelIds: Set<string>;
   clipPlanes: THREE.Plane[];
   sectionEnabled: boolean;
-  onClickPanel: (panelId: string, moduleId: string) => void;
+  onClickPanel: (panelId: string, moduleId: string, additive?: boolean) => void;
   onDoubleClickPanel: (panelId: string, moduleId: string) => void;
   onMoveModule: (moduleId: string, nextOffsetX: number, nextElevationY: number, nextOffsetZ: number) => void;
   onActiveGuidesChange: (guides: SnapGuide3D[]) => void;
@@ -1320,6 +1574,7 @@ function ModuleGroup3D({
   hideHtmlOverlays = false,
   joineryVisibility,
   selectedPanelId,
+  selectedPanelIds,
   hiddenPanelIds,
   errorPanelIds,
   clipPlanes,
@@ -1518,6 +1773,11 @@ function ModuleGroup3D({
         {visiblePanels.map((panel) => {
           const sig = `${panel.colorHex}|${panel.grainHex}|${panel.hasGrain ? 1 : 0}|${panel.roughness.toFixed(2)}|${panel.isFront ? 1 : 0}`;
           const mat = panelMaterialMap.map.get(sig) ?? panelMaterialMap.selectedMat;
+          const isPanelSelected =
+            (selectedPanelIds && selectedPanelIds.length > 0
+              ? selectedPanelIds.includes(panel.id)
+              : false) ||
+            (selectionMode === 'panel' && selectedPanelId === panel.id);
 
           return (
             <ModulePanelMesh
@@ -1525,7 +1785,7 @@ function ModuleGroup3D({
               panel={panel}
               material={mat}
               selectedMaterial={panelMaterialMap.selectedMat}
-              isSelected={selectionMode === 'panel' && selectedPanelId === panel.id}
+              isSelected={isPanelSelected}
               isErrorPanel={errorPanelIds.has(panel.id)}
               openDoors={openDoors}
               explodeAmount={explodeAmount}
@@ -2294,12 +2554,13 @@ export interface CabinetScene3DProps {
   theme?: 'dark' | 'light';
   joineryVisibility: JoineryVisibility;
   selectedPanelId: string | null;
+  selectedPanelIds?: string[];
   hiddenPanelIds?: Set<string>;
   navTool?: ViewportNavTool;
   errorPanelIds: Set<string>;
   cameraView: CameraViewId;
   presetTick: number;
-  onClickPanel: (panelId: string, moduleId: string) => void;
+  onClickPanel: (panelId: string, moduleId: string, additive?: boolean) => void;
   onDoubleClickPanel: (panelId: string, moduleId: string) => void;
   onClearSelection: () => void;
   onMoveModule: (
@@ -2637,6 +2898,7 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
               hideHtmlOverlays={props.hideHtmlOverlays}
               joineryVisibility={props.joineryVisibility}
               selectedPanelId={props.selectedPanelId}
+              selectedPanelIds={props.selectedPanelIds}
               hiddenPanelIds={props.hiddenPanelIds}
               errorPanelIds={props.errorPanelIds}
               clipPlanes={clipPlanes}

@@ -1,5 +1,6 @@
 import React, {useMemo, useState} from 'react';
 import {
+  AlertTriangle,
   Box,
   Check,
   Columns3,
@@ -10,6 +11,7 @@ import {
   Ruler,
   SlidersHorizontal,
   Sparkles,
+  SplitSquareHorizontal,
   Wrench,
   X,
 } from 'lucide-react';
@@ -31,13 +33,20 @@ import {
   computeSystemAccessories,
   DEFAULT_BASE_FRAME,
   generateSystemPanels,
+  mapDoorOverlayToDrawerMount,
 } from '../engine/parametric';
+import {
+  analyzeModuleOversize,
+  STANDARD_SHEET_LENGTH_MM,
+  STANDARD_SHEET_WIDTH_MM,
+} from '../engine/sheetSplit';
 import {CabinetScene3D} from '../three/CabinetScene3D';
 import {
   BackEdgeConfig,
   BackMountPreset,
   BaseFrameConfig,
   BaseSupportStyle,
+  Bevel45EdgeMode,
   CabinetColumnConfig,
   CabinetConfig,
   CabinetModule,
@@ -433,6 +442,9 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   const [doorOverlay, setDoorOverlay] =
     useState<DoorOverlayType>('full_overlay');
   const [doorStyle, setDoorStyle] = useState<DoorFaceStyle>('flat');
+  const [bevel45GapMm, setBevel45GapMm] = useState<number>(22);
+  const [bevel45Edge, setBevel45Edge] = useState<Bevel45EdgeMode>('auto');
+  const [bevel45ShadowBacking, setBevel45ShadowBacking] = useState<boolean>(false);
   const [handleStyle, setHandleStyle] = useState<HandleStyle>('bar');
   const [hasCountertop, setHasCountertop] = useState(false);
   const [hasHangingRod, setHasHangingRod] = useState(false);
@@ -622,6 +634,10 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       showCenterline: false,
       snapAdjacent: 'none',
       doorStyle,
+      bevel45GapMm,
+      bevel45Edge,
+      bevel45AngleDeg: 45,
+      bevel45ShadowBacking,
       handleStyle,
       baseStyle: effectiveBaseStyle,
       hasCountertop,
@@ -668,6 +684,9 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     frontFinish,
     defaultBackId,
     doorStyle,
+    bevel45GapMm,
+    bevel45Edge,
+    bevel45ShadowBacking,
     handleStyle,
     hasCountertop,
     customPanels,
@@ -726,6 +745,20 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
         ? generateSystemPanels([previewModule], PREVIEW_ROOM, projectMaterials)
         : [],
     [isOpen, previewModule, projectMaterials],
+  );
+
+  const customOversizeAnalysis = useMemo(
+    () =>
+      isOpen
+        ? analyzeModuleOversize(
+            builtConfig,
+            PREVIEW_ROOM,
+            projectMaterials,
+            STANDARD_SHEET_LENGTH_MM,
+            STANDARD_SHEET_WIDTH_MM,
+          )
+        : null,
+    [isOpen, builtConfig, projectMaterials],
   );
 
   const previewAccessories = useMemo(
@@ -1084,7 +1117,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                       <NumericInput
                         value={width}
                         min={250}
-                        max={4800}
+                        max={12000}
                         step={10}
                         onChange={setWidth}
                         className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs text-slate-100 tabular-nums"
@@ -1097,7 +1130,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                       <NumericInput
                         value={height}
                         min={250}
-                        max={3600}
+                        max={6000}
                         step={10}
                         onChange={setHeight}
                         className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs text-slate-100 tabular-nums"
@@ -1110,16 +1143,40 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                       <NumericInput
                         value={depth}
                         min={220}
-                        max={1600}
+                        max={2440}
                         step={10}
                         onChange={setDepth}
                         className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs text-slate-100 tabular-nums"
                       />
                     </div>
                   </div>
-                  {(width > 2440 || height > 2440 || depth > 1220) && (
-                    <div className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
-                      Kích thước vượt khổ ván chuẩn 1220×2440mm — khi bấm thêm vào 3D, phần mềm sẽ hỏi để tự tách không gian phù hợp.
+                  {customOversizeAnalysis?.isOversize && (
+                    <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                      <div className="flex items-start gap-1.5">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                        <div>
+                          <div className="font-semibold text-amber-100">
+                            Vượt khổ ván chuẩn {STANDARD_SHEET_WIDTH_MM}×
+                            {STANDARD_SHEET_LENGTH_MM}mm
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-amber-200/90">
+                            {customOversizeAnalysis.summaryReason} · Gợi ý tách{' '}
+                            <strong className="font-mono text-white">
+                              {customOversizeAnalysis.recommendedSplitCols} cột ×{' '}
+                              {customOversizeAnalysis.recommendedSplitRows} tầng
+                            </strong>
+                            .
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleInsert}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-md bg-amber-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100 ring-1 ring-amber-400/50 transition-colors hover:bg-amber-500/35"
+                      >
+                        <SplitSquareHorizontal className="h-3.5 w-3.5" />
+                        <span>Thêm vào 3D & mở bảng tách không gian ngay</span>
+                      </button>
                     </div>
                   )}
 
@@ -1271,6 +1328,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                   <CarcassJointControls
                     config={builtConfig}
                     onPatchConfig={handlePatchJointConfig}
+                    projectMaterials={projectMaterials}
                   />
                 </section>
               </>
@@ -1390,13 +1448,25 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                       </div>
                       <div>
                         <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                          Kiểu phủ cánh
+                          Kiểu trùm cánh & thoại
                         </label>
                         <select
                           value={doorOverlay}
-                          onChange={(e) =>
-                            setDoorOverlay(e.target.value as DoorOverlayType)
-                          }
+                          onChange={(e) => {
+                            const nextOv = e.target.value as DoorOverlayType;
+                            const mapped = mapDoorOverlayToDrawerMount(nextOv);
+                            setDoorOverlay(nextOv);
+                            setSpaceAttachments((prev) =>
+                              prev.map((a) => ({
+                                ...a,
+                                doorOverlay: nextOv,
+                                drawerFrontStyle:
+                                  a.drawerFrontStyle === 'inner_hidden'
+                                    ? 'inner_hidden'
+                                    : mapped,
+                              })),
+                            );
+                          }}
                           className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-1.5 text-xs"
                         >
                           <option value="full_overlay">Phủ ngoài</option>
@@ -1424,6 +1494,79 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                           )}
                         </select>
                       </div>
+                    </div>
+                  )}
+
+                  {doorMode !== 'none' && doorStyle === 'bevel_45' && (
+                    <div className="space-y-2 rounded-md border border-cyan-500/35 bg-cyan-500/[0.07] p-2.5">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-semibold text-cyan-300">
+                          Khe hở cánh vát 45° (móc tay)
+                        </span>
+                        <span className="font-mono font-bold text-cyan-200">
+                          {bevel45GapMm} mm
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="mb-0.5 block text-[10px] text-slate-400">
+                            Độ rộng khe vát (mm)
+                          </label>
+                          <div className="flex items-center gap-1">
+                            <NumericInput
+                              value={bevel45GapMm}
+                              min={0}
+                              max={45}
+                              step={1}
+                              onChange={setBevel45GapMm}
+                              className="h-7 w-14 rounded border border-white/[0.1] bg-[#10141E] px-1.5 font-mono text-[11px] tabular-nums text-slate-100"
+                            />
+                            {[18, 22, 25].map((gp) => (
+                              <button
+                                key={gp}
+                                type="button"
+                                onClick={() => setBevel45GapMm(gp)}
+                                className={`h-7 flex-1 rounded border font-mono text-[10px] font-semibold ${
+                                  bevel45GapMm === gp
+                                    ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
+                                    : 'border-white/[0.09] bg-[#10141E] text-slate-400 hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                {gp}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <label className="mb-0.5 block text-[10px] text-slate-400">
+                            Vị trí cạnh vát 45°
+                          </label>
+                          <select
+                            value={bevel45Edge}
+                            onChange={(e) =>
+                              setBevel45Edge(e.target.value as Bevel45EdgeMode)
+                            }
+                            className="h-7 w-full rounded border border-white/[0.1] bg-[#10141E] px-1.5 text-[10px] text-slate-100"
+                          >
+                            <option value="auto">Tự động theo loại tủ</option>
+                            <option value="top">Cạnh trên</option>
+                            <option value="bottom">Cạnh dưới</option>
+                            <option value="vertical_open">Cạnh đứng mở cánh</option>
+                            <option value="both_horizontal">Trên & Dưới</option>
+                          </select>
+                        </div>
+                      </div>
+                      <label className="flex cursor-pointer items-center justify-between text-[10px] text-slate-300">
+                        <span>Thanh lót nền khe vát chống lọt sáng</span>
+                        <input
+                          type="checkbox"
+                          checked={bevel45ShadowBacking}
+                          onChange={(e) =>
+                            setBevel45ShadowBacking(e.target.checked)
+                          }
+                          className="h-3.5 w-3.5 rounded border-white/[0.15] text-cyan-500"
+                        />
+                      </label>
                     </div>
                   )}
 

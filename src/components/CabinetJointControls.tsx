@@ -16,6 +16,8 @@ import {
   detectBackMountPreset,
   resolveBackPlane,
   resolveCarcassEnvelope,
+  resolveDoorStopperEffectiveSetback,
+  resolveDoorStopperSides,
 } from '../engine/parametric';
 import {
   BackEdgeConfig,
@@ -27,7 +29,12 @@ import {
   CustomFunctionalPanel,
   CustomPanelKind,
   DoorStopperConfig,
+  DoorStopperJoineryMode,
+  DoorStopperMaterialMode,
+  DoorStopperOrientation,
   DoorStopperPlacement,
+  DoorStopperScope,
+  DoorStopperSidesMask,
   HorizontalJointType,
   NotchCornerRelief,
   PanelNotchConfig,
@@ -111,13 +118,34 @@ const DOOR_STOPPER_PLACEMENTS: {value: DoorStopperPlacement; label: string}[] = 
   {value: 'top_bottom', label: 'Trên & Dưới'},
   {value: 'center_vertical', label: 'Đố giữa'},
   {value: 'sides', label: '2 bên hồi'},
+  {value: 'perimeter_4', label: 'Khung 4 cạnh'},
+  {value: 'custom', label: 'Tùy chọn thanh'},
 ];
 
-const DEFAULT_DOOR_STOPPER: DoorStopperConfig = {
+const DOOR_STOPPER_SIDE_LABELS: {key: keyof DoorStopperSidesMask; label: string}[] = [
+  {key: 'top', label: 'Nóc trên'},
+  {key: 'bottom', label: 'Đáy dưới'},
+  {key: 'left', label: 'Hồi trái'},
+  {key: 'right', label: 'Hồi phải'},
+  {key: 'centerVertical', label: 'Đố giữa'},
+];
+
+export const DEFAULT_DOOR_STOPPER: DoorStopperConfig = {
   enabled: false,
   placement: 'top_bottom',
+  orientation: 'flat',
   widthMm: 40,
+  thicknessMm: 0,
+  autoSetbackByDoor: true,
   setbackMm: 19,
+  bumperThicknessMm: 2,
+  hingeClearanceMm: 0,
+  scope: 'all_bays',
+  targetBayIndices: [],
+  applyToMergedZones: false,
+  materialMode: 'carcass',
+  edgeBandingFront: true,
+  joineryMode: 'screw',
 };
 
 const DEFAULT_NOTCH_CONFIG: PanelNotchConfig = {
@@ -130,11 +158,13 @@ const DEFAULT_NOTCH_CONFIG: PanelNotchConfig = {
 interface CarcassJointControlsProps {
   config: CabinetConfig;
   onPatchConfig: (patch: Partial<CabinetConfig>) => void;
+  projectMaterials?: ProjectMaterial[];
 }
 
 export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
   config,
   onPatchConfig,
+  projectMaterials = [],
 }) => {
   const topJoint: HorizontalJointType = config.topJoint ?? 'inset';
   const bottomJoint: HorizontalJointType = config.bottomJoint ?? 'inset';
@@ -210,19 +240,6 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
     onPatchConfig({
       scribeFillers: {
         ...scribe,
-        ...partial,
-      },
-    });
-  };
-
-  const doorStopper: DoorStopperConfig = {
-    ...DEFAULT_DOOR_STOPPER,
-    ...(config.doorStopper ?? {}),
-  };
-  const patchDoorStopper = (partial: Partial<DoorStopperConfig>) => {
-    onPatchConfig({
-      doorStopper: {
-        ...doorStopper,
         ...partial,
       },
     });
@@ -1115,79 +1132,13 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
         )}
       </div>
 
-      {/* 5. Chi tiết chặn cánh (Door Stopper Strips) */}
-      <div className="space-y-2.5 border-t border-white/[0.09] pt-3.5">
-        <label className="flex cursor-pointer items-center justify-between">
-          <div>
-            <h4 className="text-xs font-semibold text-slate-100">
-              Chi tiết chặn cánh (Thanh hãm cánh lọt / chống đập)
-            </h4>
-            <p className="text-[10px] text-slate-400">
-              Tự sinh thanh gỗ chặn cánh bên trong thùng và đồng bộ Nesting/CNC
-            </p>
-          </div>
-          <input
-            type="checkbox"
-            checked={doorStopper.enabled}
-            onChange={(e) => patchDoorStopper({enabled: e.target.checked})}
-            className="h-4 w-4 rounded border-white/[0.14] text-blue-400"
-          />
-        </label>
-
-        {doorStopper.enabled && (
-          <div className="rounded-md border border-white/[0.09] bg-[#10141E] p-2.5 space-y-2.5">
-            <div>
-              <span className="mb-1 block text-[10px] font-medium text-slate-400">
-                Vị trí lắp thanh chặn cánh
-              </span>
-              <div className="grid grid-cols-3 gap-1">
-                {DOOR_STOPPER_PLACEMENTS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => patchDoorStopper({placement: opt.value})}
-                    className={`rounded border px-1.5 py-1 text-[10px] font-medium transition-colors ${
-                      doorStopper.placement === opt.value
-                        ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[10px] font-medium text-slate-400">
-                  Bản rộng thanh chặn (mm)
-                </label>
-                <NumericInput
-                  value={doorStopper.widthMm}
-                  min={20}
-                  max={100}
-                  step={2}
-                  onChange={(v) => patchDoorStopper({widthMm: v})}
-                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[10px] font-medium text-slate-400">
-                  Lùi từ mép trước (mm)
-                </label>
-                <NumericInput
-                  value={doorStopper.setbackMm}
-                  min={0}
-                  max={45}
-                  step={1}
-                  onChange={(v) => patchDoorStopper({setbackMm: v})}
-                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
-                />
-              </div>
-            </div>
-          </div>
-        )}
+      {/* 5. Chi tiết chặn cánh chuyên sâu (Deep Door Stopper Strips) */}
+      <div className="border-t border-white/[0.09] pt-3.5">
+        <DoorStopperControls
+          config={config}
+          onPatchConfig={onPatchConfig}
+          projectMaterials={projectMaterials}
+        />
       </div>
 
       {/* 6. Khấu ván giao nhau & Khử góc dao CNC (Dogbone / T-Bone) */}
@@ -1949,6 +1900,426 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface DoorStopperControlsProps {
+  config: CabinetConfig;
+  onPatchConfig: (patch: Partial<CabinetConfig>) => void;
+  projectMaterials?: ProjectMaterial[];
+}
+
+export const DoorStopperControls: React.FC<DoorStopperControlsProps> = ({
+  config,
+  onPatchConfig,
+  projectMaterials = [],
+}) => {
+  const doorStopper: DoorStopperConfig = {
+    ...DEFAULT_DOOR_STOPPER,
+    ...(config.doorStopper ?? {}),
+  };
+  const patchDoorStopper = (partial: Partial<DoorStopperConfig>) => {
+    onPatchConfig({
+      doorStopper: {
+        ...doorStopper,
+        ...partial,
+      },
+    });
+  };
+
+  const activeSides = resolveDoorStopperSides(doorStopper);
+  const effSetback = resolveDoorStopperEffectiveSetback(
+    doorStopper,
+    config.boardThickness,
+  );
+  const colList = config.columns ?? [];
+  const activeBayCount = Math.max(1, colList.length);
+  const activeScope: DoorStopperScope = doorStopper.scope ?? 'all_bays';
+  const selectedBays = doorStopper.targetBayIndices ?? [];
+
+  const handleToggleSide = (sideKey: keyof DoorStopperSidesMask) => {
+    const nextSides: DoorStopperSidesMask = {
+      ...activeSides,
+      [sideKey]: !activeSides[sideKey],
+    };
+    patchDoorStopper({
+      placement: 'custom',
+      customSides: nextSides,
+    });
+  };
+
+  const handleSelectPreset = (p: DoorStopperPlacement) => {
+    if (p === 'custom') {
+      patchDoorStopper({
+        placement: 'custom',
+        customSides: {...activeSides},
+      });
+      return;
+    }
+    const mask = resolveDoorStopperSides({...doorStopper, placement: p});
+    patchDoorStopper({
+      placement: p,
+      customSides: mask,
+    });
+  };
+
+  const handleToggleTargetBay = (bayIdx: number) => {
+    const next = selectedBays.includes(bayIdx)
+      ? selectedBays.filter((i) => i !== bayIdx)
+      : [...selectedBays, bayIdx].sort((a, b) => a - b);
+    patchDoorStopper({targetBayIndices: next});
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <label className="flex cursor-pointer items-center justify-between gap-2">
+        <div>
+          <h4 className="text-xs font-semibold text-slate-100">
+            Thanh chặn cánh chuyên sâu (Chặn cánh lọt / Chống đập)
+          </h4>
+          <p className="text-[10px] text-slate-400">
+            Tùy biến từng thanh, hướng lắp, đệm giảm chấn, tránh bản lề & đồng bộ CNC/Nesting
+          </p>
+        </div>
+        <input
+          type="checkbox"
+          checked={doorStopper.enabled}
+          onChange={(e) => patchDoorStopper({enabled: e.target.checked})}
+          className="h-4 w-4 shrink-0 rounded border-white/[0.14] text-blue-400"
+        />
+      </label>
+
+      {doorStopper.enabled && (
+        <div className="space-y-3 rounded-md border border-white/[0.09] bg-[#10141E] p-2.5">
+          {/* 1. Preset + Individual 5-bar toggle */}
+          <div className="space-y-1.5">
+            <span className="block text-[10px] font-semibold text-slate-300">
+              1. Kiểu bố trí & Chọn từng thanh chặn
+            </span>
+            <div className="grid grid-cols-4 gap-1">
+              {DOOR_STOPPER_PLACEMENTS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => handleSelectPreset(opt.value)}
+                  className={`rounded border px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                    doorStopper.placement === opt.value
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-5 gap-1 pt-0.5">
+              {DOOR_STOPPER_SIDE_LABELS.map((s) => {
+                const checked = activeSides[s.key];
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    onClick={() => handleToggleSide(s.key)}
+                    className={`rounded border px-1 py-1 text-[9px] font-semibold transition-colors ${
+                      checked
+                        ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-200'
+                        : 'border-white/[0.08] bg-[#151924] text-slate-400 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {checked ? '✓ ' : ''}
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Orientation & Auto Setback */}
+          <div className="space-y-2 border-t border-white/[0.07] pt-2">
+            <span className="block text-[10px] font-semibold text-slate-300">
+              2. Tiết diện, hướng lắp & độ lùi chặn cánh
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  {
+                    value: 'flat',
+                    label: 'Bản đứng song song cánh',
+                    desc: 'Chặn bề mặt rộng, thẩm mỹ cao',
+                  },
+                  {
+                    value: 'edge',
+                    label: 'Thanh gờ áp hồi / nóc',
+                    desc: 'Nẹp gờ nằm ngang, bắt vít trực tiếp',
+                  },
+                ] as {
+                  value: DoorStopperOrientation;
+                  label: string;
+                  desc: string;
+                }[]
+              ).map((o) => {
+                const active = (doorStopper.orientation ?? 'flat') === o.value;
+                return (
+                  <button
+                    key={o.value}
+                    type="button"
+                    onClick={() => patchDoorStopper({orientation: o.value})}
+                    className={`rounded border px-2 py-1.5 text-left transition-colors ${
+                      active
+                        ? 'border-blue-500 bg-blue-500/15 text-blue-200'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-400 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <div className="text-[10px] font-semibold">{o.label}</div>
+                    <div className="text-[9px] opacity-75">{o.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.08] bg-[#151924] px-2 py-1.5">
+              <span className="text-[10px] font-medium text-slate-200">
+                Tự động tính độ lùi theo dày cánh ({config.boardThickness}mm) + đệm giảm chấn
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(doorStopper.autoSetbackByDoor)}
+                onChange={(e) =>
+                  patchDoorStopper({autoSetbackByDoor: e.target.checked})
+                }
+                className="h-3.5 w-3.5 rounded border-white/[0.15] text-blue-500"
+              />
+            </label>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <div>
+                <label className="mb-0.5 block text-[9px] text-slate-400">
+                  Bản rộng thanh (mm)
+                </label>
+                <NumericInput
+                  value={doorStopper.widthMm}
+                  min={15}
+                  max={120}
+                  step={2}
+                  onChange={(v) => patchDoorStopper({widthMm: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-[11px] tabular-nums text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="mb-0.5 block text-[9px] text-slate-400">
+                  Dày ván (0=T)
+                </label>
+                <NumericInput
+                  value={doorStopper.thicknessMm ?? 0}
+                  min={0}
+                  max={36}
+                  step={1}
+                  onChange={(v) => patchDoorStopper({thicknessMm: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-[11px] tabular-nums text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="mb-0.5 block text-[9px] text-slate-400">
+                  Đệm silicon (mm)
+                </label>
+                <NumericInput
+                  value={doorStopper.bumperThicknessMm ?? 2}
+                  min={0}
+                  max={5}
+                  step={0.5}
+                  onChange={(v) => patchDoorStopper({bumperThicknessMm: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-[11px] tabular-nums text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <div>
+                <label className="mb-0.5 block text-[9px] text-slate-400">
+                  Lùi thủ công từ mép trước (mm)
+                </label>
+                <NumericInput
+                  value={doorStopper.setbackMm}
+                  min={0}
+                  max={60}
+                  step={1}
+                  disabled={Boolean(doorStopper.autoSetbackByDoor)}
+                  onChange={(v) => patchDoorStopper({setbackMm: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-[11px] tabular-nums text-slate-100 disabled:opacity-45"
+                />
+              </div>
+              <div>
+                <label className="mb-0.5 block text-[9px] text-slate-400">
+                  Thụt đầu tránh bản lề (mm)
+                </label>
+                <NumericInput
+                  value={doorStopper.hingeClearanceMm ?? 0}
+                  min={0}
+                  max={140}
+                  step={5}
+                  onChange={(v) => patchDoorStopper({hingeClearanceMm: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-[11px] tabular-nums text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="rounded bg-blue-500/10 px-2 py-1 font-mono text-[10px] text-blue-300">
+              Lùi thực tế mặt chặn: <strong>{effSetback} mm</strong>
+              {doorStopper.autoSetbackByDoor
+                ? ` (Cánh ${config.boardThickness}mm + Đệm ${doorStopper.bumperThicknessMm ?? 2}mm)`
+                : ''}
+              {(doorStopper.hingeClearanceMm ?? 0) > 0
+                ? ` · Tránh bản lề ${doorStopper.hingeClearanceMm}mm`
+                : ''}
+            </div>
+          </div>
+
+          {/* 3. Scope, Material, Edge Banding & Joinery */}
+          <div className="space-y-2 border-t border-white/[0.07] pt-2">
+            <span className="block text-[10px] font-semibold text-slate-300">
+              3. Phạm vi khoang, vật liệu & liên kết thanh chặn
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              <div>
+                <label className="mb-0.5 block text-[9px] text-slate-400">
+                  Phạm vi áp dụng
+                </label>
+                <select
+                  value={activeScope}
+                  onChange={(e) =>
+                    patchDoorStopper({
+                      scope: e.target.value as DoorStopperScope,
+                      targetBayIndices:
+                        e.target.value === 'selected_bays' &&
+                        selectedBays.length === 0
+                          ? [0]
+                          : selectedBays,
+                    })
+                  }
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 text-[10px] text-slate-100"
+                >
+                  <option value="all_bays">Tất cả khoang tủ</option>
+                  <option value="doors_only">Chỉ khoang có cánh</option>
+                  <option value="inset_only">Chỉ khoang cánh lọt lòng</option>
+                  <option value="selected_bays">Chọn từng khoang cụ thể</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-0.5 block text-[9px] text-slate-400">
+                  Liên kết thanh chặn
+                </label>
+                <select
+                  value={doorStopper.joineryMode ?? 'screw'}
+                  onChange={(e) =>
+                    patchDoorStopper({
+                      joineryMode: e.target.value as DoorStopperJoineryMode,
+                    })
+                  }
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 text-[10px] text-slate-100"
+                >
+                  <option value="screw">Vít giấu / Vít gỗ từ ngoài</option>
+                  <option value="dowel">Chốt gỗ định vị Ø8</option>
+                  <option value="cam">Cam liên kết Ø15</option>
+                  <option value="glue_only">Keo ép / Bắn đinh ghim</option>
+                </select>
+              </div>
+            </div>
+
+            {activeScope === 'selected_bays' && (
+              <div className="flex flex-wrap items-center gap-1">
+                {Array.from({length: activeBayCount}).map((_, bIdx) => {
+                  const picked = selectedBays.includes(bIdx);
+                  return (
+                    <button
+                      key={bIdx}
+                      type="button"
+                      onClick={() => handleToggleTargetBay(bIdx)}
+                      className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                        picked
+                          ? 'border-blue-500 bg-blue-600 text-white'
+                          : 'border-white/[0.1] bg-[#151924] text-slate-400'
+                      }`}
+                    >
+                      Khoang {bIdx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <div>
+                <label className="mb-0.5 block text-[9px] text-slate-400">
+                  Vật liệu thanh chặn
+                </label>
+                <select
+                  value={doorStopper.materialMode ?? 'carcass'}
+                  onChange={(e) =>
+                    patchDoorStopper({
+                      materialMode: e.target
+                        .value as DoorStopperMaterialMode,
+                    })
+                  }
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 text-[10px] text-slate-100"
+                >
+                  <option value="carcass">Đồng bộ ván thùng</option>
+                  <option value="front">Đồng bộ màu cánh</option>
+                  {projectMaterials.length > 0 && (
+                    <option value="custom">Chọn mã ván riêng...</option>
+                  )}
+                </select>
+              </div>
+              {(doorStopper.materialMode ?? 'carcass') === 'custom' &&
+                projectMaterials.length > 0 && (
+                  <div>
+                    <label className="mb-0.5 block text-[9px] text-slate-400">
+                      Mã ván thanh chặn
+                    </label>
+                    <select
+                      value={doorStopper.materialId ?? projectMaterials[0]?.id ?? ''}
+                      onChange={(e) =>
+                        patchDoorStopper({materialId: e.target.value})
+                      }
+                      className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 text-[10px] text-slate-100"
+                    >
+                      {projectMaterials.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.shortLabel} ({m.thickness}mm)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+            </div>
+
+            <div className="flex flex-col gap-1.5 pt-0.5">
+              <label className="flex cursor-pointer items-center justify-between text-[10px] text-slate-300">
+                <span>Dán chỉ mặt cạnh nhìn thấy của thanh chặn</span>
+                <input
+                  type="checkbox"
+                  checked={doorStopper.edgeBandingFront !== false}
+                  onChange={(e) =>
+                    patchDoorStopper({edgeBandingFront: e.target.checked})
+                  }
+                  className="h-3.5 w-3.5 rounded border-white/[0.15] text-blue-500"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between text-[10px] text-slate-300">
+                <span>Tự sinh thanh chặn cho cả ô chia / vùng cánh gộp</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(doorStopper.applyToMergedZones)}
+                  onChange={(e) =>
+                    patchDoorStopper({applyToMergedZones: e.target.checked})
+                  }
+                  className="h-3.5 w-3.5 rounded border-white/[0.15] text-blue-500"
+                />
+              </label>
+            </div>
+          </div>
         </div>
       )}
     </div>

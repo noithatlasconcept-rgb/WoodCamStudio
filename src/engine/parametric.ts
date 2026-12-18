@@ -1,19 +1,35 @@
-import {createDefaultColumn, DEFAULT_PROJECT_MATERIALS} from '../config/presets';
+import {
+  createDefaultColumn,
+  DEFAULT_PROJECT_MATERIALS,
+  mergeDrawerBoxConfig,
+} from '../config/presets';
 import {
   AutoEdgeRuleId,
   BackEdgeConfig,
   BackMountPreset,
   BaseFrameConfig,
+  Bevel45EdgeMode,
   CabinetColumnConfig,
   CabinetConfig,
   CabinetModule,
   CompartmentSpaceAttachment,
   DoorFaceStyle,
   DoorOverlayType,
+  DoorStopperConfig,
+  DoorStopperSidesMask,
+  DoorSwingType,
+  DrawerBottomWallMeta,
+  DrawerBoxConfig,
+  DrawerFrontMountStyle,
+  DrawerSlideType,
+  DrawerSplitMode,
   EdgeBanding,
+  HandleOrientation,
+  HandlePosition,
   HandleStyle,
   ModuleAccessory3D,
   Panel,
+  PanelBevel45Info,
   PanelRole,
   ProjectMaterial,
   RoomConfig,
@@ -36,6 +52,99 @@ export const DEFAULT_BASE_FRAME: BaseFrameConfig = {
   plasticLegDiameter: 38,
   attachToCarcass: true,
 };
+
+export function resolveDoorStopperSides(
+  ds: DoorStopperConfig,
+): DoorStopperSidesMask {
+  if (ds.placement === 'custom' && ds.customSides) {
+    return {
+      top: Boolean(ds.customSides.top),
+      bottom: Boolean(ds.customSides.bottom),
+      left: Boolean(ds.customSides.left),
+      right: Boolean(ds.customSides.right),
+      centerVertical: Boolean(ds.customSides.centerVertical),
+    };
+  }
+  switch (ds.placement) {
+    case 'top':
+      return {top: true, bottom: false, left: false, right: false, centerVertical: false};
+    case 'bottom':
+      return {top: false, bottom: true, left: false, right: false, centerVertical: false};
+    case 'top_bottom':
+      return {top: true, bottom: true, left: false, right: false, centerVertical: false};
+    case 'center_vertical':
+      return {top: false, bottom: false, left: false, right: false, centerVertical: true};
+    case 'sides':
+      return {top: false, bottom: false, left: true, right: true, centerVertical: false};
+    case 'perimeter_4':
+      return {top: true, bottom: true, left: true, right: true, centerVertical: false};
+    default:
+      return {top: true, bottom: true, left: false, right: false, centerVertical: false};
+  }
+}
+
+export function resolveDoorStopperEffectiveSetback(
+  ds: DoorStopperConfig,
+  boardT: number,
+): number {
+  const bumper = Math.max(0, Math.min(5, ds.bumperThicknessMm ?? 2));
+  if (ds.autoSetbackByDoor) {
+    return round1(boardT + bumper);
+  }
+  const base = Math.max(0, ds.setbackMm ?? boardT + 2);
+  return round1(base + (ds.bumperThicknessMm !== undefined ? bumper : 0));
+}
+
+interface ResolvedBevel45Spec {
+  active: boolean;
+  gapMm: number;
+  extraGap: number;
+  angleDeg: number;
+  mode: 'top' | 'bottom' | 'vertical_open' | 'both_horizontal';
+}
+
+function resolveBevel45Spec(
+  config: CabinetConfig,
+  style: DoorFaceStyle,
+  kind: 'drawer' | DoorSwingType,
+  overrideGapMm?: number,
+  overrideEdge?: Bevel45EdgeMode,
+): ResolvedBevel45Spec {
+  if (style !== 'bevel_45') {
+    return {active: false, gapMm: 0, extraGap: 0, angleDeg: 45, mode: 'top'};
+  }
+  const rawGap = overrideGapMm ?? config.bevel45GapMm ?? 22;
+  const gapMm = Math.max(0, Math.min(45, round1(rawGap)));
+  const extraGap = Math.max(0, round1(gapMm - config.doorGap));
+  const angleDeg = Math.max(30, Math.min(60, config.bevel45AngleDeg ?? 45));
+  const requested: Bevel45EdgeMode = overrideEdge ?? config.bevel45Edge ?? 'auto';
+
+  let mode: ResolvedBevel45Spec['mode'];
+  if (requested === 'auto') {
+    if (kind === 'drawer') {
+      mode = 'top';
+    } else if (
+      kind === 'flip_up' ||
+      config.preset === 'wall_kitchen' ||
+      config.preset === 'wall_flip_up'
+    ) {
+      mode = 'bottom';
+    } else if (
+      config.height >= 1500 ||
+      config.preset === 'wardrobe' ||
+      config.preset === 'closet_3bay' ||
+      config.preset === 'pantry_tall'
+    ) {
+      mode = 'vertical_open';
+    } else {
+      mode = 'top';
+    }
+  } else {
+    mode = requested;
+  }
+
+  return {active: true, gapMm, extraGap, angleDeg, mode};
+}
 
 export interface CarcassEnvelope {
   W: number;
@@ -277,6 +386,133 @@ function makeEdgeBanding(
   return {top, bottom, left, right};
 }
 
+export function mapDoorOverlayToDrawerMount(
+  overlay: DoorOverlayType,
+): DrawerFrontMountStyle {
+  if (overlay === 'half_overlay') return 'half_overlay';
+  if (overlay === 'inset') return 'inset';
+  return 'overlay';
+}
+
+export function mapDrawerMountToDoorOverlay(
+  mount: DrawerFrontMountStyle,
+): DoorOverlayType | 'inner_hidden' {
+  if (mount === 'inner_hidden') return 'inner_hidden';
+  if (mount === 'half_overlay') return 'half_overlay';
+  if (mount === 'inset') return 'inset';
+  return 'full_overlay';
+}
+
+function resolveFrontPlaneZ(
+  overlay: DoorOverlayType | 'inner_hidden',
+  D: number,
+  T: number,
+): number {
+  if (overlay === 'inner_hidden') return round1(D / 2 - T - 22 - T / 2);
+  if (overlay === 'inset') return round1(D / 2 - T / 2 - 1);
+  return round1(D / 2 + 2 + T / 2);
+}
+
+function computeColumnSpanX(
+  bayIdx: number,
+  bayCount: number,
+  leftWallX: number,
+  rightWallX: number,
+  carcassXMin: number,
+  carcassXMax: number,
+  leftWallT: number,
+  rightWallT: number,
+  T: number,
+  overlay: DoorOverlayType | 'inner_hidden',
+  doorGap: number,
+  doorLeftCover: number,
+  doorRightCover: number,
+): {leftX: number; rightX: number; width: number; centerX: number} {
+  let leftX: number;
+  let rightX: number;
+  if (overlay === 'inset' || overlay === 'inner_hidden') {
+    leftX = leftWallX + doorGap;
+    rightX = rightWallX - doorGap;
+  } else {
+    const isHalf = overlay === 'half_overlay';
+    const baseLeftX =
+      bayIdx === 0
+        ? isHalf
+          ? carcassXMin + leftWallT / 2 + doorGap / 2
+          : carcassXMin + doorGap / 2
+        : leftWallX - T / 2 + doorGap / 2;
+    const baseRightX =
+      bayIdx === bayCount - 1
+        ? isHalf
+          ? carcassXMax - rightWallT / 2 - doorGap / 2
+          : carcassXMax - doorGap / 2
+        : rightWallX + T / 2 - doorGap / 2;
+
+    leftX =
+      bayIdx === 0 && doorLeftCover > 0
+        ? Math.max(baseLeftX, carcassXMin + doorLeftCover + doorGap)
+        : baseLeftX;
+    rightX =
+      bayIdx === bayCount - 1 && doorRightCover > 0
+        ? Math.min(baseRightX, carcassXMax - doorRightCover - doorGap)
+        : baseRightX;
+  }
+  const width = Math.max(60, round1(rightX - leftX));
+  return {
+    leftX: round1(leftX),
+    rightX: round1(leftX + width),
+    width,
+    centerX: round1(leftX + width / 2),
+  };
+}
+
+function computeColumnSpanY(
+  zoneBotY: number,
+  zoneTopY: number,
+  touchesCarcassBottom: boolean,
+  touchesCarcassTop: boolean,
+  bottomWallT: number,
+  topWallT: number,
+  T: number,
+  overlay: DoorOverlayType | 'inner_hidden',
+  doorGap: number,
+  doorTopCover: number,
+): {botY: number; topY: number; height: number; centerY: number} {
+  let botY: number;
+  let topY: number;
+  if (overlay === 'inset' || overlay === 'inner_hidden') {
+    botY = touchesCarcassBottom
+      ? zoneBotY + bottomWallT + doorGap
+      : zoneBotY + T / 2 + doorGap;
+    topY = touchesCarcassTop
+      ? zoneTopY - topWallT - doorGap
+      : zoneTopY - T / 2 - doorGap;
+  } else {
+    const isHalf = overlay === 'half_overlay';
+    botY = touchesCarcassBottom
+      ? isHalf
+        ? zoneBotY + bottomWallT / 2 + doorGap / 2
+        : zoneBotY + doorGap / 2
+      : zoneBotY + doorGap / 2;
+    const baseTopY = touchesCarcassTop
+      ? isHalf
+        ? zoneTopY - topWallT / 2 - doorGap / 2
+        : zoneTopY - doorGap / 2
+      : zoneTopY - doorGap / 2;
+    topY =
+      touchesCarcassTop && doorTopCover > 0
+        ? Math.min(baseTopY, zoneTopY - doorTopCover - doorGap)
+        : baseTopY;
+  }
+  const height = Math.max(60, round1(topY - botY));
+  return {
+    botY: round1(botY),
+    topY: round1(botY + height),
+    height,
+    centerY: round1(botY + height / 2),
+  };
+}
+
 export function resolveModuleColumns(
   config: CabinetConfig,
 ): CabinetColumnConfig[] {
@@ -288,6 +524,8 @@ export function resolveModuleColumns(
       label: 'Khoang chính',
       shelfCount: config.shelfCount,
       drawerCount: config.drawerCount,
+      drawerCols: config.drawerCols ?? 1,
+      drawerSplitMode: config.drawerSplitMode ?? 'separate_boxes',
       drawersPosition: config.preset === 'base_kitchen' ? 'top' : 'bottom',
       doorMode: config.doorSwing,
     }),
@@ -347,6 +585,8 @@ export function resolveAutoEdgeBanding(
       return makeEdgeBanding(bodyEb, bodyEb, bodyEb, bodyEb);
     case 'door_stopper':
       return makeEdgeBanding(bodyEb, bodyEb, 0, 0);
+    case 'drawer_spacer':
+      return makeEdgeBanding(0, 0, 0, bodyEb);
     case 'drawer_side':
     case 'drawer_inner_front':
     case 'drawer_back':
@@ -427,7 +667,13 @@ interface BuildPanelArgs {
   leftBoundaryLocalId?: string;
   rightBoundaryLocalId?: string;
   doorStyleOverride?: DoorFaceStyle;
+  bevel45Info?: PanelBevel45Info;
   handleStyleOverride?: HandleStyle;
+  handlePositionOverride?: HandlePosition;
+  handleOrientationOverride?: HandleOrientation;
+  handleEdgeOffsetOverride?: number;
+  drawerBottomMeta?: DrawerBottomWallMeta;
+  edgeBandingOverride?: EdgeBanding;
 }
 
 interface ComputedBayLayout {
@@ -659,6 +905,7 @@ export function generateModulePanels(
     const manualOverride = mod.manualEdgeOverrides?.[args.localId];
     const edgeBanding =
       manualOverride ??
+      args.edgeBandingOverride ??
       resolveAutoEdgeBanding(
         args.role,
         config.edgeBandingThickness,
@@ -804,13 +1051,434 @@ export function generateModulePanels(
       leftBoundaryLocalId: args.leftBoundaryLocalId,
       rightBoundaryLocalId: args.rightBoundaryLocalId,
       doorStyle: args.isFront ? (args.doorStyleOverride ?? doorStyle) : undefined,
+      bevel45Info: args.isFront ? args.bevel45Info : undefined,
       handleStyle: args.isFront
         ? (args.handleStyleOverride ?? handleStyle)
         : undefined,
+      handlePosition: args.isFront
+        ? (args.handlePositionOverride ?? config.handlePosition ?? 'auto')
+        : undefined,
+      handleOrientation: args.isFront
+        ? (args.handleOrientationOverride ?? config.handleOrientation ?? 'auto')
+        : undefined,
+      handleEdgeOffsetMm: args.isFront
+        ? (args.handleEdgeOffsetOverride ?? config.handleEdgeOffsetMm ?? 32)
+        : undefined,
+      drawerBottomMeta: args.drawerBottomMeta,
       customContour,
       customContourLabel: contourOverride?.presetLabel,
       axisMap: finalAxisMap,
       animation: finalAnimation,
+    });
+  };
+
+  // Shared helper: emit drawer box (4 walls + configurable bottom mount like cabinet back)
+  // and optional hinge-clearance side spacer strips (bạ gia giảm 2 bên chống vướng bản lề)
+  const resolveEffectiveSpacerDims = (
+    drwCfg: DrawerBoxConfig,
+    availBayW: number,
+  ) => {
+    const active =
+      drwCfg.spacerEnabled || drwCfg.boxKind === 'internal_hinge_spacer';
+    if (!active) {
+      return {
+        active: false,
+        leftW: 0,
+        rightW: 0,
+        leftLayers: 0,
+        rightLayers: 0,
+        layerT: T,
+      };
+    }
+    const rawSide = Math.max(
+      12,
+      Math.min(80, Math.round(drwCfg.spacerThicknessMm || 36)),
+    );
+    const layerCountPerSide =
+      drwCfg.spacerSplitLayers && rawSide > T
+        ? Math.max(1, Math.round(rawSide / T))
+        : 1;
+    const layerT =
+      drwCfg.spacerSplitLayers && rawSide > T ? T : rawSide;
+    const nominalSideW = round1(layerCountPerSide * layerT);
+    const wantLeft = drwCfg.spacerSides !== 'right';
+    const wantRight = drwCfg.spacerSides !== 'left';
+    const maxAllowedTotal = Math.max(0, availBayW - 110);
+    const rawTotal = (wantLeft ? nominalSideW : 0) + (wantRight ? nominalSideW : 0);
+    if (rawTotal <= 0 || maxAllowedTotal < 12) {
+      return {
+        active: false,
+        leftW: 0,
+        rightW: 0,
+        leftLayers: 0,
+        rightLayers: 0,
+        layerT: T,
+      };
+    }
+    const scale = rawTotal > maxAllowedTotal ? maxAllowedTotal / rawTotal : 1;
+    const effLayerT = scale < 1 ? Math.max(10, round1(layerT * scale)) : layerT;
+    const effSideW = round1(layerCountPerSide * effLayerT);
+    return {
+      active: true,
+      leftW: wantLeft ? effSideW : 0,
+      rightW: wantRight ? effSideW : 0,
+      leftLayers: wantLeft ? layerCountPerSide : 0,
+      rightLayers: wantRight ? layerCountPerSide : 0,
+      layerT: effLayerT,
+    };
+  };
+
+  const emitHingeClearanceSpacers = (opts: {
+    idPrefix: string;
+    codePrefix: string;
+    labelPrefix: string;
+    bayIdx?: number;
+    bayLeftX: number;
+    bayRightX: number;
+    botY: number;
+    topY: number;
+    backZ: number;
+    frontZ: number;
+    spacer: ReturnType<typeof resolveEffectiveSpacerDims>;
+    fallbackLeftBoundaryId?: string;
+    fallbackRightBoundaryId?: string;
+  }) => {
+    let innerLeftBoundaryId = opts.fallbackLeftBoundaryId;
+    let innerRightBoundaryId = opts.fallbackRightBoundaryId;
+    if (!opts.spacer.active) {
+      return {innerLeftBoundaryId, innerRightBoundaryId};
+    }
+    const spH = Math.max(60, round1(opts.topY - opts.botY));
+    const spCenterY = round1(opts.botY + spH / 2);
+    const spD = Math.max(120, round1(opts.frontZ - opts.backZ));
+    const spCenterZ = round1(opts.backZ + spD / 2);
+
+    for (let li = 0; li < opts.spacer.leftLayers; li++) {
+      const layerId = `${opts.idPrefix}_spacer_l_${li + 1}`;
+      const cx = round1(opts.bayLeftX + li * opts.spacer.layerT + opts.spacer.layerT / 2);
+      pushPanel({
+        localId: layerId,
+        codeSuffix: `${opts.codePrefix}BGT${li + 1}`,
+        name: `${opts.labelPrefix}Bạ gia giảm kéo (Trái${opts.spacer.leftLayers > 1 ? ` #${li + 1}` : ''})`,
+        role: 'drawer_spacer',
+        defaultMat: carcassMat,
+        thicknessOverride: opts.spacer.layerT,
+        isFront: false,
+        bayIndex: opts.bayIdx,
+        localPosition: {x: cx, y: spCenterY, z: spCenterZ},
+        size3D: {x: opts.spacer.layerT, y: spH, z: spD},
+        axisMap: {
+          origin: {x: cx, y: spCenterY, z: spCenterZ},
+          uAxis: {x: 0, y: 1, z: 0},
+          vAxis: {x: 0, y: 0, z: 1},
+          nAxis: {x: 1, y: 0, z: 0},
+        },
+      });
+      innerLeftBoundaryId = layerId;
+    }
+
+    for (let ri = 0; ri < opts.spacer.rightLayers; ri++) {
+      const layerId = `${opts.idPrefix}_spacer_r_${ri + 1}`;
+      const cx = round1(opts.bayRightX - ri * opts.spacer.layerT - opts.spacer.layerT / 2);
+      pushPanel({
+        localId: layerId,
+        codeSuffix: `${opts.codePrefix}BGP${ri + 1}`,
+        name: `${opts.labelPrefix}Bạ gia giảm kéo (Phải${opts.spacer.rightLayers > 1 ? ` #${ri + 1}` : ''})`,
+        role: 'drawer_spacer',
+        defaultMat: carcassMat,
+        thicknessOverride: opts.spacer.layerT,
+        isFront: false,
+        bayIndex: opts.bayIdx,
+        localPosition: {x: cx, y: spCenterY, z: spCenterZ},
+        size3D: {x: opts.spacer.layerT, y: spH, z: spD},
+        axisMap: {
+          origin: {x: cx, y: spCenterY, z: spCenterZ},
+          uAxis: {x: 0, y: 1, z: 0},
+          vAxis: {x: 0, y: 0, z: 1},
+          nAxis: {x: -1, y: 0, z: 0},
+        },
+      });
+      innerRightBoundaryId = layerId;
+    }
+
+    return {innerLeftBoundaryId, innerRightBoundaryId};
+  };
+
+  const emitConfiguredDrawerBox = (opts: {
+    boxIdPrefix: string;
+    codePrefix: string;
+    namePrefix: string;
+    dNum: number;
+    subLabel: string;
+    bayIdx?: number;
+    leftBoundaryLocalId?: string;
+    rightBoundaryLocalId?: string;
+    subLeftX: number;
+    subRightX: number;
+    boxCenterY: number;
+    boxCenterZ: number;
+    boxH: number;
+    boxDepth: number;
+    slideType: DrawerSlideType;
+    drwCfg: DrawerBoxConfig;
+    anim: Panel['animation'];
+  }) => {
+    const {drwCfg, boxH, boxDepth, boxCenterY, boxCenterZ, slideType, anim} = opts;
+    const wallT =
+      drwCfg.wallThicknessMm > 0
+        ? Math.max(9, Math.min(25, drwCfg.wallThicknessMm))
+        : T;
+    const bottomT =
+      drwCfg.bottomThicknessMm > 0
+        ? Math.max(3, Math.min(25, drwCfg.bottomThicknessMm))
+        : Tb;
+    const sideClear =
+      drwCfg.sideClearanceMm > 0
+        ? Math.max(2, Math.min(30, drwCfg.sideClearanceMm))
+        : slideType === 'side_mount'
+          ? 13
+          : 5;
+
+    const subW = Math.max(70, opts.subRightX - opts.subLeftX);
+    const subCenterX = (opts.subLeftX + opts.subRightX) / 2;
+    const boxOuterW = Math.max(60, subW - 2 * sideClear);
+    const boxInnerW = Math.max(32, boxOuterW - 2 * wallT);
+
+    const edges = drwCfg.bottomEdges ?? {
+      left: 'groove',
+      right: 'groove',
+      front: 'groove',
+      back: 'groove',
+    };
+    const grooveD = Math.max(
+      2,
+      Math.min(Math.max(2, wallT - 3), drwCfg.bottomGrooveDepthMm ?? 6),
+    );
+    const rabbetD = Math.max(
+      2,
+      Math.min(Math.max(2, wallT - 2), drwCfg.bottomRabbetDepthMm ?? 8),
+    );
+    const hasAnyOverlay =
+      edges.left === 'overlay' ||
+      edges.right === 'overlay' ||
+      edges.front === 'overlay' ||
+      edges.back === 'overlay';
+    const hasAnyRabbet =
+      edges.left === 'rabbet' ||
+      edges.right === 'rabbet' ||
+      edges.front === 'rabbet' ||
+      edges.back === 'rabbet';
+
+    const effInsetMm =
+      hasAnyOverlay || hasAnyRabbet
+        ? 0
+        : Math.max(
+            0,
+            Math.min(
+              Math.max(0, boxH - bottomT - 12),
+              drwCfg.bottomInsetMm ?? (slideType === 'undermount' ? 12 : 6),
+            ),
+          );
+
+    const boxBotY = boxCenterY - boxH / 2;
+    const bottomCenterY = round1(boxBotY + effInsetMm + bottomT / 2);
+
+    const wallGeom = (edgeMode: BackEdgeConfig['left']) => {
+      const trimBot = edgeMode === 'overlay' ? bottomT : 0;
+      const h = Math.max(35, round1(boxH - trimBot));
+      const cy = round1(boxBotY + trimBot + h / 2);
+      const meta: DrawerBottomWallMeta = {
+        edgeMode,
+        bottomThicknessMm: bottomT,
+        bottomInsetMm: effInsetMm,
+        grooveDepthMm: grooveD,
+        rabbetDepthMm: rabbetD,
+      };
+      return {h, cy, meta};
+    };
+
+    const leftWG = wallGeom(edges.left);
+    const rightWG = wallGeom(edges.right);
+    const frontWG = wallGeom(edges.front);
+    const backWG = wallGeom(edges.back);
+
+    pushPanel({
+      localId: `${opts.boxIdPrefix}_side_l`,
+      codeSuffix: `${opts.codePrefix}HK${opts.dNum}L`,
+      name: `${opts.namePrefix}Hồi kéo ${opts.subLabel} (Trái)`,
+      role: 'drawer_side',
+      defaultMat: carcassMat,
+      thicknessOverride: wallT,
+      isFront: false,
+      bayIndex: opts.bayIdx,
+      leftBoundaryLocalId: opts.leftBoundaryLocalId,
+      rightBoundaryLocalId: opts.rightBoundaryLocalId,
+      drawerBottomMeta: leftWG.meta,
+      localPosition: {
+        x: subCenterX - boxOuterW / 2 + wallT / 2,
+        y: leftWG.cy,
+        z: boxCenterZ,
+      },
+      size3D: {x: wallT, y: leftWG.h, z: boxDepth},
+      animation: anim,
+      axisMap: {
+        origin: {
+          x: subCenterX - boxOuterW / 2 + wallT / 2,
+          y: leftWG.cy,
+          z: boxCenterZ,
+        },
+        uAxis: {x: 0, y: 0, z: 1},
+        vAxis: {x: 0, y: 1, z: 0},
+        nAxis: {x: 1, y: 0, z: 0},
+      },
+    });
+
+    pushPanel({
+      localId: `${opts.boxIdPrefix}_side_r`,
+      codeSuffix: `${opts.codePrefix}HK${opts.dNum}R`,
+      name: `${opts.namePrefix}Hồi kéo ${opts.subLabel} (Phải)`,
+      role: 'drawer_side',
+      defaultMat: carcassMat,
+      thicknessOverride: wallT,
+      isFront: false,
+      bayIndex: opts.bayIdx,
+      leftBoundaryLocalId: opts.leftBoundaryLocalId,
+      rightBoundaryLocalId: opts.rightBoundaryLocalId,
+      drawerBottomMeta: rightWG.meta,
+      localPosition: {
+        x: subCenterX + boxOuterW / 2 - wallT / 2,
+        y: rightWG.cy,
+        z: boxCenterZ,
+      },
+      size3D: {x: wallT, y: rightWG.h, z: boxDepth},
+      animation: anim,
+      axisMap: {
+        origin: {
+          x: subCenterX + boxOuterW / 2 - wallT / 2,
+          y: rightWG.cy,
+          z: boxCenterZ,
+        },
+        uAxis: {x: 0, y: 0, z: 1},
+        vAxis: {x: 0, y: 1, z: 0},
+        nAxis: {x: -1, y: 0, z: 0},
+      },
+    });
+
+    pushPanel({
+      localId: `${opts.boxIdPrefix}_inner_front`,
+      codeSuffix: `${opts.codePrefix}TK${opts.dNum}T`,
+      name: `${opts.namePrefix}Thành trước hộp kéo ${opts.subLabel}`,
+      role: 'drawer_inner_front',
+      defaultMat: carcassMat,
+      thicknessOverride: wallT,
+      isFront: false,
+      bayIndex: opts.bayIdx,
+      drawerBottomMeta: frontWG.meta,
+      localPosition: {
+        x: subCenterX,
+        y: frontWG.cy,
+        z: boxCenterZ + boxDepth / 2 - wallT / 2,
+      },
+      size3D: {x: boxInnerW, y: frontWG.h, z: wallT},
+      animation: anim,
+      axisMap: {
+        origin: {
+          x: subCenterX,
+          y: frontWG.cy,
+          z: boxCenterZ + boxDepth / 2 - wallT / 2,
+        },
+        uAxis: {x: 1, y: 0, z: 0},
+        vAxis: {x: 0, y: 1, z: 0},
+        nAxis: {x: 0, y: 0, z: -1},
+      },
+    });
+
+    pushPanel({
+      localId: `${opts.boxIdPrefix}_back`,
+      codeSuffix: `${opts.codePrefix}TK${opts.dNum}S`,
+      name: `${opts.namePrefix}Hậu hộp kéo ${opts.subLabel}`,
+      role: 'drawer_back',
+      defaultMat: carcassMat,
+      thicknessOverride: wallT,
+      isFront: false,
+      bayIndex: opts.bayIdx,
+      drawerBottomMeta: backWG.meta,
+      localPosition: {
+        x: subCenterX,
+        y: backWG.cy,
+        z: boxCenterZ - boxDepth / 2 + wallT / 2,
+      },
+      size3D: {x: boxInnerW, y: backWG.h, z: wallT},
+      animation: anim,
+      axisMap: {
+        origin: {
+          x: subCenterX,
+          y: backWG.cy,
+          z: boxCenterZ - boxDepth / 2 + wallT / 2,
+        },
+        uAxis: {x: 1, y: 0, z: 0},
+        vAxis: {x: 0, y: 1, z: 0},
+        nAxis: {x: 0, y: 0, z: 1},
+      },
+    });
+
+    // Exact 4-edge drawer bottom dimensions matching cabinet back logic
+    const outerLeftX = subCenterX - boxOuterW / 2;
+    const outerRightX = subCenterX + boxOuterW / 2;
+    const innerLeftX = outerLeftX + wallT;
+    const innerRightX = outerRightX - wallT;
+    const outerBackZ = boxCenterZ - boxDepth / 2;
+    const outerFrontZ = boxCenterZ + boxDepth / 2;
+    const innerBackZ = outerBackZ + wallT;
+    const innerFrontZ = outerFrontZ - wallT;
+
+    const edgeExtend = (mode: BackEdgeConfig['left']) =>
+      mode === 'groove'
+        ? grooveD
+        : mode === 'rabbet'
+          ? rabbetD
+          : mode === 'overlay'
+            ? wallT
+            : 0;
+
+    const botMinX = innerLeftX - edgeExtend(edges.left);
+    const botMaxX = innerRightX + edgeExtend(edges.right);
+    const botMinZ = innerBackZ - edgeExtend(edges.back);
+    const botMaxZ = innerFrontZ + edgeExtend(edges.front);
+
+    const drwBottomW = Math.max(30, round1(botMaxX - botMinX));
+    const drwBottomD = Math.max(40, round1(botMaxZ - botMinZ));
+    const drwBottomCX = round1((botMinX + botMaxX) / 2);
+    const drwBottomCZ = round1((botMinZ + botMaxZ) / 2);
+    const bottomDefaultMat =
+      bottomT >= T - 1 ? carcassMat : backMat;
+
+    pushPanel({
+      localId: `${opts.boxIdPrefix}_bottom`,
+      codeSuffix: `${opts.codePrefix}DK${opts.dNum}`,
+      name: `${opts.namePrefix}Đáy ngăn kéo ${opts.subLabel}`,
+      role: 'drawer_bottom',
+      defaultMat: bottomDefaultMat,
+      thicknessOverride: bottomT,
+      isFront: false,
+      bayIndex: opts.bayIdx,
+      localPosition: {
+        x: drwBottomCX,
+        y: bottomCenterY,
+        z: drwBottomCZ,
+      },
+      size3D: {x: drwBottomW, y: bottomT, z: drwBottomD},
+      animation: anim,
+      axisMap: {
+        origin: {
+          x: drwBottomCX,
+          y: bottomCenterY,
+          z: drwBottomCZ,
+        },
+        uAxis: {x: 1, y: 0, z: 0},
+        vAxis: {x: 0, y: 0, z: 1},
+        nAxis: {x: 0, y: 1, z: 0},
+      },
     });
   };
 
@@ -1291,10 +1959,6 @@ export function generateModulePanels(
       bayCenterX,
       leftBoundaryLocalId,
       rightBoundaryLocalId,
-      doorSpanLeftX,
-      doorSpanRightX,
-      doorSpanW,
-      doorSpanCenterX,
     } = bay;
 
     const colPrefix = bays.length > 1 ? `K${bayIdx + 1}-` : '';
@@ -1517,15 +2181,140 @@ export function generateModulePanels(
       }
     }
 
-    // 7d. Drawers inside this column
+    // 7d. Drawers inside this column (supports 2-axis vertical rows × horizontal columns, configurable box/bottom & hinge-clearance side spacers)
     if (drawerCount > 0 && drawerZoneH >= 100) {
-      const sideClearance = config.slideType === 'side_mount' ? 13 : 5;
-      const boxOuterW = Math.max(100, bayW - 2 * sideClearance);
-      const boxInnerW = Math.max(60, boxOuterW - 2 * T);
-      const maxBoxDepth = D / 2 - backFrontFaceZ - 35;
-      const boxDepth = Math.max(
-        200,
-        Math.min(500, Math.floor(maxBoxDepth / 50) * 50),
+      const colDrwBoxCfg = mergeDrawerBoxConfig(config.drawerBoxConfig);
+      const colDrwOverlay: DoorOverlayType =
+        col.doorOverlay ?? config.doorOverlay;
+      const isSpacerInternalKind =
+        colDrwBoxCfg.boxKind === 'internal_hinge_spacer';
+      const isInternalWardrobeDrawer =
+        isSpacerInternalKind ||
+        (col.doorMode !== 'none' &&
+          (config.preset === 'wardrobe' || config.preset === 'closet_3bay') &&
+          !drawersAtTop &&
+          nicheH === 0);
+      const effDrwOverlay: DoorOverlayType | 'inner_hidden' =
+        isInternalWardrobeDrawer ? 'inner_hidden' : colDrwOverlay;
+
+      const drwCols = Math.max(
+        1,
+        Math.min(4, Math.round(col.drawerCols ?? config.drawerCols ?? 1)),
+      );
+      const drwSplitMode: DrawerSplitMode =
+        col.drawerSplitMode ?? config.drawerSplitMode ?? 'separate_boxes';
+
+      const internalSetback = isSpacerInternalKind
+        ? Math.max(0, Math.min(80, colDrwBoxCfg.spacerFrontSetbackMm ?? 26))
+        : 26;
+
+      const maxBoxDepth = Math.max(
+        150,
+        D / 2 -
+          backFrontFaceZ -
+          (isInternalWardrobeDrawer ? internalSetback + T + 12 : 35),
+      );
+      const boxDepth =
+        colDrwBoxCfg.boxDepthMm > 0
+          ? Math.max(150, Math.min(maxBoxDepth, colDrwBoxCfg.boxDepthMm))
+          : Math.max(180, Math.min(500, Math.floor(maxBoxDepth / 50) * 50));
+
+      const drwZoneBotY = drawersAtTop
+        ? carcassTopY - drawerZoneH
+        : plinthH;
+      const drwZoneTopY = drawersAtTop
+        ? carcassTopY
+        : isDrawerOnly
+          ? loftH > 0
+            ? bayUsableTopY + T / 2
+            : carcassTopY
+          : plinthH + drawerZoneH;
+      const drwTouchesBot = !drawersAtTop;
+      const drwTouchesTop =
+        drawersAtTop || (isDrawerOnly && loftH === 0);
+
+      // Hinge-clearance side spacer strips (bạ gia giảm 2 bên chống vướng bản lề)
+      const colSpacer = resolveEffectiveSpacerDims(colDrwBoxCfg, bay.bayW);
+      const spBotY = drwTouchesBot
+        ? plinthH + bottomWallT
+        : drwZoneBotY + T / 2;
+      const spTopY = drwTouchesTop
+        ? carcassTopY - topWallT
+        : drwZoneTopY - T / 2;
+      const boxFrontPlaneZ = isInternalWardrobeDrawer
+        ? D / 2 - T - internalSetback
+        : colDrwOverlay === 'inset'
+          ? D / 2 - T - 6
+          : D / 2 - 6;
+      const boxCenterZ = boxFrontPlaneZ - boxDepth / 2;
+      const spBackZ =
+        colDrwBoxCfg.spacerDepthMode === 'box'
+          ? Math.max(backFrontFaceZ + 2, boxCenterZ - boxDepth / 2)
+          : backFrontFaceZ + 2;
+      const spFrontZ = isInternalWardrobeDrawer
+        ? Math.min(D / 2 - 4, D / 2 - internalSetback + 4)
+        : D / 2 - 4;
+
+      const {
+        innerLeftBoundaryId: effDrwLeftBoundId,
+        innerRightBoundaryId: effDrwRightBoundId,
+      } = emitHingeClearanceSpacers({
+        idPrefix: `${idPrefix}drw`,
+        codePrefix: colPrefix,
+        labelPrefix: bays.length > 1 ? `K${bayIdx + 1} · ` : '',
+        bayIdx,
+        bayLeftX: bay.leftWallX,
+        bayRightX: bay.rightWallX,
+        botY: spBotY,
+        topY: spTopY,
+        backZ: spBackZ,
+        frontZ: spFrontZ,
+        spacer: colSpacer,
+        fallbackLeftBoundaryId: leftBoundaryLocalId,
+        fallbackRightBoundaryId: rightBoundaryLocalId,
+      });
+
+      const effBayLeftX = bay.leftWallX + colSpacer.leftW;
+      const effBayRightX = bay.rightWallX - colSpacer.rightW;
+
+      // Compute exact front X & Y bounds
+      const rawDrwSpanX = computeColumnSpanX(
+        bayIdx,
+        bays.length,
+        bay.leftWallX,
+        bay.rightWallX,
+        carcassXMin,
+        carcassXMax,
+        leftWallT,
+        rightWallT,
+        T,
+        effDrwOverlay,
+        doorGap,
+        doorLeftCover,
+        doorRightCover,
+      );
+      const drwSpanX = colSpacer.active
+        ? {
+            leftX: round1(effBayLeftX + doorGap),
+            rightX: round1(effBayRightX - doorGap),
+            width: Math.max(
+              60,
+              round1(effBayRightX - effBayLeftX - 2 * doorGap),
+            ),
+          }
+        : rawDrwSpanX;
+
+      const drwSpanY = computeColumnSpanY(
+        drwZoneBotY,
+        drwZoneTopY,
+        drwTouchesBot,
+        drwTouchesTop,
+        bottomWallT,
+        topWallT,
+        T,
+        effDrwOverlay,
+        doorGap,
+        doorTopCover,
       );
 
       // If handleStyle === 'gola', leave top Gola recess on base drawer stacks
@@ -1533,241 +2322,260 @@ export function generateModulePanels(
         handleStyle === 'gola' &&
         (drawersAtTop || isDrawerOnly) &&
         !isWallCab &&
-        loftH === 0;
-      const effectiveDrawerZoneH = hasTopGolaTrim
-        ? Math.max(90, drawerZoneH - GOLA_GAP_MM)
-        : drawerZoneH;
-
-      const slotH = effectiveDrawerZoneH / drawerCount;
-      const boxH = Math.max(
-        65,
-        Math.min(
-          200,
-          round1(slotH - (config.slideType === 'undermount' ? 48 : 38)),
-        ),
-      );
-      const pullDistance = Math.round(boxDepth * 0.72);
-
-      // For internal drawers behind a door (like wardrobe), make fronts inset inside bay
-      const isInternalWardrobeDrawer =
-        col.doorMode !== 'none' &&
-        (config.preset === 'wardrobe' || config.preset === 'closet_3bay') &&
-        !drawersAtTop &&
-        nicheH === 0;
-
-      const drwFrontW = isInternalWardrobeDrawer
-        ? bayW - 2 * doorGap
-        : doorSpanW;
-
-      const drwFrontZ =
-        config.doorOverlay === 'inset' || isInternalWardrobeDrawer
-          ? D / 2 - T / 2 - 2
-          : D / 2 + 2 + T / 2;
-
-      const drawerBaseStart = drawersAtTop
-        ? carcassTopY - drawerZoneH
-        : plinthH;
+        loftH === 0 &&
+        !isInternalWardrobeDrawer;
+      const topGolaTrim = hasTopGolaTrim ? GOLA_GAP_MM : 0;
+      const effSpanBotY = drwSpanY.botY;
+      const effSpanH = Math.max(70, round1(drwSpanY.height - topGolaTrim));
 
       const golaBetweenGap =
         handleStyle === 'gola' && !isInternalWardrobeDrawer ? 16 : 0;
+      const rowBetweenGap = doorGap + golaBetweenGap * 0.5;
+      const rowBaseH = Math.max(
+        60,
+        round1((effSpanH - (drawerCount - 1) * rowBetweenGap) / drawerCount),
+      );
+
+      const colFrontW = Math.max(
+        70,
+        round1((drwSpanX.width - (drwCols - 1) * doorGap) / drwCols),
+      );
+      const drwFrontZ = isSpacerInternalKind
+        ? D / 2 - internalSetback - T / 2
+        : resolveFrontPlaneZ(effDrwOverlay, D, T);
+
+      const boxH =
+        colDrwBoxCfg.sideHeightMode === 'fixed'
+          ? Math.max(
+              50,
+              Math.min(
+                Math.max(55, round1(rowBaseH - 16)),
+                Math.round(colDrwBoxCfg.sideHeightMm || 140),
+              ),
+            )
+          : Math.max(
+              60,
+              Math.min(
+                220,
+                round1(
+                  rowBaseH - (config.slideType === 'undermount' ? 42 : 34),
+                ),
+              ),
+            );
+      const pullDistance = Math.round(boxDepth * 0.72);
+
+      const drwStyle: DoorFaceStyle = col.doorStyle ?? doorStyle;
+      const drwBevel = resolveBevel45Spec(config, drwStyle, 'drawer');
+      const drwBevelTopCut =
+        drwBevel.active && !isInternalWardrobeDrawer
+          ? drwBevel.extraGap
+          : 0;
+      const drwBevelInfo: PanelBevel45Info | undefined = drwBevel.active
+        ? {
+            edge:
+              drwBevel.mode === 'bottom'
+                ? 'bottom'
+                : drwBevel.mode === 'both_horizontal'
+                  ? 'top_bottom'
+                  : 'top',
+            gapMm: drwBevel.gapMm,
+            angleDeg: drwBevel.angleDeg,
+          }
+        : undefined;
+
+      // Internal vertical dividers when 2-axis horizontal split uses separate drawer boxes
+      const subBayBounds: {leftX: number; rightX: number}[] = [];
+      if (drwCols > 1 && drwSplitMode === 'separate_boxes') {
+        const divH = Math.max(80, round1(spTopY - spBotY));
+        const divDepth = Math.max(
+          120,
+          D / 2 - backFrontFaceZ - (isInternalWardrobeDrawer ? internalSetback + T : 12),
+        );
+        const divZ = backFrontFaceZ + 2 + divDepth / 2;
+        const divCenters: number[] = [];
+
+        for (let ci = 0; ci < drwCols - 1; ci++) {
+          const splitX = round1(
+            drwSpanX.leftX + (ci + 1) * colFrontW + (ci + 0.5) * doorGap,
+          );
+          const minAllowed = effBayLeftX + 75 * (ci + 1) + ci * T;
+          const maxAllowed =
+            effBayRightX - 75 * (drwCols - 1 - ci) - (drwCols - 2 - ci) * T;
+          const divX = round1(
+            Math.max(minAllowed, Math.min(maxAllowed, splitX)),
+          );
+          divCenters.push(divX);
+          pushPanel({
+            localId: `${idPrefix}drw_col_div_${ci + 1}`,
+            codeSuffix: `${colPrefix}VT${ci + 1}`,
+            name: `${bays.length > 1 ? `K${bayIdx + 1} · ` : ''}Vách chia cột thoại #${ci + 1}`,
+            role: 'divider',
+            defaultMat: carcassMat,
+            thicknessOverride: T,
+            isFront: false,
+            bayIndex: bayIdx,
+            localPosition: {x: divX, y: spBotY + divH / 2, z: divZ},
+            size3D: {x: T, y: divH, z: divDepth},
+            axisMap: {
+              origin: {x: divX, y: spBotY + divH / 2, z: divZ},
+              uAxis: {x: 0, y: 1, z: 0},
+              vAxis: {x: 0, y: 0, z: 1},
+              nAxis: {x: 1, y: 0, z: 0},
+            },
+          });
+        }
+
+        for (let ci = 0; ci < drwCols; ci++) {
+          const sLeft = ci === 0 ? effBayLeftX : divCenters[ci - 1] + T / 2;
+          const sRight =
+            ci === drwCols - 1 ? effBayRightX : divCenters[ci] - T / 2;
+          subBayBounds.push({leftX: sLeft, rightX: sRight});
+        }
+      } else {
+        subBayBounds.push({leftX: effBayLeftX, rightX: effBayRightX});
+      }
+
+      const emitDrawerBox = (
+        boxIdPrefix: string,
+        dNum: number,
+        subLeftX: number,
+        subRightX: number,
+        boxCenterY: number,
+        anim: Panel['animation'],
+      ) => {
+        emitConfiguredDrawerBox({
+          boxIdPrefix,
+          codePrefix: '',
+          namePrefix: '',
+          dNum,
+          subLabel: `#${dNum}`,
+          bayIdx,
+          leftBoundaryLocalId: effDrwLeftBoundId,
+          rightBoundaryLocalId: effDrwRightBoundId,
+          subLeftX,
+          subRightX,
+          boxCenterY,
+          boxCenterZ,
+          boxH,
+          boxDepth,
+          slideType: config.slideType,
+          drwCfg: colDrwBoxCfg,
+          anim,
+        });
+      };
 
       for (let i = 0; i < drawerCount; i++) {
-        const dNum = drawerSeq++;
-        const slotCenterY = drawerBaseStart + slotH * (i + 0.5);
-        const frontH = Math.max(
-          75,
-          slotH - doorGap - (i < drawerCount - 1 ? golaBetweenGap * 0.5 : 0),
+        const rawSlotBot = effSpanBotY + i * (rowBaseH + rowBetweenGap);
+        const rawSlotCenterY = rawSlotBot + rowBaseH / 2;
+        const bevelTrimH =
+          drwBevel.mode === 'both_horizontal'
+            ? drwBevelTopCut * 1.5
+            : drwBevelTopCut;
+        const frontH = Math.max(55, round1(rowBaseH - bevelTrimH));
+        const slotCenterY = round1(
+          drwBevel.mode === 'bottom'
+            ? rawSlotCenterY + drwBevelTopCut / 2
+            : drwBevel.mode === 'both_horizontal'
+              ? rawSlotCenterY
+              : rawSlotCenterY - drwBevelTopCut / 2,
         );
         const boxCenterY =
           slotCenterY - (config.slideType === 'undermount' ? 4 : 6);
-        const boxCenterZ =
-          (config.doorOverlay === 'inset' || isInternalWardrobeDrawer
-            ? D / 2 - T - 6
-            : D / 2 - 6) -
-          boxDepth / 2;
 
-        const anim: Panel['animation'] = {
-          kind: 'drawer',
-          pullDistance,
-          drawerIndex: i,
-        };
+        if (drwCols > 1 && drwSplitMode === 'separate_boxes') {
+          for (let ci = 0; ci < drwCols; ci++) {
+            const dNum = drawerSeq++;
+            const fCenterX = round1(
+              drwSpanX.leftX + ci * (colFrontW + doorGap) + colFrontW / 2,
+            );
+            const anim: Panel['animation'] = {
+              kind: 'drawer',
+              pullDistance,
+              drawerIndex: i * drwCols + ci,
+            };
+            const cellId = `${idPrefix}drawer_${i + 1}_c${ci + 1}`;
+            pushPanel({
+              localId: `${cellId}_front`,
+              codeSuffix: `MK${dNum}`,
+              name: `${bays.length > 1 ? `K${bayIdx + 1} · ` : ''}Mặt thoại H${i + 1}-C${ci + 1}`,
+              role: 'drawer_front',
+              defaultMat: frontMat,
+              thicknessOverride: T,
+              isFront: true,
+              bayIndex: bayIdx,
+              leftBoundaryLocalId: effDrwLeftBoundId,
+              rightBoundaryLocalId: effDrwRightBoundId,
+              doorStyleOverride: drwStyle,
+              bevel45Info: drwBevelInfo,
+              localPosition: {x: fCenterX, y: slotCenterY, z: drwFrontZ},
+              size3D: {x: colFrontW, y: frontH, z: T},
+              animation: anim,
+              axisMap: {
+                origin: {x: fCenterX, y: slotCenterY, z: drwFrontZ},
+                uAxis: {x: 1, y: 0, z: 0},
+                vAxis: {x: 0, y: 1, z: 0},
+                nAxis: {x: 0, y: 0, z: -1},
+              },
+            });
 
-        const drwCenterX = isInternalWardrobeDrawer
-          ? bayCenterX
-          : doorSpanCenterX;
-
-        pushPanel({
-          localId: `${idPrefix}drawer_${i + 1}_front`,
-          codeSuffix: `MK${dNum}`,
-          name: `${bays.length > 1 ? `K${bayIdx + 1} · ` : ''}Mặt ngăn kéo #${i + 1}`,
-          role: 'drawer_front',
-          defaultMat: frontMat,
-          thicknessOverride: T,
-          isFront: true,
-          bayIndex: bayIdx,
-          leftBoundaryLocalId,
-          rightBoundaryLocalId,
-          localPosition: {x: drwCenterX, y: slotCenterY, z: drwFrontZ},
-          size3D: {x: drwFrontW, y: frontH, z: T},
-          animation: anim,
-          axisMap: {
-            origin: {x: drwCenterX, y: slotCenterY, z: drwFrontZ},
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
-
-        pushPanel({
-          localId: `${idPrefix}drawer_${i + 1}_side_l`,
-          codeSuffix: `HK${dNum}L`,
-          name: `Hồi kéo #${dNum} (Trái)`,
-          role: 'drawer_side',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bayIdx,
-          leftBoundaryLocalId,
-          rightBoundaryLocalId,
-          localPosition: {
-            x: bayCenterX - boxOuterW / 2 + T / 2,
-            y: boxCenterY,
-            z: boxCenterZ,
-          },
-          size3D: {x: T, y: boxH, z: boxDepth},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: bayCenterX - boxOuterW / 2 + T / 2,
-              y: boxCenterY,
-              z: boxCenterZ,
-            },
-            uAxis: {x: 0, y: 0, z: 1},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 1, y: 0, z: 0},
-          },
-        });
-
-        pushPanel({
-          localId: `${idPrefix}drawer_${i + 1}_side_r`,
-          codeSuffix: `HK${dNum}R`,
-          name: `Hồi kéo #${dNum} (Phải)`,
-          role: 'drawer_side',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bayIdx,
-          leftBoundaryLocalId,
-          rightBoundaryLocalId,
-          localPosition: {
-            x: bayCenterX + boxOuterW / 2 - T / 2,
-            y: boxCenterY,
-            z: boxCenterZ,
-          },
-          size3D: {x: T, y: boxH, z: boxDepth},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: bayCenterX + boxOuterW / 2 - T / 2,
-              y: boxCenterY,
-              z: boxCenterZ,
-            },
-            uAxis: {x: 0, y: 0, z: 1},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: -1, y: 0, z: 0},
-          },
-        });
-
-        pushPanel({
-          localId: `${idPrefix}drawer_${i + 1}_inner_front`,
-          codeSuffix: `TK${dNum}T`,
-          name: `Thành trước hộp kéo #${dNum}`,
-          role: 'drawer_inner_front',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bayIdx,
-          localPosition: {
-            x: bayCenterX,
-            y: boxCenterY,
-            z: boxCenterZ + boxDepth / 2 - T / 2,
-          },
-          size3D: {x: boxInnerW, y: boxH, z: T},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: bayCenterX,
-              y: boxCenterY,
-              z: boxCenterZ + boxDepth / 2 - T / 2,
-            },
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
-
-        pushPanel({
-          localId: `${idPrefix}drawer_${i + 1}_back`,
-          codeSuffix: `TK${dNum}S`,
-          name: `Hậu hộp kéo #${dNum}`,
-          role: 'drawer_back',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bayIdx,
-          localPosition: {
-            x: bayCenterX,
-            y: boxCenterY,
-            z: boxCenterZ - boxDepth / 2 + T / 2,
-          },
-          size3D: {x: boxInnerW, y: boxH, z: T},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: bayCenterX,
-              y: boxCenterY,
-              z: boxCenterZ - boxDepth / 2 + T / 2,
-            },
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 0, y: 0, z: 1},
-          },
-        });
-
-        const bottomRecess = config.slideType === 'undermount' ? 12 : 6;
-        const drwBottomW = boxInnerW + 12;
-        const drwBottomD = boxDepth - 2 * T + 12;
-        pushPanel({
-          localId: `${idPrefix}drawer_${i + 1}_bottom`,
-          codeSuffix: `DK${dNum}`,
-          name: `Đáy ngăn kéo #${dNum}`,
-          role: 'drawer_bottom',
-          defaultMat: backMat,
-          thicknessOverride: Tb,
-          isFront: false,
-          bayIndex: bayIdx,
-          localPosition: {
-            x: bayCenterX,
-            y: boxCenterY - boxH / 2 + bottomRecess + Tb / 2,
-            z: boxCenterZ,
-          },
-          size3D: {x: drwBottomW, y: Tb, z: drwBottomD},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: bayCenterX,
-              y: boxCenterY - boxH / 2 + bottomRecess + Tb / 2,
-              z: boxCenterZ,
-            },
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 0, z: 1},
-            nAxis: {x: 0, y: 1, z: 0},
-          },
-        });
+            const sb = subBayBounds[ci];
+            emitDrawerBox(cellId, dNum, sb.leftX, sb.rightX, boxCenterY, anim);
+          }
+        } else {
+          const dNum = drawerSeq++;
+          const anim: Panel['animation'] = {
+            kind: 'drawer',
+            pullDistance,
+            drawerIndex: i,
+          };
+          for (let ci = 0; ci < drwCols; ci++) {
+            const fCenterX = round1(
+              drwSpanX.leftX + ci * (colFrontW + doorGap) + colFrontW / 2,
+            );
+            const frontLocalId =
+              drwCols === 1
+                ? `${idPrefix}drawer_${i + 1}_front`
+                : `${idPrefix}drawer_${i + 1}_c${ci + 1}_front`;
+            pushPanel({
+              localId: frontLocalId,
+              codeSuffix: drwCols === 1 ? `MK${dNum}` : `MK${dNum}-${ci + 1}`,
+              name:
+                drwCols === 1
+                  ? `${bays.length > 1 ? `K${bayIdx + 1} · ` : ''}Mặt ngăn kéo #${i + 1}`
+                  : `${bays.length > 1 ? `K${bayIdx + 1} · ` : ''}Mặt thoại H${i + 1}-C${ci + 1}`,
+              role: 'drawer_front',
+              defaultMat: frontMat,
+              thicknessOverride: T,
+              isFront: true,
+              bayIndex: bayIdx,
+              leftBoundaryLocalId: effDrwLeftBoundId,
+              rightBoundaryLocalId: effDrwRightBoundId,
+              doorStyleOverride: drwStyle,
+              bevel45Info: drwBevelInfo,
+              localPosition: {x: fCenterX, y: slotCenterY, z: drwFrontZ},
+              size3D: {x: colFrontW, y: frontH, z: T},
+              animation: anim,
+              axisMap: {
+                origin: {x: fCenterX, y: slotCenterY, z: drwFrontZ},
+                uAxis: {x: 1, y: 0, z: 0},
+                vAxis: {x: 0, y: 1, z: 0},
+                nAxis: {x: 0, y: 0, z: -1},
+              },
+            });
+          }
+          emitDrawerBox(
+            `${idPrefix}drawer_${i + 1}`,
+            dNum,
+            effBayLeftX,
+            effBayRightX,
+            boxCenterY,
+            anim,
+          );
+        }
       }
     }
 
-    // 7e. Doors for this column (including Blind Corner Filler, Flip-Up, Left, Right, Double)
+    // 7e. Doors for this column (unified overlay geometry matching drawers 1-to-1)
     const isWardrobeFullDoor =
       col.doorMode !== 'none' &&
       (config.preset === 'wardrobe' || config.preset === 'closet_3bay') &&
@@ -1775,26 +2583,22 @@ export function generateModulePanels(
 
     const effDoorBottomY = isWardrobeFullDoor ? plinthH : doorZoneBottomY;
     const rawEffDoorTopY = isWardrobeFullDoor ? carcassTopY : doorZoneTopY;
-    const effDoorTopY =
-      config.doorOverlay !== 'inset' &&
-      doorTopCover > 0 &&
-      rawEffDoorTopY >= carcassTopY - 2
-        ? rawEffDoorTopY - doorTopCover - doorGap / 2
-        : rawEffDoorTopY;
-    const effDoorZoneH = Math.max(0, effDoorTopY - effDoorBottomY);
+    const doorTouchesBottom = effDoorBottomY <= plinthH + 1;
+    const doorTouchesTop = rawEffDoorTopY >= carcassTopY - 1;
+    const rawDoorSpanH = Math.max(0, rawEffDoorTopY - effDoorBottomY);
 
-    if (col.doorMode !== 'none' && effDoorZoneH >= 150) {
+    if (col.doorMode !== 'none' && rawDoorSpanH >= 150) {
       const colDoorOverlay: DoorOverlayType =
         col.doorOverlay ?? config.doorOverlay;
       const colDoorStyle: DoorFaceStyle = col.doorStyle ?? doorStyle;
       const isInset = colDoorOverlay === 'inset';
-      const doorZ = isInset ? D / 2 - T / 2 - 1 : D / 2 + 2 + T / 2;
+      const doorZ = resolveFrontPlaneZ(colDoorOverlay, D, T);
 
       const hasTopGolaCut =
         handleStyle === 'gola' &&
         !isWallCab &&
         !drawersAtTop &&
-        rawEffDoorTopY >= carcassTopY - 2 &&
+        doorTouchesTop &&
         col.doorMode !== 'flip_up' &&
         col.doorMode !== 'sliding_2' &&
         col.doorMode !== 'sliding_3' &&
@@ -1803,52 +2607,88 @@ export function generateModulePanels(
 
       const golaTrim = hasTopGolaCut ? GOLA_GAP_MM : 0;
 
-      const rawDoorH = isInset
-        ? effDoorZoneH - (drawerCount > 0 && !isWardrobeFullDoor ? T : 2 * T) - 2 * doorGap
-        : effDoorZoneH - doorGap;
-      const doorHeight = Math.max(120, rawDoorH - golaTrim);
+      const colBevel = resolveBevel45Spec(config, colDoorStyle, col.doorMode);
+      const bevelExtraTop =
+        colBevel.active &&
+        (colBevel.mode === 'top' || colBevel.mode === 'both_horizontal')
+          ? colBevel.extraGap
+          : 0;
+      const bevelExtraBottom =
+        colBevel.active &&
+        (colBevel.mode === 'bottom' || colBevel.mode === 'both_horizontal')
+          ? colBevel.extraGap
+          : 0;
+      const bevelExtraVert =
+        colBevel.active && colBevel.mode === 'vertical_open'
+          ? colBevel.extraGap
+          : 0;
 
-      const rawDoorCenterY = isInset
-        ? (effDoorBottomY +
-            (drawerCount > 0 && !drawersAtTop && !isWardrobeFullDoor ? T / 2 : T) +
-            effDoorTopY -
-            (drawerCount > 0 && drawersAtTop && !isWardrobeFullDoor ? T / 2 : T)) /
-          2
-        : (effDoorBottomY + effDoorTopY) / 2;
-      const doorCenterY = rawDoorCenterY - golaTrim / 2;
+      const colDoorSpanY = computeColumnSpanY(
+        effDoorBottomY,
+        rawEffDoorTopY,
+        doorTouchesBottom,
+        doorTouchesTop,
+        bottomWallT,
+        topWallT,
+        T,
+        colDoorOverlay,
+        doorGap,
+        doorTopCover,
+      );
+
+      const doorHeight = Math.max(
+        100,
+        round1(colDoorSpanY.height - golaTrim - bevelExtraTop - bevelExtraBottom),
+      );
+      const doorCenterY = round1(
+        colDoorSpanY.centerY -
+          golaTrim / 2 -
+          bevelExtraTop / 2 +
+          bevelExtraBottom / 2,
+      );
+
+      const makeColBevelInfo = (
+        role: 'door_left' | 'door_right' | 'door_flip_up' | 'door_sliding',
+      ): PanelBevel45Info | undefined => {
+        if (!colBevel.active) return undefined;
+        let edge: PanelBevel45Info['edge'];
+        if (colBevel.mode === 'top') edge = 'top';
+        else if (colBevel.mode === 'bottom') edge = 'bottom';
+        else if (colBevel.mode === 'both_horizontal') edge = 'top_bottom';
+        else {
+          // vertical_open: bevel on opening meeting stile
+          if (role === 'door_left') edge = 'right';
+          else if (role === 'door_right') edge = 'left';
+          else if (role === 'door_sliding') edge = 'left';
+          else edge = 'bottom';
+        }
+        return {edge, gapMm: colBevel.gapMm, angleDeg: colBevel.angleDeg};
+      };
+
+      const colDoorSpanX = computeColumnSpanX(
+        bayIdx,
+        bays.length,
+        bay.leftWallX,
+        bay.rightWallX,
+        carcassXMin,
+        carcassXMax,
+        leftWallT,
+        rightWallT,
+        T,
+        colDoorOverlay,
+        doorGap,
+        doorLeftCover,
+        doorRightCover,
+      );
+
+      let activeDoorLeftX = colDoorSpanX.leftX;
+      let activeDoorW = colDoorSpanX.width;
 
       // Blind corner filler panel (Tủ góc chữ L)
       const blindW =
         col.blindFillerWidth && col.blindFillerWidth > 120
-          ? Math.min(doorSpanW - 260, col.blindFillerWidth)
+          ? Math.min(activeDoorW - 260, col.blindFillerWidth)
           : 0;
-
-      // Recalculate X span if column overrides doorOverlay vs cabinet default
-      let activeDoorLeftX = doorSpanLeftX;
-      let activeDoorW = doorSpanW;
-      if (col.doorOverlay && col.doorOverlay !== config.doorOverlay) {
-        if (colDoorOverlay === 'inset') {
-          activeDoorLeftX = bay.leftWallX + doorGap;
-          activeDoorW = Math.max(80, bay.rightWallX - doorGap - activeDoorLeftX);
-        } else if (colDoorOverlay === 'half_overlay') {
-          activeDoorLeftX = bay.leftWallX - T / 2 + doorGap / 2;
-          activeDoorW = Math.max(
-            80,
-            bay.rightWallX + T / 2 - doorGap / 2 - activeDoorLeftX,
-          );
-        } else {
-          const lBase =
-            bayIdx === 0
-              ? carcassXMin + doorGap / 2
-              : bay.leftWallX - T / 2 + doorGap / 2;
-          const rBase =
-            bayIdx === bays.length - 1
-              ? carcassXMax - doorGap / 2
-              : bay.rightWallX + T / 2 - doorGap / 2;
-          activeDoorLeftX = lBase;
-          activeDoorW = Math.max(80, rBase - lBase);
-        }
-      }
 
       if (blindW > 0) {
         const fillerCenterX = activeDoorLeftX + blindW / 2;
@@ -1910,6 +2750,7 @@ export function generateModulePanels(
             leftBoundaryLocalId,
             rightBoundaryLocalId,
             doorStyleOverride: colDoorStyle,
+            bevel45Info: makeColBevelInfo('door_sliding'),
             localPosition: {x: leafCenterX, y: doorCenterY, z: leafZ},
             size3D: {x: leafW, y: doorHeight, z: T},
             animation: {
@@ -1938,6 +2779,7 @@ export function generateModulePanels(
           leftBoundaryLocalId,
           rightBoundaryLocalId,
           doorStyleOverride: colDoorStyle,
+          bevel45Info: makeColBevelInfo('door_flip_up'),
           localPosition: {x: activeDoorCenterX, y: doorCenterY, z: doorZ},
           size3D: {x: activeDoorW, y: doorHeight, z: T},
           animation: {
@@ -1956,9 +2798,13 @@ export function generateModulePanels(
           },
         });
       } else if (col.doorMode === 'double') {
-        const singleW = (activeDoorW - doorGap) / 2;
+        const centerGap =
+          bevelExtraVert > 0
+            ? Math.max(doorGap, colBevel.gapMm)
+            : doorGap;
+        const singleW = Math.max(80, round1((activeDoorW - centerGap) / 2));
         const leftCenterX = activeDoorLeftX + singleW / 2;
-        const rightCenterX = activeDoorLeftX + singleW + doorGap + singleW / 2;
+        const rightCenterX = activeDoorLeftX + singleW + centerGap + singleW / 2;
         const cNumL = doorSeq++;
         const cNumR = doorSeq++;
 
@@ -1974,6 +2820,7 @@ export function generateModulePanels(
           leftBoundaryLocalId,
           rightBoundaryLocalId,
           doorStyleOverride: colDoorStyle,
+          bevel45Info: makeColBevelInfo('door_left'),
           localPosition: {x: leftCenterX, y: doorCenterY, z: doorZ},
           size3D: {x: singleW, y: doorHeight, z: T},
           animation: {
@@ -2004,6 +2851,7 @@ export function generateModulePanels(
           leftBoundaryLocalId,
           rightBoundaryLocalId,
           doorStyleOverride: colDoorStyle,
+          bevel45Info: makeColBevelInfo('door_right'),
           localPosition: {x: rightCenterX, y: doorCenterY, z: doorZ},
           size3D: {x: singleW, y: doorHeight, z: T},
           animation: {
@@ -2024,6 +2872,10 @@ export function generateModulePanels(
       } else {
         const isLeftHinged = col.doorMode === 'left';
         const cNum = doorSeq++;
+        const effSingleW = Math.max(80, round1(activeDoorW - bevelExtraVert));
+        const effSingleCX = isLeftHinged
+          ? activeDoorCenterX - bevelExtraVert / 2
+          : activeDoorCenterX + bevelExtraVert / 2;
         pushPanel({
           localId: `${idPrefix}${isLeftHinged ? 'door_left' : 'door_right'}`,
           codeSuffix: `C0${cNum}`,
@@ -2036,25 +2888,118 @@ export function generateModulePanels(
           leftBoundaryLocalId,
           rightBoundaryLocalId,
           doorStyleOverride: colDoorStyle,
-          localPosition: {x: activeDoorCenterX, y: doorCenterY, z: doorZ},
-          size3D: {x: activeDoorW, y: doorHeight, z: T},
+          bevel45Info: makeColBevelInfo(isLeftHinged ? 'door_left' : 'door_right'),
+          localPosition: {x: effSingleCX, y: doorCenterY, z: doorZ},
+          size3D: {x: effSingleW, y: doorHeight, z: T},
           animation: {
             kind: isLeftHinged ? 'door_left' : 'door_right',
             pivot: {
               x: isLeftHinged
-                ? activeDoorCenterX - activeDoorW / 2 + 6
-                : activeDoorCenterX + activeDoorW / 2 - 6,
+                ? effSingleCX - effSingleW / 2 + 6
+                : effSingleCX + effSingleW / 2 - 6,
               y: doorCenterY,
               z: doorZ - T / 2,
             },
           },
           axisMap: {
-            origin: {x: activeDoorCenterX, y: doorCenterY, z: doorZ},
+            origin: {x: effSingleCX, y: doorCenterY, z: doorZ},
             uAxis: {x: 0, y: 1, z: 0},
             vAxis: {x: 1, y: 0, z: 0},
             nAxis: {x: 0, y: 0, z: -1},
           },
         });
+      }
+
+      // Optional recessed shadow backing strip behind 45° bevel finger-pull gap
+      if (colBevel.active && config.bevel45ShadowBacking && colBevel.gapMm >= 8) {
+        const shadowStripZ = D / 2 - T / 2 - 20;
+        if (bevelExtraTop > 0) {
+          const stripH = Math.max(30, colBevel.gapMm + 24);
+          pushPanel({
+            localId: `${idPrefix}bevel_shadow_top`,
+            codeSuffix: `K${bayIdx + 1}-V45T`,
+            name: `${bays.length > 1 ? `K${bayIdx + 1} · ` : ''}Thanh lót khe vát 45° trên`,
+            role: 'door_stopper',
+            defaultMat: frontMat,
+            thicknessOverride: T,
+            isFront: false,
+            bayIndex: bayIdx,
+            localPosition: {
+              x: bay.bayCenterX,
+              y: doorCenterY + doorHeight / 2 + colBevel.gapMm / 2,
+              z: shadowStripZ,
+            },
+            size3D: {x: bay.bayW, y: stripH, z: T},
+            axisMap: {
+              origin: {
+                x: bay.bayCenterX,
+                y: doorCenterY + doorHeight / 2 + colBevel.gapMm / 2,
+                z: shadowStripZ,
+              },
+              uAxis: {x: 1, y: 0, z: 0},
+              vAxis: {x: 0, y: 1, z: 0},
+              nAxis: {x: 0, y: 0, z: -1},
+            },
+          });
+        }
+        if (bevelExtraBottom > 0) {
+          const stripH = Math.max(30, colBevel.gapMm + 24);
+          pushPanel({
+            localId: `${idPrefix}bevel_shadow_bot`,
+            codeSuffix: `K${bayIdx + 1}-V45D`,
+            name: `${bays.length > 1 ? `K${bayIdx + 1} · ` : ''}Thanh lót khe vát 45° dưới`,
+            role: 'door_stopper',
+            defaultMat: frontMat,
+            thicknessOverride: T,
+            isFront: false,
+            bayIndex: bayIdx,
+            localPosition: {
+              x: bay.bayCenterX,
+              y: doorCenterY - doorHeight / 2 - colBevel.gapMm / 2,
+              z: shadowStripZ,
+            },
+            size3D: {x: bay.bayW, y: stripH, z: T},
+            axisMap: {
+              origin: {
+                x: bay.bayCenterX,
+                y: doorCenterY - doorHeight / 2 - colBevel.gapMm / 2,
+                z: shadowStripZ,
+              },
+              uAxis: {x: 1, y: 0, z: 0},
+              vAxis: {x: 0, y: 1, z: 0},
+              nAxis: {x: 0, y: 0, z: -1},
+            },
+          });
+        }
+        if (bevelExtraVert > 0 && col.doorMode === 'double') {
+          const stripW = Math.max(36, colBevel.gapMm + 28);
+          pushPanel({
+            localId: `${idPrefix}bevel_shadow_mid`,
+            codeSuffix: `K${bayIdx + 1}-V45G`,
+            name: `${bays.length > 1 ? `K${bayIdx + 1} · ` : ''}Thanh lót khe vát 45° giữa`,
+            role: 'door_stopper',
+            defaultMat: frontMat,
+            thicknessOverride: T,
+            isFront: false,
+            bayIndex: bayIdx,
+            localPosition: {
+              x: activeDoorCenterX,
+              y: doorCenterY,
+              z: shadowStripZ,
+            },
+            size3D: {x: stripW, y: Math.max(80, doorHeight - 10), z: T},
+            axisMap: {
+              origin: {
+                x: activeDoorCenterX,
+                y: doorCenterY,
+                z: shadowStripZ,
+              },
+              uAxis: {x: 0, y: 1, z: 0},
+              vAxis: {x: 1, y: 0, z: 0},
+              nAxis: {x: 0, y: 0, z: -1},
+            },
+          });
+        }
       }
     }
   }
@@ -2253,253 +3198,517 @@ export function generateModulePanels(
     }
   });
 
-  // 8b. Space Attachments: Gắn Thoại (Ngăn kéo) & Gắn Cánh tủ trực tiếp theo từng ô không gian chia
+  // 8b. Space Attachments: Gắn Thoại (Ngăn kéo) & Gắn Cánh tủ trực tiếp theo từng ô chia hoặc vùng gộp
   const spaceAttachments = config.spaceAttachments ?? [];
+  const cavLeftOuterX = round1(carcassXMin + W / 2 + leftWallT);
+  const cavRightOuterX = round1(carcassXMax + W / 2 - rightWallT);
+  const cavBotOuterY = round1(plinthH + bottomWallT);
+  const cavTopOuterY = round1(carcassTopY - topWallT);
+
+  // Collect all individual cell keys currently covered by an active merged door group
+  const mergedDoorCoveredKeys = new Set<string>();
+  spaceAttachments.forEach((att) => {
+    if (
+      (att.isMergedGroup || (att.mergedSpaceKeys?.length ?? 0) > 1) &&
+      att.doorMode &&
+      att.doorMode !== 'none'
+    ) {
+      (att.mergedSpaceKeys ?? []).forEach((k) => mergedDoorCoveredKeys.add(k));
+    }
+  });
+
+  // Shared zone front-overlay calculator so Space-Attachment Doors and Drawers align to 0.0mm in X, Y & Z
+  const computeZoneFrontRect = (
+    xMin: number,
+    xMax: number,
+    yMin: number,
+    yMax: number,
+    overlay: DoorOverlayType | 'inner_hidden',
+  ) => {
+    const cW = xMax - xMin;
+    const cH = yMax - yMin;
+    const isInsetLike = overlay === 'inset' || overlay === 'inner_hidden';
+
+    const edgeCover = (
+      touchesOuter: boolean,
+      wallT: number,
+      scribeCover = 0,
+    ): number => {
+      if (isInsetLike) return -doorGap;
+      if (!touchesOuter) {
+        return Math.max(0, T / 2 - doorGap / 2);
+      }
+      const rawCov =
+        overlay === 'full_overlay'
+          ? Math.max(0, wallT - doorGap / 2)
+          : Math.max(0, wallT / 2 - doorGap / 2);
+      if (scribeCover > 0) {
+        return Math.max(0, Math.min(rawCov, wallT - scribeCover - doorGap));
+      }
+      return rawCov;
+    };
+
+    const covL = edgeCover(
+      xMin <= cavLeftOuterX + 2.5,
+      leftWallT,
+      doorLeftCover,
+    );
+    const covR = edgeCover(
+      xMax >= cavRightOuterX - 2.5,
+      rightWallT,
+      doorRightCover,
+    );
+    const covB = edgeCover(yMin <= cavBotOuterY + 2.5, bottomWallT, 0);
+    const covT = edgeCover(yMax >= cavTopOuterY - 2.5, topWallT, doorTopCover);
+
+    const width = Math.max(60, round1(cW + covL + covR));
+    const height = Math.max(60, round1(cH + covB + covT));
+    const leftX = round1(-W / 2 + xMin - covL);
+    const botY = round1(yMin - covB);
+    return {
+      leftX,
+      rightX: round1(leftX + width),
+      width,
+      centerX: round1(leftX + width / 2),
+      botY,
+      topY: round1(botY + height),
+      height,
+      centerY: round1(botY + height / 2),
+      z: resolveFrontPlaneZ(overlay, D, T),
+    };
+  };
+
   spaceAttachments.forEach((att, attIdx) => {
+    const isMerged = Boolean(
+      att.isMergedGroup || (att.mergedSpaceKeys?.length ?? 0) > 1,
+    );
     const xMin = Math.max(0, Math.min(W - 60, att.xMinMm));
     const xMax = Math.max(xMin + 60, Math.min(W, att.xMaxMm));
     const yMin = Math.max(0, Math.min(H - 60, att.yMinMm));
     const yMax = Math.max(yMin + 60, Math.min(H, att.yMaxMm));
     const cellW = xMax - xMin;
     const cellH = yMax - yMin;
-    const cellCenterX = -W / 2 + (xMin + xMax) / 2;
-    const cellCenterY = (yMin + yMax) / 2;
-    const zoneTag = `O${attIdx + 1}`;
+    const cellLeftWorldX = -W / 2 + xMin;
+    const cellRightWorldX = -W / 2 + xMax;
+    const cellCenterX = (cellLeftWorldX + cellRightWorldX) / 2;
+    const zoneTag = isMerged ? `G${attIdx + 1}` : `O${attIdx + 1}`;
     const zoneFrontMat = att.frontMaterialId
       ? findMaterial(projectMaterials, att.frontMaterialId, 0)
       : frontMat;
 
-    // 8b-1. Gắn Thoại (Ngăn kéo / Hộc kéo) vào ô không gian chia
+    // 8b-1. Gắn Thoại (Ngăn kéo / Hộc kéo) vào ô không gian chia — hỗ trợ chia 2 phương (Hàng dọc × Cột ngang), đáy tùy chỉnh & bạ gia giảm chống vướng bản lề
     const zDrawers = Math.max(0, Math.min(8, Math.round(att.drawerCount || 0)));
     if (zDrawers > 0 && cellW >= 120 && cellH >= 90) {
+      const zDrwBoxCfg = mergeDrawerBoxConfig(
+        config.drawerBoxConfig,
+        att.drawerBoxConfig,
+      );
       const zSlideType = att.drawerSlideType ?? config.slideType;
-      const zFrontStyle = att.drawerFrontStyle ?? 'overlay';
+      const zFrontStyle: DrawerFrontMountStyle =
+        att.drawerFrontStyle ?? mapDoorOverlayToDrawerMount(config.doorOverlay);
+      const isSpacerInternal =
+        zDrwBoxCfg.boxKind === 'internal_hinge_spacer';
+      const isInner = zFrontStyle === 'inner_hidden' || isSpacerInternal;
+      const zDrwOverlay = isInner
+        ? 'inner_hidden'
+        : mapDrawerMountToDoorOverlay(zFrontStyle);
       const zHandle = att.drawerHandleStyle ?? handleStyle;
-      const sideClear = zSlideType === 'side_mount' ? 13 : 5;
-      const boxOuterW = Math.max(90, cellW - 2 * sideClear);
-      const boxInnerW = Math.max(50, boxOuterW - 2 * T);
-      const maxBoxD = Math.max(150, D / 2 - backFrontFaceZ - (zFrontStyle === 'inner_hidden' ? 55 : 32));
-      const boxD =
+      const zHandlePos = att.drawerHandlePosition ?? config.handlePosition ?? 'auto';
+      const zDrwStyle: DoorFaceStyle =
+        att.drawerStyle ?? att.doorStyle ?? doorStyle;
+      const zDrwCols = Math.max(1, Math.min(4, Math.round(att.drawerCols ?? 1)));
+      const zSplitMode: DrawerSplitMode =
+        att.drawerSplitMode ?? 'separate_boxes';
+
+      const isInsetFace = zFrontStyle === 'inset' || isInner;
+      const zInternalSetback = isSpacerInternal
+        ? Math.max(0, Math.min(80, zDrwBoxCfg.spacerFrontSetbackMm ?? 26))
+        : 26;
+      const maxBoxD = Math.max(
+        150,
+        D / 2 - backFrontFaceZ - (isInner ? zInternalSetback + T + 12 : 32),
+      );
+      const reqBoxD =
         att.drawerDepthMm && att.drawerDepthMm > 0
-          ? Math.max(150, Math.min(maxBoxD, att.drawerDepthMm))
+          ? att.drawerDepthMm
+          : zDrwBoxCfg.boxDepthMm;
+      const boxD =
+        reqBoxD > 0
+          ? Math.max(150, Math.min(maxBoxD, reqBoxD))
           : Math.max(180, Math.min(500, Math.floor(maxBoxD / 50) * 50));
 
-      const isInner = zFrontStyle === 'inner_hidden';
-      const isInsetFace = zFrontStyle === 'inset' || isInner;
-      const drwFrontW = isInsetFace
-        ? Math.max(90, cellW - 2 * doorGap)
-        : Math.max(100, cellW + T - doorGap);
-      const drwFrontZ = isInner
-        ? D / 2 - T - 22 - T / 2
+      const boxFrontPlaneZ = isInner
+        ? D / 2 - T - zInternalSetback
         : isInsetFace
-          ? D / 2 - T / 2 - 2
-          : D / 2 + 2 + T / 2;
+          ? D / 2 - T - 6
+          : D / 2 - 6;
+      const boxCenterZ = boxFrontPlaneZ - boxD / 2;
 
-      const totalFrontSpanH = isInsetFace
-        ? Math.max(80, cellH - 2 * doorGap)
-        : Math.max(90, cellH + T - doorGap);
-      const slotH = totalFrontSpanH / zDrawers;
-      const startY = cellCenterY - totalFrontSpanH / 2;
-      const boxH = Math.max(
-        60,
-        Math.min(200, round1(slotH - (zSlideType === 'undermount' ? 42 : 34))),
+      // Hinge-clearance side spacers for zone drawers
+      const zSpacer = resolveEffectiveSpacerDims(zDrwBoxCfg, cellW);
+      const zSpBackZ =
+        zDrwBoxCfg.spacerDepthMode === 'box'
+          ? Math.max(backFrontFaceZ + 2, boxCenterZ - boxD / 2)
+          : backFrontFaceZ + 2;
+      const zSpFrontZ = isInner
+        ? Math.min(D / 2 - 4, D / 2 - zInternalSetback + 4)
+        : D / 2 - 4;
+      const {
+        innerLeftBoundaryId: zLeftBoundId,
+        innerRightBoundaryId: zRightBoundId,
+      } = emitHingeClearanceSpacers({
+        idPrefix: `zatt_${att.id}_drw`,
+        codePrefix: `${zoneTag}-`,
+        labelPrefix: `${att.label} · `,
+        bayLeftX: cellLeftWorldX,
+        bayRightX: cellRightWorldX,
+        botY: yMin,
+        topY: yMax,
+        backZ: zSpBackZ,
+        frontZ: zSpFrontZ,
+        spacer: zSpacer,
+      });
+
+      const effCellLeftX = cellLeftWorldX + zSpacer.leftW;
+      const effCellRightX = cellRightWorldX - zSpacer.rightW;
+
+      // Identical overlay rect math as Space-Attachment Doors (narrowed cleanly when spacers are active!)
+      const rawDrwRect = computeZoneFrontRect(xMin, xMax, yMin, yMax, zDrwOverlay);
+      const drwRect = zSpacer.active
+        ? {
+            ...rawDrwRect,
+            leftX: round1(effCellLeftX + doorGap),
+            rightX: round1(effCellRightX - doorGap),
+            width: Math.max(
+              60,
+              round1(effCellRightX - effCellLeftX - 2 * doorGap),
+            ),
+            centerX: round1((effCellLeftX + effCellRightX) / 2),
+          }
+        : rawDrwRect;
+      const drwFrontZ = isSpacerInternal
+        ? D / 2 - zInternalSetback - T / 2
+        : drwRect.z;
+
+      const rowBaseH = Math.max(
+        55,
+        round1((drwRect.height - (zDrawers - 1) * doorGap) / zDrawers),
       );
+      const colFrontW = Math.max(
+        65,
+        round1((drwRect.width - (zDrwCols - 1) * doorGap) / zDrwCols),
+      );
+      const boxH =
+        zDrwBoxCfg.sideHeightMode === 'fixed'
+          ? Math.max(
+              50,
+              Math.min(
+                Math.max(55, round1(rowBaseH - 16)),
+                Math.round(zDrwBoxCfg.sideHeightMm || 140),
+              ),
+            )
+          : Math.max(
+              55,
+              Math.min(
+                220,
+                round1(rowBaseH - (zSlideType === 'undermount' ? 42 : 34)),
+              ),
+            );
       const pullDist = Math.round(boxD * 0.72);
-      const boxCenterZ =
-        (isInner ? D / 2 - T - 26 : isInsetFace ? D / 2 - T - 6 : D / 2 - 6) -
-        boxD / 2;
+
+      const zDrwBevel = resolveBevel45Spec(
+        config,
+        zDrwStyle,
+        'drawer',
+        att.bevel45GapMm,
+        att.bevel45Edge,
+      );
+      const zDrwBevelCut = zDrwBevel.active && !isInner ? zDrwBevel.extraGap : 0;
+      const zDrwBevelInfo: PanelBevel45Info | undefined =
+        zDrwBevel.active && !isInner
+          ? {
+              edge:
+                zDrwBevel.mode === 'bottom'
+                  ? 'bottom'
+                  : zDrwBevel.mode === 'both_horizontal'
+                    ? 'top_bottom'
+                    : 'top',
+              gapMm: zDrwBevel.gapMm,
+              angleDeg: zDrwBevel.angleDeg,
+            }
+          : undefined;
+
+      // Internal vertical dividers between horizontal drawer columns when separate_boxes
+      const zSubBounds: {leftX: number; rightX: number}[] = [];
+      if (zDrwCols > 1 && zSplitMode === 'separate_boxes') {
+        const divDepth = Math.max(
+          110,
+          D / 2 - backFrontFaceZ - (isInner ? zInternalSetback + T : 12),
+        );
+        const divZ = backFrontFaceZ + 2 + divDepth / 2;
+        const divCenters: number[] = [];
+
+        for (let ci = 0; ci < zDrwCols - 1; ci++) {
+          const splitX = round1(
+            drwRect.leftX + (ci + 1) * colFrontW + (ci + 0.5) * doorGap,
+          );
+          const minAllowed = effCellLeftX + 70 * (ci + 1) + ci * T;
+          const maxAllowed =
+            effCellRightX - 70 * (zDrwCols - 1 - ci) - (zDrwCols - 2 - ci) * T;
+          const divX = round1(
+            Math.max(minAllowed, Math.min(maxAllowed, splitX)),
+          );
+          divCenters.push(divX);
+          pushPanel({
+            localId: `zatt_${att.id}_drw_div_${ci + 1}`,
+            codeSuffix: `${zoneTag}-VT${ci + 1}`,
+            name: `${att.label} · Vách chia cột thoại #${ci + 1}`,
+            role: 'divider',
+            defaultMat: carcassMat,
+            thicknessOverride: T,
+            isFront: false,
+            localPosition: {x: divX, y: (yMin + yMax) / 2, z: divZ},
+            size3D: {x: T, y: cellH, z: divDepth},
+            axisMap: {
+              origin: {x: divX, y: (yMin + yMax) / 2, z: divZ},
+              uAxis: {x: 0, y: 1, z: 0},
+              vAxis: {x: 0, y: 0, z: 1},
+              nAxis: {x: 1, y: 0, z: 0},
+            },
+          });
+        }
+
+        for (let ci = 0; ci < zDrwCols; ci++) {
+          const sLeft = ci === 0 ? effCellLeftX : divCenters[ci - 1] + T / 2;
+          const sRight =
+            ci === zDrwCols - 1 ? effCellRightX : divCenters[ci] - T / 2;
+          zSubBounds.push({leftX: sLeft, rightX: sRight});
+        }
+      } else {
+        zSubBounds.push({leftX: effCellLeftX, rightX: effCellRightX});
+      }
+
+      const emitZoneDrawerBox = (
+        boxPrefix: string,
+        dNum: number,
+        subLabel: string,
+        subLeftX: number,
+        subRightX: number,
+        boxCenterY: number,
+        anim: Panel['animation'],
+      ) => {
+        emitConfiguredDrawerBox({
+          boxIdPrefix: boxPrefix,
+          codePrefix: `${zoneTag}-`,
+          namePrefix: `${att.label} · `,
+          dNum,
+          subLabel,
+          leftBoundaryLocalId: zLeftBoundId,
+          rightBoundaryLocalId: zRightBoundId,
+          subLeftX,
+          subRightX,
+          boxCenterY,
+          boxCenterZ,
+          boxH,
+          boxDepth: boxD,
+          slideType: zSlideType,
+          drwCfg: zDrwBoxCfg,
+          anim,
+        });
+      };
 
       for (let di = 0; di < zDrawers; di++) {
-        const dNum = drawerSeq++;
-        const cy = startY + slotH * (di + 0.5);
-        const fH = Math.max(65, slotH - doorGap);
+        const rawBot = drwRect.botY + di * (rowBaseH + doorGap);
+        const rawCy = rawBot + rowBaseH / 2;
+        const trimH =
+          zDrwBevel.mode === 'both_horizontal'
+            ? zDrwBevelCut * 1.5
+            : zDrwBevelCut;
+        const fH = Math.max(55, round1(rowBaseH - trimH));
+        const cy = round1(
+          zDrwBevel.mode === 'bottom'
+            ? rawCy + zDrwBevelCut / 2
+            : zDrwBevel.mode === 'both_horizontal'
+              ? rawCy
+              : rawCy - zDrwBevelCut / 2,
+        );
         const boxCenterY = cy - (zSlideType === 'undermount' ? 4 : 6);
-        const anim: Panel['animation'] = {
-          kind: 'drawer',
-          pullDistance: pullDist,
-          drawerIndex: di,
-        };
-        const prefix = `zatt_${att.id}_drw_${di + 1}`;
 
-        pushPanel({
-          localId: `${prefix}_front`,
-          codeSuffix: `${zoneTag}-MK${dNum}`,
-          name: `${att.label} · Mặt thoại #${di + 1}`,
-          role: 'drawer_front',
-          defaultMat: zoneFrontMat,
-          thicknessOverride: T,
-          isFront: true,
-          handleStyleOverride: zHandle,
-          doorStyleOverride: att.doorStyle ?? doorStyle,
-          localPosition: {x: cellCenterX, y: cy, z: drwFrontZ},
-          size3D: {x: drwFrontW, y: fH, z: T},
-          animation: anim,
-          axisMap: {
-            origin: {x: cellCenterX, y: cy, z: drwFrontZ},
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
+        if (zDrwCols > 1 && zSplitMode === 'separate_boxes') {
+          for (let ci = 0; ci < zDrwCols; ci++) {
+            const dNum = drawerSeq++;
+            const fCenterX = round1(
+              drwRect.leftX + ci * (colFrontW + doorGap) + colFrontW / 2,
+            );
+            const anim: Panel['animation'] = {
+              kind: 'drawer',
+              pullDistance: pullDist,
+              drawerIndex: di * zDrwCols + ci,
+            };
+            const prefix = `zatt_${att.id}_drw_${di + 1}_c${ci + 1}`;
+            const subTag = `H${di + 1}-C${ci + 1}`;
 
-        pushPanel({
-          localId: `${prefix}_side_l`,
-          codeSuffix: `${zoneTag}-HK${dNum}L`,
-          name: `${att.label} · Hồi thoại #${di + 1} (Trái)`,
-          role: 'drawer_side',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          localPosition: {
-            x: cellCenterX - boxOuterW / 2 + T / 2,
-            y: boxCenterY,
-            z: boxCenterZ,
-          },
-          size3D: {x: T, y: boxH, z: boxD},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: cellCenterX - boxOuterW / 2 + T / 2,
-              y: boxCenterY,
-              z: boxCenterZ,
-            },
-            uAxis: {x: 0, y: 0, z: 1},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 1, y: 0, z: 0},
-          },
-        });
+            pushPanel({
+              localId: `${prefix}_front`,
+              codeSuffix: `${zoneTag}-MK${dNum}`,
+              name: `${att.label} · Mặt thoại ${subTag}`,
+              role: 'drawer_front',
+              defaultMat: zoneFrontMat,
+              thicknessOverride: T,
+              isFront: true,
+              handleStyleOverride: zHandle,
+              handlePositionOverride: zHandlePos,
+              doorStyleOverride: zDrwStyle,
+              bevel45Info: zDrwBevelInfo,
+              localPosition: {x: fCenterX, y: cy, z: drwFrontZ},
+              size3D: {x: colFrontW, y: fH, z: T},
+              animation: anim,
+              axisMap: {
+                origin: {x: fCenterX, y: cy, z: drwFrontZ},
+                uAxis: {x: 1, y: 0, z: 0},
+                vAxis: {x: 0, y: 1, z: 0},
+                nAxis: {x: 0, y: 0, z: -1},
+              },
+            });
 
-        pushPanel({
-          localId: `${prefix}_side_r`,
-          codeSuffix: `${zoneTag}-HK${dNum}R`,
-          name: `${att.label} · Hồi thoại #${di + 1} (Phải)`,
-          role: 'drawer_side',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          localPosition: {
-            x: cellCenterX + boxOuterW / 2 - T / 2,
-            y: boxCenterY,
-            z: boxCenterZ,
-          },
-          size3D: {x: T, y: boxH, z: boxD},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: cellCenterX + boxOuterW / 2 - T / 2,
-              y: boxCenterY,
-              z: boxCenterZ,
-            },
-            uAxis: {x: 0, y: 0, z: 1},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: -1, y: 0, z: 0},
-          },
-        });
+            const sb = zSubBounds[ci];
+            emitZoneDrawerBox(
+              prefix,
+              dNum,
+              subTag,
+              sb.leftX,
+              sb.rightX,
+              boxCenterY,
+              anim,
+            );
+          }
+        } else {
+          const dNum = drawerSeq++;
+          const anim: Panel['animation'] = {
+            kind: 'drawer',
+            pullDistance: pullDist,
+            drawerIndex: di,
+          };
+          const prefix = `zatt_${att.id}_drw_${di + 1}`;
 
-        pushPanel({
-          localId: `${prefix}_inner_front`,
-          codeSuffix: `${zoneTag}-TK${dNum}T`,
-          name: `${att.label} · Thành trước thoại #${di + 1}`,
-          role: 'drawer_inner_front',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          localPosition: {
-            x: cellCenterX,
-            y: boxCenterY,
-            z: boxCenterZ + boxD / 2 - T / 2,
-          },
-          size3D: {x: boxInnerW, y: boxH, z: T},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: cellCenterX,
-              y: boxCenterY,
-              z: boxCenterZ + boxD / 2 - T / 2,
-            },
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
+          for (let ci = 0; ci < zDrwCols; ci++) {
+            const fCenterX = round1(
+              drwRect.leftX + ci * (colFrontW + doorGap) + colFrontW / 2,
+            );
+            const frontId =
+              zDrwCols === 1
+                ? `${prefix}_front`
+                : `${prefix}_c${ci + 1}_front`;
+            pushPanel({
+              localId: frontId,
+              codeSuffix:
+                zDrwCols === 1
+                  ? `${zoneTag}-MK${dNum}`
+                  : `${zoneTag}-MK${dNum}-${ci + 1}`,
+              name:
+                zDrwCols === 1
+                  ? `${att.label} · Mặt thoại #${di + 1}`
+                  : `${att.label} · Mặt thoại H${di + 1}-C${ci + 1}`,
+              role: 'drawer_front',
+              defaultMat: zoneFrontMat,
+              thicknessOverride: T,
+              isFront: true,
+              handleStyleOverride: zHandle,
+              handlePositionOverride: zHandlePos,
+              doorStyleOverride: zDrwStyle,
+              bevel45Info: zDrwBevelInfo,
+              localPosition: {x: fCenterX, y: cy, z: drwFrontZ},
+              size3D: {x: colFrontW, y: fH, z: T},
+              animation: anim,
+              axisMap: {
+                origin: {x: fCenterX, y: cy, z: drwFrontZ},
+                uAxis: {x: 1, y: 0, z: 0},
+                vAxis: {x: 0, y: 1, z: 0},
+                nAxis: {x: 0, y: 0, z: -1},
+              },
+            });
+          }
 
-        pushPanel({
-          localId: `${prefix}_back`,
-          codeSuffix: `${zoneTag}-TK${dNum}S`,
-          name: `${att.label} · Hậu thoại #${di + 1}`,
-          role: 'drawer_back',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          localPosition: {
-            x: cellCenterX,
-            y: boxCenterY,
-            z: boxCenterZ - boxD / 2 + T / 2,
-          },
-          size3D: {x: boxInnerW, y: boxH, z: T},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: cellCenterX,
-              y: boxCenterY,
-              z: boxCenterZ - boxD / 2 + T / 2,
-            },
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 0, y: 0, z: 1},
-          },
-        });
-
-        const bottomRecess = zSlideType === 'undermount' ? 12 : 6;
-        const drwBottomW = boxInnerW + 12;
-        const drwBottomD = boxD - 2 * T + 12;
-        pushPanel({
-          localId: `${prefix}_bottom`,
-          codeSuffix: `${zoneTag}-DK${dNum}`,
-          name: `${att.label} · Đáy thoại #${di + 1}`,
-          role: 'drawer_bottom',
-          defaultMat: backMat,
-          thicknessOverride: Tb,
-          isFront: false,
-          localPosition: {
-            x: cellCenterX,
-            y: boxCenterY - boxH / 2 + bottomRecess + Tb / 2,
-            z: boxCenterZ,
-          },
-          size3D: {x: drwBottomW, y: Tb, z: drwBottomD},
-          animation: anim,
-          axisMap: {
-            origin: {
-              x: cellCenterX,
-              y: boxCenterY - boxH / 2 + bottomRecess + Tb / 2,
-              z: boxCenterZ,
-            },
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 0, z: 1},
-            nAxis: {x: 0, y: 1, z: 0},
-          },
-        });
+          emitZoneDrawerBox(
+            prefix,
+            dNum,
+            `#${di + 1}`,
+            effCellLeftX,
+            effCellRightX,
+            boxCenterY,
+            anim,
+          );
+        }
       }
     }
 
-    // 8b-2. Gắn Cánh tủ vào ô không gian chia
-    if (att.doorMode && att.doorMode !== 'none' && cellW >= 100 && cellH >= 100) {
+    // 8b-2. Gắn Cánh tủ vào ô không gian chia (hoặc vùng gộp nhiều ô) — dùng chung computeZoneFrontRect với mặt thoại
+    const isSubsumedByMergedDoor =
+      !isMerged && mergedDoorCoveredKeys.has(att.spaceKey);
+    if (
+      !isSubsumedByMergedDoor &&
+      att.doorMode &&
+      att.doorMode !== 'none' &&
+      cellW >= 100 &&
+      cellH >= 100
+    ) {
       const zOverlay: DoorOverlayType = att.doorOverlay ?? config.doorOverlay;
       const zStyle: DoorFaceStyle = att.doorStyle ?? doorStyle;
       const zHandle: HandleStyle = att.doorHandleStyle ?? handleStyle;
+      const zDoorHandlePos: HandlePosition =
+        att.doorHandlePosition ?? config.handlePosition ?? 'auto';
       const isInset = zOverlay === 'inset';
-      const cover =
-        zOverlay === 'full_overlay'
-          ? Math.max(0, T - doorGap / 2)
-          : zOverlay === 'half_overlay'
-            ? Math.max(0, T / 2 - doorGap / 2)
-            : -doorGap;
 
-      const dW = Math.max(80, round1(cellW + 2 * cover));
-      const dH = Math.max(80, round1(cellH + 2 * cover));
-      const dLeftX = cellCenterX - dW / 2;
-      const dZ = isInset ? D / 2 - T / 2 - 1 : D / 2 + 2 + T / 2;
+      const doorRect = computeZoneFrontRect(xMin, xMax, yMin, yMax, zOverlay);
+      const rawDW = doorRect.width;
+      const rawDH = doorRect.height;
+      const rawDLeftX = doorRect.leftX;
+      const rawDCenterY = doorRect.centerY;
+
+      const zBevel = resolveBevel45Spec(
+        config,
+        zStyle,
+        att.doorMode,
+        att.bevel45GapMm,
+        att.bevel45Edge,
+      );
+      const zExtraTop =
+        zBevel.active &&
+        (zBevel.mode === 'top' || zBevel.mode === 'both_horizontal')
+          ? zBevel.extraGap
+          : 0;
+      const zExtraBot =
+        zBevel.active &&
+        (zBevel.mode === 'bottom' || zBevel.mode === 'both_horizontal')
+          ? zBevel.extraGap
+          : 0;
+      const zExtraVert =
+        zBevel.active && zBevel.mode === 'vertical_open' ? zBevel.extraGap : 0;
+
+      const dW = rawDW;
+      const dH = Math.max(70, round1(rawDH - zExtraTop - zExtraBot));
+      const dLeftX = rawDLeftX;
+      const dCenterX = round1(dLeftX + dW / 2);
+      const dCenterY = round1(rawDCenterY - zExtraTop / 2 + zExtraBot / 2);
+      const dZ = doorRect.z;
       const prefix = `zatt_${att.id}`;
+
+      const makeZBevelInfo = (
+        role: 'door_left' | 'door_right' | 'door_flip_up' | 'door_sliding',
+      ): PanelBevel45Info | undefined => {
+        if (!zBevel.active) return undefined;
+        let edge: PanelBevel45Info['edge'];
+        if (zBevel.mode === 'top') edge = 'top';
+        else if (zBevel.mode === 'bottom') edge = 'bottom';
+        else if (zBevel.mode === 'both_horizontal') edge = 'top_bottom';
+        else {
+          if (role === 'door_left') edge = 'right';
+          else if (role === 'door_right') edge = 'left';
+          else if (role === 'door_sliding') edge = 'left';
+          else edge = 'bottom';
+        }
+        return {edge, gapMm: zBevel.gapMm, angleDeg: zBevel.angleDeg};
+      };
 
       if (att.doorMode === 'sliding_2' || att.doorMode === 'sliding_3') {
         const leafCount = att.doorMode === 'sliding_3' ? 3 : 2;
@@ -2527,15 +3736,17 @@ export function generateModulePanels(
             thicknessOverride: T,
             isFront: true,
             doorStyleOverride: zStyle,
+            bevel45Info: makeZBevelInfo('door_sliding'),
             handleStyleOverride: zHandle,
-            localPosition: {x: leafCenterX, y: cellCenterY, z: leafZ},
+            handlePositionOverride: zDoorHandlePos,
+            localPosition: {x: leafCenterX, y: dCenterY, z: leafZ},
             size3D: {x: leafW, y: dH, z: T},
             animation: {
               kind: 'door_sliding',
               slideDistanceX: round1(slideDir * maxSlide),
             },
             axisMap: {
-              origin: {x: leafCenterX, y: cellCenterY, z: leafZ},
+              origin: {x: leafCenterX, y: dCenterY, z: leafZ},
               uAxis: {x: 0, y: 1, z: 0},
               vAxis: {x: 1, y: 0, z: 0},
               nAxis: {x: 0, y: 0, z: -1},
@@ -2553,28 +3764,32 @@ export function generateModulePanels(
           thicknessOverride: T,
           isFront: true,
           doorStyleOverride: zStyle,
+          bevel45Info: makeZBevelInfo('door_flip_up'),
           handleStyleOverride: zHandle,
-          localPosition: {x: cellCenterX, y: cellCenterY, z: dZ},
+          handlePositionOverride: zDoorHandlePos,
+          localPosition: {x: dCenterX, y: dCenterY, z: dZ},
           size3D: {x: dW, y: dH, z: T},
           animation: {
             kind: 'door_flip_up',
             pivot: {
-              x: cellCenterX,
-              y: cellCenterY + dH / 2 - 8,
+              x: dCenterX,
+              y: dCenterY + dH / 2 - 8,
               z: dZ - T / 2,
             },
           },
           axisMap: {
-            origin: {x: cellCenterX, y: cellCenterY, z: dZ},
+            origin: {x: dCenterX, y: dCenterY, z: dZ},
             uAxis: {x: 0, y: 1, z: 0},
             vAxis: {x: 1, y: 0, z: 0},
             nAxis: {x: 0, y: 0, z: -1},
           },
         });
       } else if (att.doorMode === 'double') {
-        const singleW = Math.max(70, (dW - doorGap) / 2);
+        const centerGap =
+          zExtraVert > 0 ? Math.max(doorGap, zBevel.gapMm) : doorGap;
+        const singleW = Math.max(70, round1((dW - centerGap) / 2));
         const leftCX = dLeftX + singleW / 2;
-        const rightCX = dLeftX + singleW + doorGap + singleW / 2;
+        const rightCX = dLeftX + singleW + centerGap + singleW / 2;
         const cNumL = doorSeq++;
         const cNumR = doorSeq++;
         pushPanel({
@@ -2586,15 +3801,17 @@ export function generateModulePanels(
           thicknessOverride: T,
           isFront: true,
           doorStyleOverride: zStyle,
+          bevel45Info: makeZBevelInfo('door_left'),
           handleStyleOverride: zHandle,
-          localPosition: {x: leftCX, y: cellCenterY, z: dZ},
+          handlePositionOverride: zDoorHandlePos,
+          localPosition: {x: leftCX, y: dCenterY, z: dZ},
           size3D: {x: singleW, y: dH, z: T},
           animation: {
             kind: 'door_left',
-            pivot: {x: leftCX - singleW / 2 + 6, y: cellCenterY, z: dZ - T / 2},
+            pivot: {x: leftCX - singleW / 2 + 6, y: dCenterY, z: dZ - T / 2},
           },
           axisMap: {
-            origin: {x: leftCX, y: cellCenterY, z: dZ},
+            origin: {x: leftCX, y: dCenterY, z: dZ},
             uAxis: {x: 0, y: 1, z: 0},
             vAxis: {x: 1, y: 0, z: 0},
             nAxis: {x: 0, y: 0, z: -1},
@@ -2609,19 +3826,21 @@ export function generateModulePanels(
           thicknessOverride: T,
           isFront: true,
           doorStyleOverride: zStyle,
+          bevel45Info: makeZBevelInfo('door_right'),
           handleStyleOverride: zHandle,
-          localPosition: {x: rightCX, y: cellCenterY, z: dZ},
+          handlePositionOverride: zDoorHandlePos,
+          localPosition: {x: rightCX, y: dCenterY, z: dZ},
           size3D: {x: singleW, y: dH, z: T},
           animation: {
             kind: 'door_right',
             pivot: {
               x: rightCX + singleW / 2 - 6,
-              y: cellCenterY,
+              y: dCenterY,
               z: dZ - T / 2,
             },
           },
           axisMap: {
-            origin: {x: rightCX, y: cellCenterY, z: dZ},
+            origin: {x: rightCX, y: dCenterY, z: dZ},
             uAxis: {x: 0, y: 1, z: 0},
             vAxis: {x: 1, y: 0, z: 0},
             nAxis: {x: 0, y: 0, z: -1},
@@ -2630,6 +3849,10 @@ export function generateModulePanels(
       } else {
         const isLeft = att.doorMode === 'left';
         const cNum = doorSeq++;
+        const effW = Math.max(70, round1(dW - zExtraVert));
+        const effCX = isLeft
+          ? dCenterX - zExtraVert / 2
+          : dCenterX + zExtraVert / 2;
         pushPanel({
           localId: `${prefix}_${isLeft ? 'door_left' : 'door_right'}`,
           codeSuffix: `${zoneTag}-C${cNum}`,
@@ -2639,26 +3862,104 @@ export function generateModulePanels(
           thicknessOverride: T,
           isFront: true,
           doorStyleOverride: zStyle,
+          bevel45Info: makeZBevelInfo(isLeft ? 'door_left' : 'door_right'),
           handleStyleOverride: zHandle,
-          localPosition: {x: cellCenterX, y: cellCenterY, z: dZ},
-          size3D: {x: dW, y: dH, z: T},
+          handlePositionOverride: zDoorHandlePos,
+          localPosition: {x: effCX, y: dCenterY, z: dZ},
+          size3D: {x: effW, y: dH, z: T},
           animation: {
             kind: isLeft ? 'door_left' : 'door_right',
             pivot: {
-              x: isLeft
-                ? cellCenterX - dW / 2 + 6
-                : cellCenterX + dW / 2 - 6,
-              y: cellCenterY,
+              x: isLeft ? effCX - effW / 2 + 6 : effCX + effW / 2 - 6,
+              y: dCenterY,
               z: dZ - T / 2,
             },
           },
           axisMap: {
-            origin: {x: cellCenterX, y: cellCenterY, z: dZ},
+            origin: {x: effCX, y: dCenterY, z: dZ},
             uAxis: {x: 0, y: 1, z: 0},
             vAxis: {x: 1, y: 0, z: 0},
             nAxis: {x: 0, y: 0, z: -1},
           },
         });
+      }
+
+      // Optional recessed shadow backing strip for 45° bevel zone doors
+      if (zBevel.active && config.bevel45ShadowBacking && zBevel.gapMm >= 8) {
+        const shadowStripZ = D / 2 - T / 2 - 20;
+        if (zExtraTop > 0) {
+          pushPanel({
+            localId: `${prefix}_bevel_shadow_top`,
+            codeSuffix: `${zoneTag}-V45T`,
+            name: `${att.label} · Thanh lót khe vát 45° trên`,
+            role: 'door_stopper',
+            defaultMat: zoneFrontMat,
+            thicknessOverride: T,
+            isFront: false,
+            localPosition: {
+              x: cellCenterX,
+              y: dCenterY + dH / 2 + zBevel.gapMm / 2,
+              z: shadowStripZ,
+            },
+            size3D: {x: cellW, y: Math.max(28, zBevel.gapMm + 22), z: T},
+            axisMap: {
+              origin: {
+                x: cellCenterX,
+                y: dCenterY + dH / 2 + zBevel.gapMm / 2,
+                z: shadowStripZ,
+              },
+              uAxis: {x: 1, y: 0, z: 0},
+              vAxis: {x: 0, y: 1, z: 0},
+              nAxis: {x: 0, y: 0, z: -1},
+            },
+          });
+        }
+        if (zExtraBot > 0) {
+          pushPanel({
+            localId: `${prefix}_bevel_shadow_bot`,
+            codeSuffix: `${zoneTag}-V45D`,
+            name: `${att.label} · Thanh lót khe vát 45° dưới`,
+            role: 'door_stopper',
+            defaultMat: zoneFrontMat,
+            thicknessOverride: T,
+            isFront: false,
+            localPosition: {
+              x: cellCenterX,
+              y: dCenterY - dH / 2 - zBevel.gapMm / 2,
+              z: shadowStripZ,
+            },
+            size3D: {x: cellW, y: Math.max(28, zBevel.gapMm + 22), z: T},
+            axisMap: {
+              origin: {
+                x: cellCenterX,
+                y: dCenterY - dH / 2 - zBevel.gapMm / 2,
+                z: shadowStripZ,
+              },
+              uAxis: {x: 1, y: 0, z: 0},
+              vAxis: {x: 0, y: 1, z: 0},
+              nAxis: {x: 0, y: 0, z: -1},
+            },
+          });
+        }
+        if (zExtraVert > 0 && att.doorMode === 'double') {
+          pushPanel({
+            localId: `${prefix}_bevel_shadow_mid`,
+            codeSuffix: `${zoneTag}-V45G`,
+            name: `${att.label} · Thanh lót khe vát 45° giữa`,
+            role: 'door_stopper',
+            defaultMat: zoneFrontMat,
+            thicknessOverride: T,
+            isFront: false,
+            localPosition: {x: dCenterX, y: dCenterY, z: shadowStripZ},
+            size3D: {x: Math.max(36, zBevel.gapMm + 26), y: Math.max(60, cellH), z: T},
+            axisMap: {
+              origin: {x: dCenterX, y: dCenterY, z: shadowStripZ},
+              uAxis: {x: 0, y: 1, z: 0},
+              vAxis: {x: 1, y: 0, z: 0},
+              nAxis: {x: 0, y: 0, z: -1},
+            },
+          });
+        }
       }
     }
   });
@@ -2759,132 +4060,280 @@ export function generateModulePanels(
     }
   }
 
-  // 10. Chi tiết chặn cánh (Door Stopper Strips inside cabinet front)
+  // 10. Chi tiết chặn cánh chuyên sâu (Deep Door Stopper Strips inside cabinet front)
   const ds = config.doorStopper;
   if (ds?.enabled) {
-    const stopW = Math.max(20, Math.min(100, ds.widthMm || 40));
-    const stopSetback = Math.max(0, Math.min(D - T - 20, ds.setbackMm ?? T + 2));
-    const stopZ = D / 2 - stopSetback - T / 2;
+    const sides = resolveDoorStopperSides(ds);
+    const stopW = Math.max(15, Math.min(120, ds.widthMm || 40));
+    const stopT =
+      ds.thicknessMm && ds.thicknessMm > 0
+        ? Math.max(6, Math.min(36, ds.thicknessMm))
+        : T;
+    const isEdgeOrientation = ds.orientation === 'edge';
+    const effSetback = Math.max(
+      0,
+      Math.min(D - stopT - 15, resolveDoorStopperEffectiveSetback(ds, T)),
+    );
+    const hingeClear = Math.max(0, Math.min(140, ds.hingeClearanceMm ?? 0));
+    const stopMat =
+      ds.materialMode === 'front'
+        ? frontMat
+        : ds.materialMode === 'custom' && ds.materialId
+          ? findMaterial(projectMaterials, ds.materialId, 0)
+          : carcassMat;
+    const ebVal = ds.edgeBandingFront === false ? 0 : config.edgeBandingThickness;
+    const stopperEdgeBand: EdgeBanding = {
+      top: ebVal,
+      bottom: ebVal,
+      left: 0,
+      right: 0,
+    };
+    const scope = ds.scope ?? 'all_bays';
+    const targetBays = new Set(ds.targetBayIndices ?? []);
+
+    // Z position & cross-section depend on flat (parallel to door) vs edge (cleat lying flat on wall/top/bottom)
+    const stopDepthZ = isEdgeOrientation ? stopW : stopT;
+    const stopFaceW = isEdgeOrientation ? stopT : stopW;
+    const stopZ = D / 2 - effSetback - stopDepthZ / 2;
+
+    const emitStopperSet = (
+      zonePrefix: string,
+      zoneTag: string,
+      zoneLabelPrefix: string,
+      xLeft: number,
+      xRight: number,
+      yMin: number,
+      yMax: number,
+      bayIndex?: number,
+    ) => {
+      const spanW = Math.max(40, round1(xRight - xLeft));
+      const spanH = Math.max(40, round1(yMax - yMin));
+      const cx = (xLeft + xRight) / 2;
+      const cy = (yMin + yMax) / 2;
+
+      // Trim vertical side stoppers so they sit cleanly between top/bottom stoppers AND respect hinge clearance
+      const vertTopTrim = (sides.top ? stopFaceW : 0) + hingeClear;
+      const vertBotTrim = (sides.bottom ? stopFaceW : 0) + hingeClear;
+      const sideH = Math.max(40, round1(spanH - vertTopTrim - vertBotTrim));
+      const sideCY = round1((yMin + vertBotTrim + (yMax - vertTopTrim)) / 2);
+
+      // Center vertical mullion stopper sits cleanly between top & bottom stoppers
+      const midTopTrim = sides.top ? stopFaceW : 0;
+      const midBotTrim = sides.bottom ? stopFaceW : 0;
+      const midH = Math.max(40, round1(spanH - midTopTrim - midBotTrim));
+      const midCY = round1((yMin + midBotTrim + (yMax - midTopTrim)) / 2);
+
+      if (sides.top) {
+        const ty = yMax - stopFaceW / 2;
+        pushPanel({
+          localId: `${zonePrefix}door_stopper_top`,
+          codeSuffix: `${zoneTag}CC-T`,
+          name: `${zoneLabelPrefix}Thanh chặn cánh trên`,
+          role: 'door_stopper',
+          defaultMat: stopMat,
+          thicknessOverride: stopT,
+          isFront: false,
+          bayIndex,
+          edgeBandingOverride: stopperEdgeBand,
+          localPosition: {x: cx, y: ty, z: stopZ},
+          size3D: {x: spanW, y: stopFaceW, z: stopDepthZ},
+          axisMap: isEdgeOrientation
+            ? {
+                origin: {x: cx, y: ty, z: stopZ},
+                uAxis: {x: 1, y: 0, z: 0},
+                vAxis: {x: 0, y: 0, z: 1},
+                nAxis: {x: 0, y: -1, z: 0},
+              }
+            : {
+                origin: {x: cx, y: ty, z: stopZ},
+                uAxis: {x: 1, y: 0, z: 0},
+                vAxis: {x: 0, y: 1, z: 0},
+                nAxis: {x: 0, y: 0, z: -1},
+              },
+        });
+      }
+
+      if (sides.bottom) {
+        const by = yMin + stopFaceW / 2;
+        pushPanel({
+          localId: `${zonePrefix}door_stopper_bottom`,
+          codeSuffix: `${zoneTag}CC-D`,
+          name: `${zoneLabelPrefix}Thanh chặn cánh dưới`,
+          role: 'door_stopper',
+          defaultMat: stopMat,
+          thicknessOverride: stopT,
+          isFront: false,
+          bayIndex,
+          edgeBandingOverride: stopperEdgeBand,
+          localPosition: {x: cx, y: by, z: stopZ},
+          size3D: {x: spanW, y: stopFaceW, z: stopDepthZ},
+          axisMap: isEdgeOrientation
+            ? {
+                origin: {x: cx, y: by, z: stopZ},
+                uAxis: {x: 1, y: 0, z: 0},
+                vAxis: {x: 0, y: 0, z: 1},
+                nAxis: {x: 0, y: 1, z: 0},
+              }
+            : {
+                origin: {x: cx, y: by, z: stopZ},
+                uAxis: {x: 1, y: 0, z: 0},
+                vAxis: {x: 0, y: 1, z: 0},
+                nAxis: {x: 0, y: 0, z: -1},
+              },
+        });
+      }
+
+      if (sides.centerVertical && spanW >= 120) {
+        pushPanel({
+          localId: `${zonePrefix}door_stopper_center`,
+          codeSuffix: `${zoneTag}CC-G`,
+          name: `${zoneLabelPrefix}Đố chặn cánh giữa`,
+          role: 'door_stopper',
+          defaultMat: stopMat,
+          thicknessOverride: stopT,
+          isFront: false,
+          bayIndex,
+          edgeBandingOverride: stopperEdgeBand,
+          localPosition: {x: cx, y: midCY, z: stopZ},
+          size3D: {x: stopW, y: midH, z: stopT},
+          axisMap: {
+            origin: {x: cx, y: midCY, z: stopZ},
+            uAxis: {x: 0, y: 1, z: 0},
+            vAxis: {x: 1, y: 0, z: 0},
+            nAxis: {x: 0, y: 0, z: -1},
+          },
+        });
+      }
+
+      if (sides.left) {
+        const lx = xLeft + stopFaceW / 2;
+        pushPanel({
+          localId: `${zonePrefix}door_stopper_left`,
+          codeSuffix: `${zoneTag}CC-L`,
+          name: `${zoneLabelPrefix}Nẹp chặn cánh trái`,
+          role: 'door_stopper',
+          defaultMat: stopMat,
+          thicknessOverride: stopT,
+          isFront: false,
+          bayIndex,
+          edgeBandingOverride: stopperEdgeBand,
+          localPosition: {x: lx, y: sideCY, z: stopZ},
+          size3D: {x: stopFaceW, y: sideH, z: stopDepthZ},
+          axisMap: isEdgeOrientation
+            ? {
+                origin: {x: lx, y: sideCY, z: stopZ},
+                uAxis: {x: 0, y: 1, z: 0},
+                vAxis: {x: 0, y: 0, z: 1},
+                nAxis: {x: 1, y: 0, z: 0},
+              }
+            : {
+                origin: {x: lx, y: sideCY, z: stopZ},
+                uAxis: {x: 0, y: 1, z: 0},
+                vAxis: {x: 1, y: 0, z: 0},
+                nAxis: {x: 0, y: 0, z: -1},
+              },
+        });
+      }
+
+      if (sides.right) {
+        const rx = xRight - stopFaceW / 2;
+        pushPanel({
+          localId: `${zonePrefix}door_stopper_right`,
+          codeSuffix: `${zoneTag}CC-R`,
+          name: `${zoneLabelPrefix}Nẹp chặn cánh phải`,
+          role: 'door_stopper',
+          defaultMat: stopMat,
+          thicknessOverride: stopT,
+          isFront: false,
+          bayIndex,
+          edgeBandingOverride: stopperEdgeBand,
+          localPosition: {x: rx, y: sideCY, z: stopZ},
+          size3D: {x: stopFaceW, y: sideH, z: stopDepthZ},
+          axisMap: isEdgeOrientation
+            ? {
+                origin: {x: rx, y: sideCY, z: stopZ},
+                uAxis: {x: 0, y: 1, z: 0},
+                vAxis: {x: 0, y: 0, z: 1},
+                nAxis: {x: -1, y: 0, z: 0},
+              }
+            : {
+                origin: {x: rx, y: sideCY, z: stopZ},
+                uAxis: {x: 0, y: 1, z: 0},
+                vAxis: {x: 1, y: 0, z: 0},
+                nAxis: {x: 0, y: 0, z: -1},
+              },
+        });
+      }
+    };
+
     const cavMinY = plinthH + bottomWallT;
     const cavMaxY = carcassTopY - topWallT;
-    const cavH = Math.max(40, cavMaxY - cavMinY);
 
     bays.forEach((bay, bIdx) => {
+      const col = bay.col;
+      const colOverlay = col.doorOverlay ?? config.doorOverlay;
+      if (scope === 'doors_only' && col.doorMode === 'none') return;
+      if (scope === 'inset_only' && (col.doorMode === 'none' || colOverlay !== 'inset')) {
+        return;
+      }
+      if (scope === 'selected_bays' && !targetBays.has(bIdx)) return;
+
       const bayTag = bays.length > 1 ? `K${bIdx + 1}-` : '';
       const bayPrefix = bays.length > 1 ? `c${bIdx + 1}_` : '';
-
-      if (ds.placement === 'top' || ds.placement === 'top_bottom') {
-        const cy = cavMaxY - stopW / 2;
-        pushPanel({
-          localId: `${bayPrefix}door_stopper_top`,
-          codeSuffix: `${bayTag}CC-T`,
-          name: `${bays.length > 1 ? `K${bIdx + 1} · ` : ''}Thanh chặn cánh trên`,
-          role: 'door_stopper',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bIdx,
-          localPosition: {x: bay.bayCenterX, y: cy, z: stopZ},
-          size3D: {x: bay.bayW, y: stopW, z: T},
-          axisMap: {
-            origin: {x: bay.bayCenterX, y: cy, z: stopZ},
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
-      }
-
-      if (ds.placement === 'bottom' || ds.placement === 'top_bottom') {
-        const cy = cavMinY + stopW / 2;
-        pushPanel({
-          localId: `${bayPrefix}door_stopper_bottom`,
-          codeSuffix: `${bayTag}CC-D`,
-          name: `${bays.length > 1 ? `K${bIdx + 1} · ` : ''}Thanh chặn cánh dưới`,
-          role: 'door_stopper',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bIdx,
-          localPosition: {x: bay.bayCenterX, y: cy, z: stopZ},
-          size3D: {x: bay.bayW, y: stopW, z: T},
-          axisMap: {
-            origin: {x: bay.bayCenterX, y: cy, z: stopZ},
-            uAxis: {x: 1, y: 0, z: 0},
-            vAxis: {x: 0, y: 1, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
-      }
-
-      if (ds.placement === 'center_vertical') {
-        const cy = cavMinY + cavH / 2;
-        pushPanel({
-          localId: `${bayPrefix}door_stopper_center`,
-          codeSuffix: `${bayTag}CC-G`,
-          name: `${bays.length > 1 ? `K${bIdx + 1} · ` : ''}Đố chặn cánh giữa`,
-          role: 'door_stopper',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bIdx,
-          localPosition: {x: bay.bayCenterX, y: cy, z: stopZ},
-          size3D: {x: stopW, y: cavH, z: T},
-          axisMap: {
-            origin: {x: bay.bayCenterX, y: cy, z: stopZ},
-            uAxis: {x: 0, y: 1, z: 0},
-            vAxis: {x: 1, y: 0, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
-      }
-
-      if (ds.placement === 'sides') {
-        const cy = cavMinY + cavH / 2;
-        pushPanel({
-          localId: `${bayPrefix}door_stopper_left`,
-          codeSuffix: `${bayTag}CC-L`,
-          name: `${bays.length > 1 ? `K${bIdx + 1} · ` : ''}Nẹp chặn cánh trái`,
-          role: 'door_stopper',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bIdx,
-          localPosition: {x: bay.leftWallX + stopW / 2, y: cy, z: stopZ},
-          size3D: {x: stopW, y: cavH, z: T},
-          axisMap: {
-            origin: {x: bay.leftWallX + stopW / 2, y: cy, z: stopZ},
-            uAxis: {x: 0, y: 1, z: 0},
-            vAxis: {x: 1, y: 0, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
-        pushPanel({
-          localId: `${bayPrefix}door_stopper_right`,
-          codeSuffix: `${bayTag}CC-R`,
-          name: `${bays.length > 1 ? `K${bIdx + 1} · ` : ''}Nẹp chặn cánh phải`,
-          role: 'door_stopper',
-          defaultMat: carcassMat,
-          thicknessOverride: T,
-          isFront: false,
-          bayIndex: bIdx,
-          localPosition: {x: bay.rightWallX - stopW / 2, y: cy, z: stopZ},
-          size3D: {x: stopW, y: cavH, z: T},
-          axisMap: {
-            origin: {x: bay.rightWallX - stopW / 2, y: cy, z: stopZ},
-            uAxis: {x: 0, y: 1, z: 0},
-            vAxis: {x: 1, y: 0, z: 0},
-            nAxis: {x: 0, y: 0, z: -1},
-          },
-        });
-      }
+      const bayLabel = bays.length > 1 ? `K${bIdx + 1} · ` : '';
+      emitStopperSet(
+        bayPrefix,
+        bayTag,
+        bayLabel,
+        bay.leftWallX,
+        bay.rightWallX,
+        cavMinY,
+        cavMaxY,
+        bIdx,
+      );
     });
+
+    // Optional: also emit precision door stoppers for compartment / merged door zones
+    if (ds.applyToMergedZones && spaceAttachments.length > 0) {
+      spaceAttachments.forEach((att, idx) => {
+        if (!att.doorMode || att.doorMode === 'none') return;
+        const isMerged = Boolean(
+          att.isMergedGroup || (att.mergedSpaceKeys?.length ?? 0) > 1,
+        );
+        if (!isMerged && mergedDoorCoveredKeys.has(att.spaceKey)) return;
+        const zOverlay = att.doorOverlay ?? config.doorOverlay;
+        if (scope === 'inset_only' && zOverlay !== 'inset') return;
+
+        emitStopperSet(
+          `zstop_${att.id}_`,
+          `O${idx + 1}-`,
+          `${att.label} · `,
+          -W / 2 + att.xMinMm,
+          -W / 2 + att.xMaxMm,
+          att.yMinMm,
+          att.yMaxMm,
+        );
+      });
+    }
   }
 
-  // 11. Tự động phát hiện & tạo khấu ván giao nhau có khử góc dao (Dogbone / T-Bone)
-  applyIntersectionNotches(panels, config.panelNotchConfig);
+  // 10.5. Loại bỏ các chi tiết đã bị người dùng xóa (Delete)
+  const deletedSet =
+    mod.deletedPanelLocalIds && mod.deletedPanelLocalIds.length > 0
+      ? new Set(mod.deletedPanelLocalIds)
+      : null;
+  const activePanels = deletedSet
+    ? panels.filter((p) => !deletedSet.has(p.localId))
+    : panels;
 
-  return panels;
+  // 11. Tự động phát hiện & tạo khấu ván giao nhau / khấu âm dương theo cặp chọn có khử góc dao
+  applyIntersectionNotches(
+    activePanels,
+    config.panelNotchConfig,
+    mod.manualNotchPairs,
+  );
+
+  return activePanels;
 }
 
 export function generateSystemPanels(

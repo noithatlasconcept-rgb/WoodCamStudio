@@ -11,6 +11,8 @@ export interface NumericInputProps {
   className?: string;
   ariaLabel?: string;
   onChange: (val: number) => void;
+  /** Fired on Enter or blur after clamping/parsing, even if onChange already synced the value while typing */
+  onCommit?: (val: number) => void;
 }
 
 /**
@@ -30,6 +32,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   className = '',
   ariaLabel,
   onChange,
+  onCommit,
 }) => {
   const [draft, setDraft] = useState<string>(() => formatNum(value));
   const [focused, setFocused] = useState(false);
@@ -73,6 +76,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
     if (finalVal !== value) {
       onChange(finalVal);
     }
+    onCommit?.(finalVal);
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
