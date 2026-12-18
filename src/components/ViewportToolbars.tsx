@@ -1,38 +1,28 @@
-import React, {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {
-  AlignStartVertical,
-  ArrowDownToLine,
-  ArrowLeftToLine,
-  ArrowRightToLine,
+  AlignHorizontalJustifyStart,
   Box,
-  Compass,
   Crosshair,
-  DoorClosed,
   DoorOpen,
   Eye,
   EyeOff,
-  FlipHorizontal2,
   Hand,
-  Home,
   Keyboard,
   Layers,
-  LayoutList,
   Magnet,
   Maximize2,
   MousePointer2,
-  MousePointerClick,
   Move,
   Orbit,
-  Paintbrush,
-  PanelBottom,
+  PaintBucket,
+  RotateCcw,
   Ruler,
   Scissors,
-  SlidersHorizontal,
-  Square,
-  SquareDashed,
-  SquareSplitHorizontal,
-  X,
+  Sliders,
+  Sparkles,
+  Wrench,
 } from 'lucide-react';
+import {NumericInput} from './NumericInput';
 import {
   CabinetModule,
   CameraViewId,
@@ -42,7 +32,6 @@ import {
   SectionCutState,
   SelectionMode,
   ShortcutMap,
-  SnapAxisLock,
   SnapConfig,
   SnapPoint3D,
   ViewportNavTool,
@@ -53,7 +42,6 @@ interface ViewportToolbarsProps {
   room: RoomConfig;
   partVisibility: PartVisibility;
   onChangePartVisibility: (next: PartVisibility) => void;
-  // Individual part hide / unhide + shortcuts
   hiddenPanels: Panel[];
   selectedPanel: Panel | null;
   onHideSelected: () => void;
@@ -61,10 +49,8 @@ interface ViewportToolbarsProps {
   onUnhideAllPanels: () => void;
   shortcuts: ShortcutMap;
   onOpenShortcutsModal: () => void;
-  // SketchUp camera navigation tool
   navTool: ViewportNavTool;
   onChangeNavTool: (tool: ViewportNavTool) => void;
-  // Visual inspection overlays
   showEdgeBanding3D: boolean;
   onToggleEdgeBanding3D: () => void;
   showJoinery3D: boolean;
@@ -82,7 +68,6 @@ interface ViewportToolbarsProps {
   onChangeSelectionMode: (mode: SelectionMode) => void;
   moveMode: boolean;
   onToggleMoveMode: () => void;
-  // OSNAP & Align props
   snapConfig: SnapConfig;
   onChangeSnapConfig: (next: SnapConfig) => void;
   pointSnapMode: boolean;
@@ -98,7 +83,33 @@ interface ViewportToolbarsProps {
   onChangeExplodeAmount: (val: number) => void;
 }
 
-export const ViewportToolbars: React.FC<ViewportToolbarsProps> = ({
+type OpenPopover =
+  | null
+  | 'visibility'
+  | 'hidden'
+  | 'camera'
+  | 'section'
+  | 'explode'
+  | 'snap';
+
+const CAMERA_VIEWS: {id: CameraViewId; label: string; short: string}[] = [
+  {id: 'iso', label: 'Phối cảnh 3D (ISO)', short: '3D'},
+  {id: 'front', label: 'Mặt đứng (Front)', short: 'Trước'},
+  {id: 'top', label: 'Mặt bằng (Top)', short: 'Trên'},
+  {id: 'left', label: 'Mặt trái (Left)', short: 'Trái'},
+  {id: 'right', label: 'Mặt phải (Right)', short: 'Phải'},
+  {id: 'back', label: 'Mặt sau (Back)', short: 'Sau'},
+];
+
+const VISIBILITY_ITEMS: {key: keyof PartVisibility; label: string}[] = [
+  {key: 'doors', label: 'Cánh tủ & Mặt kéo'},
+  {key: 'carcass', label: 'Thùng tủ (Hồi, Nóc, Đáy)'},
+  {key: 'internals', label: 'Đợt & Vách chia trong'},
+  {key: 'back', label: 'Tấm hậu 9mm'},
+  {key: 'walls', label: 'Khung phòng & Tường'},
+];
+
+export function ViewportToolbars({
   activeModule,
   room,
   partVisibility,
@@ -142,747 +153,809 @@ export const ViewportToolbars: React.FC<ViewportToolbarsProps> = ({
   onToggleOpenDoors,
   explodeAmount,
   onChangeExplodeAmount,
-}) => {
-  const [hiddenMenuOpen, setHiddenMenuOpen] = useState(false);
+}: ViewportToolbarsProps) {
+  const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  const togglePart = (key: keyof PartVisibility) => {
-    onChangePartVisibility({
-      ...partVisibility,
-      [key]: !partVisibility[key],
-    });
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current) return;
+      if (!rootRef.current.contains(e.target as Node)) {
+        setOpenPopover(null);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, []);
+
+  const togglePopover = (id: OpenPopover) => {
+    setOpenPopover((cur) => (cur === id ? null : id));
   };
 
-  const sectionRange =
+  const hiddenCount = (
+    Object.keys(partVisibility) as (keyof PartVisibility)[]
+  ).filter((k) => !partVisibility[k]).length;
+
+  const currentCamShort =
+    CAMERA_VIEWS.find((v) => v.id === cameraView)?.short ?? '3D';
+
+  const maxAxisVal =
     sectionCut.axis === 'x'
-      ? {min: -Math.round(room.width / 2), max: Math.round(room.width / 2)}
+      ? room.width
       : sectionCut.axis === 'y'
-        ? {min: 50, max: Math.round(room.ceilingHeight)}
-        : {min: -Math.round(room.depth / 2), max: Math.round(room.depth / 2)};
+        ? room.ceilingHeight
+        : room.depth;
 
-  const visibilityItems: {
-    key: keyof PartVisibility;
-    label: string;
-    title: string;
-    icon: React.ReactNode;
-  }[] = [
-    {
-      key: 'doors',
-      label: 'Cánh',
-      title: `Ẩn/Hiện cánh tủ & mặt ngăn kéo (Phím ${shortcuts.toggleDoors})`,
-      icon: <DoorClosed className="h-3.5 w-3.5" />,
-    },
-    {
-      key: 'carcass',
-      label: 'Thùng',
-      title: 'Ẩn/Hiện chi tiết thùng tủ (hồi, nóc, đáy, chân đế)',
-      icon: <Box className="h-3.5 w-3.5" />,
-    },
-    {
-      key: 'internals',
-      label: 'Đợt/Kéo',
-      title: 'Ẩn/Hiện đợt ngang & thùng ngăn kéo bên trong',
-      icon: <LayoutList className="h-3.5 w-3.5" />,
-    },
-    {
-      key: 'back',
-      label: 'Hậu',
-      title: 'Ẩn/Hiện tấm hậu tủ',
-      icon: <SquareSplitHorizontal className="h-3.5 w-3.5" />,
-    },
-    {
-      key: 'walls',
-      label: 'Tường',
-      title: 'Ẩn/Hiện tường bao phòng',
-      icon: <Home className="h-3.5 w-3.5" />,
-    },
-  ];
+  const canHideNow = Boolean(selectedPanel || activeModule);
 
-  const cameraButtons: {
-    id: CameraViewId;
-    label: string;
-    title: string;
-    icon: React.ReactNode;
-  }[] = [
-    {
-      id: 'iso',
-      label: '3D',
-      title: 'Góc nhìn phối cảnh 3D (Isometric)',
-      icon: <Compass className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'front',
-      label: 'Trước',
-      title: 'Mặt đứng chính diện',
-      icon: <Square className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'back',
-      label: 'Sau',
-      title: 'Mặt đứng sau',
-      icon: <SquareDashed className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'left',
-      label: 'Trái',
-      title: 'Mặt cạnh trái',
-      icon: <ArrowLeftToLine className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'right',
-      label: 'Phải',
-      title: 'Mặt cạnh phải',
-      icon: <ArrowRightToLine className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'top',
-      label: 'Bằng',
-      title: 'Mặt bằng từ trên xuống',
-      icon: <ArrowDownToLine className="h-3.5 w-3.5" />,
-    },
-  ];
-
-  const axisLocks: {id: SnapAxisLock; label: string; title: string}[] = [
-    {id: 'xyz', label: 'XYZ', title: 'Bắt điểm tự do cả 3 trục X, Y, Z'},
-    {
-      id: 'xz',
-      label: 'XZ',
-      title: 'Chỉ di chuyển trên mặt bằng ngang (giữ nguyên cao độ Y)',
-    },
-    {id: 'x', label: 'X', title: 'Khóa chỉ trượt theo trục ngang X'},
-    {id: 'y', label: 'Y', title: 'Khóa chỉ nâng/hạ theo cao độ Y'},
-    {id: 'z', label: 'Z', title: 'Khóa chỉ trượt ra/vào theo chiều sâu Z'},
-  ];
+  const btnBase =
+    'flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0';
+  const btnIdle = 'text-slate-300 hover:bg-white/[0.08] hover:text-white';
+  const btnActive = 'bg-blue-500/20 text-blue-300 ring-1 ring-blue-400/35';
+  const btnSolidActive = 'bg-blue-600 text-white shadow-sm shadow-blue-950/50';
+  const dockSurface =
+    'rounded-xl border border-white/[0.09] bg-[#131722]/92 shadow-[0_12px_36px_rgba(0,0,0,0.45)] backdrop-blur-md';
+  const popoverSurface =
+    'rounded-xl border border-white/[0.1] bg-[#161B27]/96 shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-md';
 
   return (
-    <>
-      {/* TOP-LEFT: Part Visibility, Hide Selected Detail & Visual Inspection Strip */}
-      <div className="absolute top-3 left-3 z-10 flex flex-col items-start gap-1.5">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 shadow-xs">
-          {visibilityItems.map((item) => {
-            const visible = partVisibility[item.key];
-            return (
-              <button
-                key={item.key}
-                type="button"
-                title={item.title}
-                onClick={() => togglePart(item.key)}
-                className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                  visible
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-400 line-through hover:text-slate-700'
-                }`}
-              >
-                {item.icon}
-                <span className="hidden xl:inline">{item.label}</span>
-              </button>
-            );
-          })}
-
-          <span className="mx-0.5 h-4 w-px bg-slate-200" />
-
-          {/* Hide Selected Detail / Module Button */}
+    <div ref={rootRef} className="pointer-events-none absolute inset-0 z-20">
+      {/* TOP-CENTER COMPACT STUDIO STRIP — Positioned safely between Left & Right floating panels */}
+      <div className="pointer-events-auto absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5">
+        <div className={`relative flex items-center gap-0.5 p-1 ${dockSurface}`}>
+          {/* Visibility Popover Trigger */}
           <button
             type="button"
-            disabled={!selectedPanel && !activeModule}
-            title={
-              selectedPanel
-                ? `Ẩn tấm đang chọn (${selectedPanel.code}) — Phím ${shortcuts.hideSelected}`
-                : activeModule
-                  ? `Ẩn toàn bộ khối ${activeModule.code} — Phím ${shortcuts.hideSelected}`
-                  : 'Chưa có khối tủ để ẩn'
-            }
-            onClick={onHideSelected}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35"
+            onClick={() => togglePopover('visibility')}
+            title="Ẩn / Hiện nhóm chi tiết"
+            className={`${btnBase} ${
+              openPopover === 'visibility' || hiddenCount > 0
+                ? btnActive
+                : btnIdle
+            }`}
           >
-            <EyeOff className="h-3.5 w-3.5 text-slate-600" />
-            <span className="hidden 2xl:inline">
-              {selectedPanel ? 'Ẩn tấm' : 'Ẩn khối'}
-            </span>
+            {hiddenCount > 0 ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden xl:inline">Hiển thị</span>
+            {hiddenCount > 0 && (
+              <span className="rounded bg-blue-500/30 px-1 font-mono text-[10px] text-blue-200">
+                -{hiddenCount}
+              </span>
+            )}
           </button>
 
-          {/* Unhide Hidden Parts Counter + Dropdown Trigger */}
+          {/* Hide Selected Panel/Module */}
+          <button
+            type="button"
+            disabled={!canHideNow}
+            onClick={onHideSelected}
+            title={
+              selectedPanel
+                ? `Ẩn tấm ${selectedPanel.code} (${shortcuts.hideSelected})`
+                : activeModule
+                  ? `Ẩn khối ${activeModule.code} (${shortcuts.hideSelected})`
+                  : `Chọn chi tiết để ẩn (${shortcuts.hideSelected})`
+            }
+            className={`${btnBase} ${
+              canHideNow
+                ? btnIdle
+                : 'cursor-not-allowed text-slate-600'
+            }`}
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+            <span className="hidden 2xl:inline">Ẩn</span>
+          </button>
+
+          {/* Hidden Parts Manager Trigger */}
           {hiddenPanels.length > 0 && (
             <button
               type="button"
-              title={`Đang ẩn ${hiddenPanels.length} chi tiết — Nhấp để hiện từng tấm hoặc nhấn phím ${shortcuts.unhideAll} để hiện tất cả`}
-              onClick={() => setHiddenMenuOpen((v) => !v)}
-              className="flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+              onClick={() => togglePopover('hidden')}
+              title={`Đang ẩn ${hiddenPanels.length} chi tiết (${shortcuts.unhideAll} để hiện lại)`}
+              className={`${btnBase} ${
+                openPopover === 'hidden'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'bg-amber-500/18 text-amber-300 ring-1 ring-amber-400/35 hover:bg-amber-500/28'
+              }`}
             >
-              <Eye className="h-3.5 w-3.5" />
-              <span>Đã ẩn ({hiddenPanels.length})</span>
+              <span>Đang ẩn ({hiddenPanels.length})</span>
             </button>
           )}
 
-          <span className="mx-0.5 h-4 w-px bg-slate-200" />
+          <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
 
+          {/* Overlay toggles */}
           <button
             type="button"
-            title="Hiển thị chỉ dán cạnh 3D"
             onClick={onToggleEdgeBanding3D}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-              showEdgeBanding3D
-                ? 'bg-emerald-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
+            title="Hiện màu nẹp chỉ dán cạnh 3D"
+            className={`${btnBase} ${showEdgeBanding3D ? btnActive : btnIdle}`}
           >
-            <Paintbrush className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">Dán cạnh</span>
+            <PaintBucket className="h-3.5 w-3.5" />
+            <span className="hidden 2xl:inline">Nẹp</span>
           </button>
 
           <button
             type="button"
-            title="Hiển thị điểm khoan liên kết CNC"
             onClick={onToggleJoinery3D}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-              showJoinery3D
-                ? 'bg-amber-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
+            title="Hiện Cam / Chốt gỗ / Bản lề 3D"
+            className={`${btnBase} ${showJoinery3D ? btnActive : btnIdle}`}
           >
-            <Eye className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">Liên kết</span>
+            <Wrench className="h-3.5 w-3.5" />
+            <span className="hidden 2xl:inline">Cam</span>
           </button>
 
           <button
             type="button"
-            title={`Chế độ Xuyên thấu X-Ray (Phím ${shortcuts.toggleXray})`}
             onClick={onToggleXrayMode}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-              xrayMode
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
+            title={`Chế độ X-Ray (${shortcuts.toggleXray})`}
+            className={`${btnBase} ${xrayMode ? btnActive : btnIdle}`}
           >
             <Layers className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">X-Ray</span>
           </button>
 
           <button
             type="button"
-            title="Hiển thị kích thước 3D (Rộng × Cao × Sâu)"
             onClick={onToggleDimensions3D}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-              showDimensions3D
-                ? 'bg-sky-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
+            title="Kích thước bao tủ trên 3D"
+            className={`${btnBase} ${showDimensions3D ? btnActive : btnIdle}`}
           >
             <Ruler className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">Kích thước</span>
           </button>
-        </div>
 
-        {/* Hidden Parts Quick Restore Popover */}
-        {hiddenMenuOpen && hiddenPanels.length > 0 && (
-          <div className="w-64 rounded-lg border border-amber-200 bg-white p-2.5 shadow-md space-y-2">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-              <span className="text-[11px] font-bold text-slate-800">
-                Chi tiết đang ẩn ({hiddenPanels.length})
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUnhideAllPanels();
-                    setHiddenMenuOpen(false);
-                  }}
-                  className="rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
-                >
-                  Hiện tất cả ({shortcuts.unhideAll})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHiddenMenuOpen(false)}
-                  className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-            <div className="max-h-44 overflow-y-auto space-y-1">
-              {hiddenPanels.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50/70 px-2 py-1 text-[11px]"
-                >
-                  <div className="min-w-0 truncate">
-                    <span className="font-mono font-semibold text-slate-900">
-                      {p.code}
-                    </span>{' '}
-                    <span className="text-slate-600">{p.name}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onUnhidePanel(p.id)}
-                    className="shrink-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-50"
-                  >
-                    Hiện
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
+          <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
 
-      {/* TOP-RIGHT: SketchUp Mouse Nav Tools + Camera Views + Section Cut + Shortcuts */}
-      <div className="absolute top-3 right-3 z-10 flex flex-col items-end gap-2">
-        <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-1.5 py-1 shadow-xs">
-          {/* SketchUp Navigation Tool Group (Select / Orbit / Pan) */}
-          <div className="flex items-center rounded-md bg-slate-100 p-0.5 mr-1">
-            <button
-              type="button"
-              title={`Công cụ Chọn (Phím ${shortcuts.selectTool}) — Giữ chuột giữa để Xoay, Shift + chuột giữa để Trượt`}
-              onClick={() => onChangeNavTool('select')}
-              className={`rounded p-1 transition-colors ${
-                navTool === 'select'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <MousePointer2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title={`Xoay camera 360° kiểu SketchUp (Phím ${shortcuts.orbitTool}) — Hoặc giữ Chuột giữa bất kỳ lúc nào`}
-              onClick={() => onChangeNavTool('orbit')}
-              className={`rounded p-1 transition-colors ${
-                navTool === 'orbit'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <Orbit className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title={`Trượt khung nhìn Pan kiểu SketchUp (Phím ${shortcuts.panTool}) — Hoặc Shift + Chuột giữa / Chuột phải`}
-              onClick={() => onChangeNavTool('pan')}
-              className={`rounded p-1 transition-colors ${
-                navTool === 'pan'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <Hand className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {cameraButtons.map((cam) => {
-            const active = cameraView === cam.id;
-            return (
-              <button
-                key={cam.id}
-                type="button"
-                title={cam.title}
-                onClick={() => onSelectCameraView(cam.id)}
-                className={`flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
-                  active
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                {cam.icon}
-                <span className="hidden 2xl:inline">{cam.label}</span>
-              </button>
-            );
-          })}
+          {/* SketchUp Mouse Navigation Tools */}
+          <button
+            type="button"
+            onClick={() => onChangeNavTool('select')}
+            title={`Chọn đối tượng (${shortcuts.selectTool}) · Chuột giữa: Xoay · Shift+Giữa: Pan`}
+            className={`${btnBase} ${navTool === 'select' ? btnSolidActive : btnIdle}`}
+          >
+            <MousePointer2 className="h-3.5 w-3.5" />
+          </button>
 
           <button
             type="button"
-            title={`Thu phóng vừa toàn bộ hệ tủ (Phím ${shortcuts.zoomFit})`}
+            onClick={() => onChangeNavTool('orbit')}
+            title={`Xoay camera kiểu SketchUp (${shortcuts.orbitTool})`}
+            className={`${btnBase} ${navTool === 'orbit' ? btnSolidActive : btnIdle}`}
+          >
+            <Orbit className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeNavTool('pan')}
+            title={`Di chuyển camera Pan (${shortcuts.panTool})`}
+            className={`${btnBase} ${navTool === 'pan' ? btnSolidActive : btnIdle}`}
+          >
+            <Hand className="h-3.5 w-3.5" />
+          </button>
+
+          <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
+
+          {/* Camera Views Popover */}
+          <button
+            type="button"
+            onClick={() => togglePopover('camera')}
+            title="Góc nhìn Camera"
+            className={`${btnBase} ${openPopover === 'camera' ? btnActive : btnIdle}`}
+          >
+            <Box className="h-3.5 w-3.5" />
+            <span>{currentCamShort}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onZoomFit}
-            className="flex items-center rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            title={`Zoom Fit toàn cảnh (${shortcuts.zoomFit})`}
+            className={`${btnBase} ${btnIdle}`}
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </button>
 
-          <span className="mx-0.5 h-4 w-px bg-slate-200" />
-
+          {/* Section Cut */}
           <button
             type="button"
-            title="Bật / Tắt Mặt cắt 3D (Section Cut)"
-            onClick={() =>
-              onChangeSectionCut({
-                ...sectionCut,
-                enabled: !sectionCut.enabled,
-              })
-            }
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+            onClick={() => togglePopover('section')}
+            title="Mặt cắt Section Cut"
+            className={`${btnBase} ${
               sectionCut.enabled
-                ? 'bg-sky-600 text-white'
-                : 'text-slate-700 hover:bg-slate-100'
+                ? 'bg-red-500/20 text-red-300 ring-1 ring-red-400/40'
+                : openPopover === 'section'
+                  ? btnActive
+                  : btnIdle
             }`}
           >
             <Scissors className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Mặt cắt</span>
           </button>
 
+          {/* Keyboard Shortcuts */}
           <button
             type="button"
-            title="Thiết lập phím tắt tùy chỉnh & hướng dẫn chuột SketchUp"
             onClick={onOpenShortcutsModal}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            title="Cài đặt phím tắt & điều khiển chuột SketchUp"
+            className={`${btnBase} ${btnIdle}`}
           >
             <Keyboard className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">Phím tắt</span>
           </button>
-        </div>
 
-        {/* Section Cut Interactive Plane Control Card */}
-        {sectionCut.enabled && (
-          <div className="w-64 rounded-lg border border-sky-200 bg-white p-3 shadow-md space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-900">
-                Mặt cắt 3D thời gian thực
-              </span>
-              <span className="font-mono text-[11px] font-semibold text-sky-700 tabular-nums">
-                {sectionCut.positionMm} mm
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1">
-              {(
-                [
-                  {axis: 'x', label: 'Cắt dọc (X)'},
-                  {axis: 'y', label: 'Cắt bằng (Y)'},
-                  {axis: 'z', label: 'Cắt sâu (Z)'},
-                ] as {axis: 'x' | 'y' | 'z'; label: string}[]
-              ).map((item) => (
+          {/* Popover: Part Visibility */}
+          {openPopover === 'visibility' && (
+            <div className={`absolute top-10 left-0 w-64 p-3 ${popoverSurface}`}>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  Hiển thị lớp đối tượng
+                </span>
                 <button
-                  key={item.axis}
+                  type="button"
+                  onClick={() =>
+                    onChangePartVisibility({
+                      doors: true,
+                      carcass: true,
+                      internals: true,
+                      back: true,
+                      walls: true,
+                    })
+                  }
+                  className="text-[11px] font-medium text-blue-400 hover:text-blue-300"
+                >
+                  Hiện tất cả
+                </button>
+              </div>
+              <div className="space-y-1">
+                {VISIBILITY_ITEMS.map((item) => {
+                  const checked = partVisibility[item.key];
+                  return (
+                    <label
+                      key={item.key}
+                      className="flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-xs text-slate-200 hover:bg-white/[0.06]"
+                    >
+                      <span>{item.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          onChangePartVisibility({
+                            ...partVisibility,
+                            [item.key]: e.target.checked,
+                          })
+                        }
+                        className="h-3.5 w-3.5 accent-blue-500"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.08] pt-2">
+                <span className="text-[11px] text-slate-400">
+                  Ẩn nhanh cánh ({shortcuts.toggleDoors})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangePartVisibility({
+                      ...partVisibility,
+                      doors: !partVisibility.doors,
+                    })
+                  }
+                  className="rounded-md bg-white/[0.07] px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/[0.12]"
+                >
+                  {partVisibility.doors ? 'Ẩn cánh' : 'Hiện cánh'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Popover: Hidden Panels */}
+          {openPopover === 'hidden' && (
+            <div className={`absolute top-10 left-12 w-72 p-3 ${popoverSurface}`}>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  Chi tiết đang ẩn ({hiddenPanels.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUnhideAllPanels();
+                    setOpenPopover(null);
+                  }}
+                  className="flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:text-blue-300"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Hiện hết ({shortcuts.unhideAll})</span>
+                </button>
+              </div>
+              <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
+                {hiddenPanels.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-slate-100">
+                        <span className="font-mono text-amber-400">{p.code}</span>{' '}
+                        · {p.name}
+                      </div>
+                      <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                        {p.finishedLength}×{p.finishedWidth}×{p.thickness}mm
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onUnhidePanel(p.id)}
+                      className="flex shrink-0 items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/[0.12]"
+                    >
+                      <Eye className="h-3 w-3 text-blue-400" />
+                      <span>Hiện</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Popover: Camera Views */}
+          {openPopover === 'camera' && (
+            <div className={`absolute top-10 right-14 w-48 p-1.5 ${popoverSurface}`}>
+              {CAMERA_VIEWS.map((view) => (
+                <button
+                  key={view.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectCameraView(view.id);
+                    setOpenPopover(null);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    cameraView === view.id
+                      ? 'bg-blue-500/20 font-semibold text-blue-300'
+                      : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                  }`}
+                >
+                  <span>{view.label}</span>
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {view.short}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Popover: Section Cut */}
+          {openPopover === 'section' && (
+            <div className={`absolute top-10 right-0 w-72 p-3 ${popoverSurface}`}>
+              <div className="mb-2.5 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  Mặt cắt Section Cut
+                </span>
+                <button
                   type="button"
                   onClick={() =>
                     onChangeSectionCut({
                       ...sectionCut,
-                      axis: item.axis,
-                      positionMm: item.axis === 'y' ? 900 : 0,
+                      enabled: !sectionCut.enabled,
                     })
                   }
-                  className={`rounded py-1 text-[10px] font-semibold transition-colors ${
-                    sectionCut.axis === item.axis
-                      ? 'bg-white text-sky-700 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    sectionCut.enabled
+                      ? 'bg-red-600 text-white hover:bg-red-500'
+                      : 'bg-white/[0.08] text-slate-200 hover:bg-white/[0.14]'
                   }`}
                 >
-                  {item.label}
+                  {sectionCut.enabled ? 'Đang cắt' : 'Bật cắt'}
                 </button>
-              ))}
-            </div>
+              </div>
 
-            <input
-              type="range"
-              min={sectionRange.min}
-              max={sectionRange.max}
-              step={10}
-              value={Math.max(
-                sectionRange.min,
-                Math.min(sectionRange.max, sectionCut.positionMm),
-              )}
-              onChange={(e) =>
-                onChangeSectionCut({
-                  ...sectionCut,
-                  positionMm: Number(e.target.value),
-                })
-              }
-              className="h-1.5 w-full accent-sky-600"
-              aria-label="Vị trí mặt cắt"
-            />
+              <div className="mb-2.5 grid grid-cols-3 gap-1">
+                {(
+                  [
+                    {axis: 'x', label: 'Trục X (Ngang)'},
+                    {axis: 'y', label: 'Trục Y (Cao)'},
+                    {axis: 'z', label: 'Trục Z (Sâu)'},
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.axis}
+                    type="button"
+                    onClick={() =>
+                      onChangeSectionCut({
+                        ...sectionCut,
+                        enabled: true,
+                        axis: item.axis,
+                        positionMm: Math.round(
+                          (item.axis === 'x'
+                            ? room.width
+                            : item.axis === 'y'
+                              ? room.ceilingHeight
+                              : room.depth) * 0.55,
+                        ),
+                      })
+                    }
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                      sectionCut.axis === item.axis
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeSectionCut({
-                    ...sectionCut,
-                    inverted: !sectionCut.inverted,
-                  })
-                }
-                className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <FlipHorizontal2 className="h-3 w-3" />
-                <span>Đảo chiều cắt</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeSectionCut({
-                    ...sectionCut,
-                    enabled: false,
-                  })
-                }
-                className="text-[11px] font-medium text-slate-500 hover:text-slate-900"
-              >
-                Tắt mặt cắt
-              </button>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Vị trí lát cắt</span>
+                  <span className="font-mono font-semibold text-slate-100 tabular-nums">
+                    {sectionCut.positionMm} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={maxAxisVal}
+                  step={10}
+                  value={Math.min(maxAxisVal, sectionCut.positionMm)}
+                  onChange={(e) =>
+                    onChangeSectionCut({
+                      ...sectionCut,
+                      enabled: true,
+                      positionMm: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-red-500"
+                />
+                <div className="flex items-center justify-between pt-1">
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={sectionCut.inverted}
+                      onChange={(e) =>
+                        onChangeSectionCut({
+                          ...sectionCut,
+                          inverted: e.target.checked,
+                        })
+                      }
+                      className="accent-red-500"
+                    />
+                    <span>Đảo chiều cắt</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSectionCut({...sectionCut, enabled: false})
+                    }
+                    className="text-[11px] font-medium text-slate-400 hover:text-slate-200"
+                  >
+                    Tắt cắt
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {/* =================================================================== */}
-      {/* ACTIVE POINT-TO-POINT OSNAP GUIDANCE BAR (Compact, Non-Occluding)   */}
-      {/* =================================================================== */}
+      {/* Point-to-Point Snap Active Prompt Banner (compact dark HUD right below top strip) */}
       {pointSnapMode && activeModule && (
-        <div className="absolute bottom-16 left-1/2 z-20 flex max-w-[94%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border border-emerald-300 bg-white px-3 py-2 shadow-md">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800 whitespace-nowrap">
-            <Crosshair className="h-3.5 w-3.5 text-emerald-600" />
+        <div className="pointer-events-auto absolute top-13 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-blue-400/40 bg-[#141A29]/95 px-3 py-1.5 text-xs text-slate-100 shadow-lg backdrop-blur-md">
+          <Crosshair className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+          {!pointSnapSource ? (
             <span>
-              {pointSnapSource
-                ? 'Bước 2/2: Chọn điểm đích trên khối khác hoặc tường'
-                : `Bước 1/2: Chọn 1 điểm gốc trên khối ${activeModule.code}`}
+              <strong className="text-blue-300">Bước 1:</strong> Chọn điểm mốc trên{' '}
+              <span className="font-mono font-semibold text-white">
+                {activeModule.code}
+              </span>
             </span>
-          </div>
-
-          <span className="h-4 w-px bg-slate-200" />
-
-          {/* Axis Lock Segmented Switch */}
-          <div className="flex items-center gap-0.5 rounded bg-slate-100 p-0.5">
-            {axisLocks.map((al) => (
-              <button
-                key={al.id}
-                type="button"
-                title={al.title}
-                onClick={() =>
-                  onChangeSnapConfig({...snapConfig, axisLock: al.id})
-                }
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
-                  snapConfig.axisLock === al.id
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {al.label}
-              </button>
-            ))}
-          </div>
-
-          {/* OSNAP Point Type Toggles */}
-          <div className="hidden items-center gap-2 text-[11px] text-slate-600 md:flex">
-            <label className="flex cursor-pointer items-center gap-1">
-              <input
-                type="checkbox"
-                checked={snapConfig.corners}
-                onChange={(e) =>
-                  onChangeSnapConfig({...snapConfig, corners: e.target.checked})
-                }
-                className="h-3 w-3 accent-emerald-600"
-              />
-              <span>Góc</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-1">
-              <input
-                type="checkbox"
-                checked={snapConfig.midpoints}
-                onChange={(e) =>
-                  onChangeSnapConfig({
-                    ...snapConfig,
-                    midpoints: e.target.checked,
-                  })
-                }
-                className="h-3 w-3 accent-cyan-600"
-              />
-              <span>Trung điểm</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-1">
-              <input
-                type="checkbox"
-                checked={snapConfig.centers}
-                onChange={(e) =>
-                  onChangeSnapConfig({...snapConfig, centers: e.target.checked})
-                }
-                className="h-3 w-3 accent-amber-500"
-              />
-              <span>Tâm</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-1">
-              <input
-                type="checkbox"
-                checked={snapConfig.walls}
-                onChange={(e) =>
-                  onChangeSnapConfig({...snapConfig, walls: e.target.checked})
-                }
-                className="h-3 w-3 accent-indigo-600"
-              />
-              <span>Tường</span>
-            </label>
-          </div>
-
+          ) : (
+            <span>
+              <strong className="text-emerald-400">Bước 2:</strong> Chọn điểm đích để ghép{' '}
+              <span className="font-mono font-semibold text-white">
+                {activeModule.code}
+              </span>
+            </span>
+          )}
           {pointSnapSource && (
             <button
               type="button"
               onClick={onResetPointSnapSource}
-              className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              className="rounded bg-white/[0.08] px-1.5 py-0.5 text-[11px] text-slate-200 hover:bg-white/[0.15]"
             >
-              Chọn lại gốc
+              Chọn lại
             </button>
           )}
-
           <button
             type="button"
             onClick={onTogglePointSnapMode}
-            className="flex items-center gap-1 rounded bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-slate-800"
+            className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-500"
           >
-            <X className="h-3 w-3" />
-            <span>Thoát</span>
+            Thoát (Esc)
           </button>
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* BOTTOM-CENTER: Mode + Move + OSNAP + Align + Deep Edit + Door Dock  */}
-      {/* =================================================================== */}
-      <div className="absolute bottom-3.5 left-1/2 z-10 flex max-w-[96%] -translate-x-1/2 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 shadow-sm">
-        {/* Selection Mode: Group vs Panel */}
-        <div className="flex items-center rounded-md bg-slate-100 p-0.5">
+      {/* BOTTOM-CENTER FLOATING STUDIO DOCK (Dribbble-inspired 3D tool dock) */}
+      <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2">
+        <div className={`relative flex items-center gap-1 p-1.5 ${dockSurface}`}>
+          {/* Selection Mode: Group vs Single Panel */}
+          <div className="flex items-center rounded-lg bg-[#0C0F16] p-0.5 ring-1 ring-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => onChangeSelectionMode('group')}
+              title="Chọn cả khối tủ (Nhấp đúp để tách chọn tấm)"
+              className={`flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-medium transition-colors ${
+                selectionMode === 'group'
+                  ? 'bg-[#222839] text-white shadow-xs'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Box className="h-3.5 w-3.5" />
+              <span>Khối</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeSelectionMode('panel')}
+              title="Chọn trực tiếp từng tấm ván riêng lẻ"
+              className={`flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-medium transition-colors ${
+                selectionMode === 'panel'
+                  ? 'bg-[#222839] text-white shadow-xs'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <MousePointer2 className="h-3.5 w-3.5" />
+              <span>Tấm</span>
+            </button>
+          </div>
+
+          <span className="mx-0.5 h-5 w-px bg-white/[0.08]" />
+
+          {/* Move Gizmo */}
           <button
             type="button"
-            title="Chọn cả khối Module (Group)"
-            onClick={() => onChangeSelectionMode('group')}
-            className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
-              selectionMode === 'group'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+            disabled={!activeModule}
+            onClick={onToggleMoveMode}
+            title={`Kéo di chuyển khối tủ (${shortcuts.moveModule})`}
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+              moveMode ? btnSolidActive : btnIdle
             }`}
           >
-            <PanelBottom className="h-3.5 w-3.5" />
-            <span>Chọn khối</span>
+            <Move className="h-3.5 w-3.5" />
+            <span>Di chuyển</span>
           </button>
+
+          {/* OSNAP Config */}
           <button
             type="button"
-            title="Vào trong khối để chọn từng chi tiết tấm, ẩn tấm hoặc đổi vật liệu riêng"
-            onClick={() => onChangeSelectionMode('panel')}
-            className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
-              selectionMode === 'panel'
-                ? 'bg-white text-blue-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+            onClick={() => togglePopover('snap')}
+            title="Cài đặt Bắt điểm từ tính (OSNAP)"
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              openPopover === 'snap'
+                ? btnActive
+                : snapConfig.enabled
+                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30 hover:bg-emerald-500/25'
+                  : btnIdle
             }`}
           >
-            <MousePointerClick className="h-3.5 w-3.5" />
-            <span>Sửa tấm</span>
+            <Magnet className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">OSNAP</span>
           </button>
-        </div>
 
-        <button
-          type="button"
-          disabled={!activeModule}
-          title={`Kéo thả di chuyển khối trong 3D (Phím ${shortcuts.moveModule})`}
-          onClick={onToggleMoveMode}
-          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-40 ${
-            moveMode && activeModule
-              ? 'bg-orange-600 text-white'
-              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <Move className="h-3.5 w-3.5" />
-          <span>
-            {moveMode && activeModule ? `Di chuyển ${activeModule.code}` : 'Di chuyển'}
-          </span>
-        </button>
+          {/* Point-to-Point Snap */}
+          <button
+            type="button"
+            disabled={!activeModule}
+            onClick={onTogglePointSnapMode}
+            title={`Bắt điểm 2 chạm (${shortcuts.pointSnap})`}
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+              pointSnapMode ? btnSolidActive : btnIdle
+            }`}
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Bắt điểm</span>
+          </button>
 
-        {/* Magnetic OSNAP quick toggle */}
-        <button
-          type="button"
-          title={
-            snapConfig.enabled
-              ? 'Đang BẬT hút bắt điểm từ tính (OSNAP) khi kéo thả — Nhấn để tắt'
-              : 'Đang TẮT bắt điểm từ tính — Nhấn để bật'
-          }
-          onClick={() =>
-            onChangeSnapConfig({...snapConfig, enabled: !snapConfig.enabled})
-          }
-          className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-            snapConfig.enabled
-              ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-              : 'border border-slate-200 bg-white text-slate-400 hover:text-slate-700'
-          }`}
-        >
-          <Magnet className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">Hút điểm</span>
-        </button>
+          {/* Align Panel Toggle */}
+          <button
+            type="button"
+            disabled={!activeModule}
+            onClick={onToggleAlignPanel}
+            title={`Bảng căn chỉnh Align (${shortcuts.alignPanel})`}
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+              alignPanelOpen ? btnSolidActive : btnIdle
+            }`}
+          >
+            <AlignHorizontalJustifyStart className="h-3.5 w-3.5" />
+            <span>Align</span>
+          </button>
 
-        {/* Interactive Point-to-Point OSNAP (Truy bắt điểm 2-chạm) */}
-        <button
-          type="button"
-          disabled={!activeModule}
-          title={`Truy bắt điểm 2-chạm (Phím ${shortcuts.pointSnap})`}
-          onClick={onTogglePointSnapMode}
-          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-40 ${
-            pointSnapMode && activeModule
-              ? 'bg-emerald-600 text-white'
-              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <Crosshair className="h-3.5 w-3.5" />
-          <span>Bắt điểm</span>
-        </button>
+          <span className="mx-0.5 h-5 w-px bg-white/[0.08]" />
 
-        {/* Docked Align Command Toggle */}
-        <button
-          type="button"
-          disabled={!activeModule}
-          title={`Bật/tắt thanh lệnh Align canh chỉnh nhanh bên phải (Phím ${shortcuts.alignPanel})`}
-          onClick={onToggleAlignPanel}
-          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-40 ${
-            alignPanelOpen && activeModule
-              ? 'bg-indigo-600 text-white'
-              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <AlignStartVertical className="h-3.5 w-3.5" />
-          <span>Align</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={!activeModule}
-          title="Mở cửa sổ chỉnh sửa chuyên sâu cho khối tủ đang chọn"
-          onClick={onOpenDeepEditor}
-          className="flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap hover:bg-blue-700 disabled:opacity-40"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          <span>
-            {activeModule ? `Chỉnh sâu ${activeModule.code}` : 'Chỉnh sâu'}
-          </span>
-        </button>
-
-        <span className="h-5 w-px bg-slate-200" />
-
-        <button
-          type="button"
-          onClick={onToggleOpenDoors}
-          className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium whitespace-nowrap ${
-            openDoors
-              ? 'bg-slate-900 text-white'
-              : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
-          }`}
-        >
-          {openDoors ? (
+          {/* Open Doors */}
+          <button
+            type="button"
+            disabled={!activeModule}
+            onClick={onToggleOpenDoors}
+            title="Mở / Đóng toàn bộ cánh tủ và ngăn kéo"
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+              openDoors ? btnActive : btnIdle
+            }`}
+          >
             <DoorOpen className="h-3.5 w-3.5" />
-          ) : (
-            <DoorClosed className="h-3.5 w-3.5" />
-          )}
-          <span className="hidden 2xl:inline">
-            {openDoors ? 'Đóng cánh' : 'Mở cánh'}
-          </span>
-        </button>
+            <span className="hidden lg:inline">Mở cánh</span>
+          </button>
 
-        <div className="hidden items-center gap-1.5 px-1 lg:flex">
-          <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
-            Tách khối
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.02}
-            value={explodeAmount}
-            onChange={(e) => onChangeExplodeAmount(Number(e.target.value))}
-            className="h-1.5 w-14 accent-blue-600"
-            aria-label="Tách khối 3D"
-          />
+          {/* Explode View */}
+          <button
+            type="button"
+            disabled={!activeModule}
+            onClick={() => togglePopover('explode')}
+            title="Tách lắp ghép (Explode View)"
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+              explodeAmount > 0 || openPopover === 'explode' ? btnActive : btnIdle
+            }`}
+          >
+            <Sliders className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">
+              {explodeAmount > 0 ? `Tách ${Math.round(explodeAmount * 100)}%` : 'Tách khối'}
+            </span>
+          </button>
+
+          <span className="mx-0.5 h-5 w-px bg-white/[0.08]" />
+
+          {/* Deep Studio Editor Primary Action */}
+          <button
+            type="button"
+            disabled={!activeModule}
+            onClick={onOpenDeepEditor}
+            title="Mở Studio chỉnh sửa chuyên sâu khối tủ & 2D Contour"
+            className="flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm shadow-blue-950/60 transition-colors hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Chỉnh sâu</span>
+          </button>
+
+          {/* Popover: OSNAP Settings */}
+          {openPopover === 'snap' && (
+            <div className={`absolute bottom-12 left-28 w-72 p-3 ${popoverSurface}`}>
+              <div className="mb-2.5 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  Bắt điểm từ tính (OSNAP)
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeSnapConfig({
+                      ...snapConfig,
+                      enabled: !snapConfig.enabled,
+                    })
+                  }
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                    snapConfig.enabled
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white/[0.08] text-slate-300'
+                  }`}
+                >
+                  {snapConfig.enabled ? 'Đang bật' : 'Đang tắt'}
+                </button>
+              </div>
+              <div className="space-y-1.5 text-xs text-slate-200">
+                <label className="flex cursor-pointer items-center justify-between rounded px-1.5 py-1 hover:bg-white/[0.05]">
+                  <span>Bắt góc tủ (Endpoint)</span>
+                  <input
+                    type="checkbox"
+                    checked={snapConfig.corners}
+                    onChange={(e) =>
+                      onChangeSnapConfig({
+                        ...snapConfig,
+                        corners: e.target.checked,
+                      })
+                    }
+                    className="accent-emerald-500"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between rounded px-1.5 py-1 hover:bg-white/[0.05]">
+                  <span>Bắt trung điểm (Midpoint)</span>
+                  <input
+                    type="checkbox"
+                    checked={snapConfig.midpoints}
+                    onChange={(e) =>
+                      onChangeSnapConfig({
+                        ...snapConfig,
+                        midpoints: e.target.checked,
+                      })
+                    }
+                    className="accent-emerald-500"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between rounded px-1.5 py-1 hover:bg-white/[0.05]">
+                  <span>Bắt tường phòng & Sàn (0mm)</span>
+                  <input
+                    type="checkbox"
+                    checked={snapConfig.walls}
+                    onChange={(e) =>
+                      onChangeSnapConfig({
+                        ...snapConfig,
+                        walls: e.target.checked,
+                      })
+                    }
+                    className="accent-emerald-500"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2 pt-1.5">
+                  <div>
+                    <div className="mb-1 text-[10px] text-slate-400">
+                      Bán kính hút (mm)
+                    </div>
+                    <NumericInput
+                      value={snapConfig.toleranceMm}
+                      min={5}
+                      max={100}
+                      step={5}
+                      onChange={(val) =>
+                        onChangeSnapConfig({...snapConfig, toleranceMm: val})
+                      }
+                      className="w-full rounded-md border border-white/[0.1] bg-[#1B1F2B] px-2 py-1 text-xs font-mono text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 text-[10px] text-slate-400">
+                      Bước lưới (mm)
+                    </div>
+                    <NumericInput
+                      value={snapConfig.gridStepMm}
+                      min={1}
+                      max={100}
+                      step={5}
+                      onChange={(val) =>
+                        onChangeSnapConfig({...snapConfig, gridStepMm: val})
+                      }
+                      className="w-full rounded-md border border-white/[0.1] bg-[#1B1F2B] px-2 py-1 text-xs font-mono text-slate-100"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Popover: Explode Slider */}
+          {openPopover === 'explode' && (
+            <div className={`absolute right-12 bottom-12 w-60 p-3 ${popoverSurface}`}>
+              <div className="mb-2 flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-200">
+                  Tách lắp ghép (Explode)
+                </span>
+                <span className="font-mono font-semibold text-blue-400 tabular-nums">
+                  {Math.round(explodeAmount * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={explodeAmount}
+                onChange={(e) => onChangeExplodeAmount(Number(e.target.value))}
+                className="w-full accent-blue-500"
+              />
+              <div className="mt-2 flex justify-between">
+                {[0, 0.35, 0.7, 1].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => onChangeExplodeAmount(v)}
+                    className="rounded bg-white/[0.07] px-2 py-0.5 text-[10px] font-mono text-slate-300 hover:bg-white/[0.14]"
+                  >
+                    {Math.round(v * 100)}%
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
-    </>
+    </div>
   );
-};
+}

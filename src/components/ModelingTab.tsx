@@ -1,51 +1,53 @@
-import React, {useState} from 'react';
+import {useState} from 'react';
 import {
-  AlignStartVertical,
-  ArrowLeftRight,
+  AlertTriangle,
+  AlignHorizontalJustifyStart,
+  Check,
   ChevronDown,
   ChevronRight,
-  Columns3,
   Copy,
   Crosshair,
   EyeOff,
+  Grid2x2,
+  Home,
   LayoutGrid,
-  Layers,
-  MousePointerClick,
-  Move,
-  Paintbrush,
+  Magnet,
+  Palette,
   PenTool,
-  Plus,
   RotateCcw,
-  SlidersHorizontal,
+  Sliders,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import {NumericInput} from './NumericInput';
 import {
-  AUTO_EDGE_RULES,
   createDefaultColumn,
   DOOR_STYLE_META,
+  DOOR_SWING_META,
   HANDLE_STYLE_META,
-  WALL_COLOR_PRESETS,
 } from '../config/presets';
 import {resolveModuleColumns} from '../engine/parametric';
-import {getModuleSpans} from '../engine/snapping';
 import {
-  AutoEdgeRuleId,
+  STANDARD_SHEET_LENGTH_MM,
+  STANDARD_SHEET_WIDTH_MM,
+} from '../engine/sheetSplit';
+import {
   CabinetConfig,
   CabinetModule,
   DoorFaceStyle,
+  DoorOverlayType,
   DoorSwingType,
   EdgeBanding,
   HandleStyle,
   Panel,
   ProjectMaterial,
   RoomConfig,
-  RoomLayoutType,
   SelectionMode,
 } from '../types/cabinet';
+import {CarcassJointControls} from './CabinetJointControls';
+import {NumericInput} from './NumericInput';
 
 interface ModelingTabProps {
+  pane: 'left' | 'right';
   room: RoomConfig;
   onChangeRoom: (next: RoomConfig) => void;
   modules: CabinetModule[];
@@ -55,7 +57,7 @@ interface ModelingTabProps {
   onOpenCustomBlockBuilder: () => void;
   onDuplicateModule: (id: string) => void;
   onDeleteModule: (id: string) => void;
-  onUpdateActiveModule: (updated: CabinetModule) => void;
+  onUpdateActiveModule: (next: CabinetModule) => void;
   onApplyRearWallGapAll: (gapMm: number) => void;
   onHidePanel: (panelId: string) => void;
   hideShortcutLabel: string;
@@ -71,47 +73,58 @@ interface ModelingTabProps {
   moveMode: boolean;
   onToggleMoveMode: () => void;
   onOpenDeepEditor: () => void;
+  onOpenCompartmentEditor?: () => void;
+  onRequestOversizeSplit?: (moduleId: string) => void;
   onOpenPanelContourEditor: (panelLocalId: string) => void;
   onOpenProjectCatalog: () => void;
   showEdgeBanding3D: boolean;
-  onToggleEdgeBanding3D: (v: boolean) => void;
+  onToggleEdgeBanding3D: (val: boolean) => void;
+  onResetSinglePanel: (moduleId: string, localId: string) => void;
+  onResetModuleOverrides: (moduleId: string) => void;
+  selectedPanelManualOpsCount: number;
+  activeModuleManualOpsCount: number;
 }
 
-const EDGE_CHOICES = [0, 0.4, 1.0, 2.0];
+const WALL_COLOR_SWATCHES = [
+  {label: 'Studio Tối', hex: '#272E3D'},
+  {label: 'Than Chì', hex: '#1E2430'},
+  {label: 'Xám Xi Măng', hex: '#CBD5E1'},
+  {label: 'Kem Ấm', hex: '#EDE7DB'},
+  {label: 'Xanh Khói', hex: '#B8C9D9'},
+  {label: 'Xanh Sage', hex: '#C2D1C4'},
+];
 
-function QuickNum({
-  label,
-  value,
-  min,
-  max,
-  step = 10,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div>
-      <label className="mb-1 block text-[11px] font-medium text-slate-500">
-        {label}
-      </label>
-      <NumericInput
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        onChange={onChange}
-        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
-      />
-    </div>
+const FLOOR_COLOR_SWATCHES = [
+  {label: 'Sàn Tối Studio', hex: '#1A1F2B'},
+  {label: 'Bê Tông Tối', hex: '#2B3240'},
+  {label: 'Gỗ Sồi Nhạt', hex: '#D8C3A5'},
+  {label: 'Gỗ Óc Chó', hex: '#8A674D'},
+];
+
+function countModuleOverrides(mod: CabinetModule, manualOpsCount: number): number {
+  const posCount = Object.keys(mod.panelPositionOverrides ?? {}).length;
+  const contourCount = Object.keys(mod.panelContourOverrides ?? {}).length;
+  const matCount = Object.keys(mod.panelMaterialOverrides ?? {}).length;
+  const edgeCount = Object.keys(mod.manualEdgeOverrides ?? {}).length;
+  return posCount + contourCount + matCount + edgeCount + manualOpsCount;
+}
+
+function hasPanelOverrides(
+  mod: CabinetModule,
+  localId: string,
+  panelManualOpsCount: number,
+): boolean {
+  return Boolean(
+    mod.panelPositionOverrides?.[localId] ||
+      mod.panelContourOverrides?.[localId] ||
+      mod.panelMaterialOverrides?.[localId] ||
+      mod.manualEdgeOverrides?.[localId] ||
+      panelManualOpsCount > 0,
   );
 }
 
-export const ModelingTab: React.FC<ModelingTabProps> = ({
+export function ModelingTab({
+  pane,
   room,
   onChangeRoom,
   modules,
@@ -132,497 +145,898 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
   projectMaterials,
   selectedPanel,
   onSelectPanel,
-  selectionMode,
-  onChangeSelectionMode,
-  moveMode,
-  onToggleMoveMode,
   onOpenDeepEditor,
+  onOpenCompartmentEditor,
+  onRequestOversizeSplit,
   onOpenPanelContourEditor,
   onOpenProjectCatalog,
   showEdgeBanding3D,
   onToggleEdgeBanding3D,
-}) => {
-  const [roomExpanded, setRoomExpanded] = useState(true);
-  const [swatchTarget, setSwatchTarget] = useState<'front' | 'carcass'>('front');
+  onResetSinglePanel,
+  onResetModuleOverrides,
+  selectedPanelManualOpsCount,
+  activeModuleManualOpsCount,
+}: ModelingTabProps) {
+  const [roomOpen, setRoomOpen] = useState(false);
+  const [structureOpen, setStructureOpen] = useState(false);
+  const [rearGapBatch, setRearGapBatch] = useState(0);
 
-  const config = activeModule?.config ?? null;
-  const activeSpanX = activeModule ? getModuleSpans(activeModule).spanX : 0;
-  const distRightWall = activeModule
-    ? Math.round(room.width - activeModule.offsetX - activeSpanX)
-    : 0;
-  const columns = config ? resolveModuleColumns(config) : [];
-  const firstCol = columns[0];
+  const inputCls =
+    'w-full rounded-md border border-white/[0.1] bg-[#1B1F2B] px-2 py-1.5 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none';
+  const selectCls =
+    'w-full rounded-md border border-white/[0.1] bg-[#1B1F2B] px-2 py-1.5 text-xs text-slate-100 focus:border-blue-500 focus:outline-none';
 
-  const patchConfig = (patch: Partial<CabinetConfig>) => {
-    if (!activeModule || !config) return;
-    onUpdateActiveModule({
-      ...activeModule,
-      config: {...config, ...patch},
-    });
-  };
-
-  const patchFirstColumn = (patch: Partial<NonNullable<typeof firstCol>>) => {
-    if (!firstCol) return;
-    const nextCols = columns.map((c, idx) =>
-      idx === 0 ? {...c, ...patch} : c,
-    );
-    patchConfig({
-      columns: nextCols,
-      shelfCount: nextCols[0].shelfCount,
-      drawerCount: nextCols[0].drawerCount,
-      doorSwing: nextCols[0].doorMode,
-    });
-  };
-
-  const handleQuickAddBay = () => {
-    if (!firstCol || columns.length >= 4) return;
-    const nextCols = [
-      ...columns,
-      createDefaultColumn(columns.length, {
-        label: `Khoang ${columns.length + 1}`,
-        shelfCount: 2,
-        drawerCount: 0,
-        doorMode: firstCol.doorMode === 'none' ? 'none' : 'right',
-      }),
-    ];
-    patchConfig({columns: nextCols});
-  };
-
-  const handleSetSelectedPanelMaterial = (materialId: string) => {
-    if (!activeModule || !selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
-    const nextOverrides = {...(activeModule.panelMaterialOverrides ?? {})};
-    if (materialId === '__default__') {
-      delete nextOverrides[selectedPanel.localId];
-    } else {
-      nextOverrides[selectedPanel.localId] = materialId;
-    }
-    onUpdateActiveModule({
-      ...activeModule,
-      panelMaterialOverrides: nextOverrides,
-    });
-  };
-
-  const handleSetSelectedPanelEdge = (
-    side: keyof EdgeBanding,
-    value: number,
-  ) => {
-    if (!activeModule || !selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
-    const nextEdge: EdgeBanding = {
-      ...selectedPanel.edgeBanding,
-      [side]: value,
-    };
-    onUpdateActiveModule({
-      ...activeModule,
-      manualEdgeOverrides: {
-        ...activeModule.manualEdgeOverrides,
-        [selectedPanel.localId]: nextEdge,
-      },
-    });
-  };
-
-  const handleResetSelectedPanelEdge = () => {
-    if (!activeModule || !selectedPanel || selectedPanel.moduleId !== activeModule.id) return;
-    const next = {...activeModule.manualEdgeOverrides};
-    delete next[selectedPanel.localId];
-    onUpdateActiveModule({
-      ...activeModule,
-      manualEdgeOverrides: next,
-    });
-  };
-
-  const currentPanelMatOverride =
-    activeModule && selectedPanel && selectedPanel.moduleId === activeModule.id
-      ? activeModule.panelMaterialOverrides?.[selectedPanel.localId]
-      : undefined;
-
-  return (
-    <div className="divide-y divide-slate-200">
-      {/* ================================================================= */}
-      {/* 1. HỆ KHỐI MODULE TRONG DỰ ÁN (GROUP LIST)                        */}
-      {/* ================================================================= */}
-      <section className="space-y-3 p-4">
-        <div className="space-y-2">
-          <div>
-            <h2 className="text-xs font-semibold text-slate-900">
-              Hệ khối Module ({modules.length})
+  // ==================== LEFT FLOATING PANEL: OUTLINER + ROOM ====================
+  if (pane === 'left') {
+    return (
+      <div className="divide-y divide-white/[0.08] text-slate-200">
+        {/* Scene Outliner */}
+        <section className="p-3.5">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Danh sách khối ({modules.length})
             </h2>
-            <p className="text-[11px] text-slate-500">
-              Chọn khối để di chuyển hoặc mở hộp thoại chỉnh sâu
-            </p>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+
+          <div className="mb-3 grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={onOpenModuleLibrary}
-              className="flex items-center justify-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              <span>Thư viện (12)</span>
+              <span>Thư viện</span>
             </button>
             <button
               type="button"
               onClick={onOpenCustomBlockBuilder}
-              className="flex items-center justify-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100/80 whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#1B1F2B] px-2.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-blue-400/50 hover:bg-blue-500/15 hover:text-blue-200"
             >
-              <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-              <span>Khối tùy chỉnh</span>
+              <Sparkles className="h-3.5 w-3.5 text-blue-400" />
+              <span>Khối tự do</span>
             </button>
           </div>
-        </div>
 
-        {modules.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center space-y-2">
-            <p className="text-xs font-semibold text-slate-800">
-              Môi trường trống · Chưa có module tủ
-            </p>
-            <p className="text-[11px] text-slate-500">
-              Thêm module chuẩn từ Thư viện hoặc tự dựng Khối tùy chỉnh / Khung trống để bắt đầu thiết kế đơn hàng.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            {modules.map((m) => {
-              const isActive = m.id === activeModule?.id;
-              const customCount = Object.keys(
-                m.panelMaterialOverrides ?? {},
-              ).length;
-              return (
-                <div
-                  key={m.id}
-                  onClick={() => onSelectModule(m.id)}
-                  className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
-                    isActive
-                      ? 'border-blue-600 bg-blue-50/70'
-                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`flex h-6 w-7 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold ${
-                        isActive
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      {m.code}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-slate-900">
-                        {m.label}
+          {modules.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-white/[0.12] bg-[#0F131C] p-4 text-center">
+              <div className="text-xs font-medium text-slate-300">
+                Chưa có khối tủ nào
+              </div>
+              <div className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                Mở Thư viện để thả nhanh module hoặc tạo Khối tự do / Khung trống.
+              </div>
+            </div>
+          ) : (
+            <div className="max-h-[340px] space-y-1.5 overflow-y-auto pr-0.5">
+              {modules.map((m) => {
+                const isActive = activeModule?.id === m.id;
+                const ovCount = countModuleOverrides(m, 0);
+                return (
+                  <div
+                    key={m.id}
+                    onClick={() => onSelectModule(m.id)}
+                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+                      isActive
+                        ? 'border-blue-500/60 bg-blue-500/15'
+                        : 'border-white/[0.06] bg-[#181C27]/70 hover:border-white/[0.14] hover:bg-[#1E2332]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`font-mono text-[11px] font-bold ${
+                            isActive ? 'text-blue-300' : 'text-slate-300'
+                          }`}
+                        >
+                          {m.code}
+                        </span>
+                        <span className="truncate text-xs font-medium text-slate-100">
+                          {m.label}
+                        </span>
+                        {ovCount > 0 && (
+                          <span
+                            title={`Có ${ovCount} tùy chỉnh riêng trên các tấm`}
+                            className="shrink-0 font-mono text-[10px] text-amber-400"
+                          >
+                            *{ovCount}
+                          </span>
+                        )}
                       </div>
-                      <div className="font-mono text-[10px] text-slate-500 tabular-nums">
-                        {m.config.width}×{m.config.height}×{m.config.depth} · X=
-                        {m.offsetX}
-                        {customCount > 0 ? ` · ${customCount} tấm đổi ván` : ''}
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                        {m.config.width}×{m.config.height}×{m.config.depth} · X:
+                        {m.offsetX} Y:{m.elevationY}
                       </div>
                     </div>
+
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-80 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        title="Nhân bản khối"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDuplicateModule(m.id);
+                        }}
+                        className="rounded p-1 text-slate-400 hover:bg-white/[0.1] hover:text-slate-100"
+                      >
+                        <Copy className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Xóa khối"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteModule(m.id);
+                        }}
+                        className="rounded p-1 text-slate-400 hover:bg-red-500/20 hover:text-red-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
-
-                  <div
-                    className="flex items-center gap-0.5 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      title="Chỉnh sửa chuyên sâu khối này"
-                      onClick={() => {
-                        onSelectModule(m.id);
-                        onOpenDeepEditor();
-                      }}
-                      className="rounded p-1.5 text-slate-500 hover:bg-white hover:text-blue-700"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Nhân bản khối"
-                      onClick={() => onDuplicateModule(m.id)}
-                      className="rounded p-1.5 text-slate-500 hover:bg-white hover:text-slate-900"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Xóa khối"
-                      onClick={() => onDeleteModule(m.id)}
-                      className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Fast Assembly Alignment & OSNAP Row */}
-        {modules.length > 0 && (
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              onClick={onAutoPackLine}
-              title="Ghép khít toàn bộ dãy tủ liên hoàn"
-              className="flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5 text-slate-500" />
-              <span>Ghép khít</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAlignPanel}
-              title="Mở lệnh Align canh chỉnh theo khối chuẩn hoặc tường (Phím A)"
-              className="flex items-center justify-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/60 px-2 py-1.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100/70"
-            >
-              <AlignStartVertical className="h-3.5 w-3.5 text-indigo-600" />
-              <span>Align</span>
-            </button>
-            <button
-              type="button"
-              onClick={onTogglePointSnapMode}
-              title="Truy bắt điểm 2-chạm trên 3D (Phím S)"
-              className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                pointSnapMode
-                  ? 'bg-emerald-600 text-white'
-                  : 'border border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-100/70'
-              }`}
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-              <span>Bắt điểm</span>
-            </button>
-          </div>
-        )}
-      </section>
-
-      {/* ================================================================= */}
-      {/* 2. THAO TÁC NHANH KHỐI ĐANG CHỌN (QUICK INSPECTOR)                */}
-      {/* ================================================================= */}
-      {activeModule && config && firstCol && (
-      <section className="space-y-3 p-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-900">
-            Khối {activeModule.code}: {activeModule.label}
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onToggleMoveMode}
-              className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
-                moveMode
-                  ? 'bg-orange-600 text-white'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Move className="h-3 w-3" />
-              <span>Di chuyển</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenDeepEditor}
-              className="flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
-            >
-              <SlidersHorizontal className="h-3 w-3" />
-              <span>Chỉnh sâu</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Essential W / H / D */}
-        <div className="grid grid-cols-3 gap-2">
-          <QuickNum
-            label="Rộng W (mm)"
-            value={config.width}
-            min={250}
-            max={2400}
-            onChange={(v) => patchConfig({width: v})}
-          />
-          <QuickNum
-            label="Cao H (mm)"
-            value={config.height}
-            min={300}
-            max={2600}
-            onChange={(v) => patchConfig({height: v})}
-          />
-          <QuickNum
-            label="Sâu D (mm)"
-            value={config.depth}
-            min={200}
-            max={800}
-            onChange={(v) => patchConfig({depth: v})}
-          />
-        </div>
-
-        {/* Cabinet Distance from Walls (Thùng tủ cách tường — nhập số tùy ý) */}
-        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-slate-800">
-              Vị trí & Khoảng cách cách tường (mm)
-            </span>
-            <button
-              type="button"
-              onClick={() => onApplyRearWallGapAll(activeModule.offsetZ)}
-              title="Áp dụng khoảng cách cách tường sau hiện tại cho tất cả các khối trong dự án"
-              className="text-[10px] font-semibold text-blue-700 hover:underline whitespace-nowrap"
-            >
-              Áp dụng cả dãy
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <QuickNum
-              label="Cách tường sau (Z)"
-              value={activeModule.offsetZ}
-              min={-200}
-              max={room.depth}
-              step={5}
-              onChange={(v) =>
-                onUpdateActiveModule({...activeModule, offsetZ: v})
-              }
-            />
-            <QuickNum
-              label="Cao độ sàn (Y)"
-              value={activeModule.elevationY}
-              min={0}
-              max={room.ceilingHeight}
-              step={10}
-              onChange={(v) =>
-                onUpdateActiveModule({...activeModule, elevationY: v})
-              }
-            />
-            <QuickNum
-              label="Cách tường trái (X)"
-              value={activeModule.offsetX}
-              min={-300}
-              max={room.width}
-              step={10}
-              onChange={(v) =>
-                onUpdateActiveModule({...activeModule, offsetX: v})
-              }
-            />
-            <QuickNum
-              label="Cách tường phải"
-              value={distRightWall}
-              min={-300}
-              max={room.width}
-              step={10}
-              onChange={(v) =>
-                onUpdateActiveModule({
-                  ...activeModule,
-                  offsetX: Math.round(room.width - activeSpanX - v),
-                })
-              }
-            />
-          </div>
-        </div>
-
-        {/* Compartments & Door Swing (Synced with MelaminaPRO Column 1 or Multi-Bay bar) */}
-        {columns.length === 1 ? (
-          <div className="space-y-2">
-            <div className="grid grid-cols-3 gap-2">
-              <QuickNum
-                label="Đợt ngang"
-                value={firstCol.shelfCount}
-                min={0}
-                max={8}
-                step={1}
-                onChange={(v) => patchFirstColumn({shelfCount: v})}
-              />
-              <QuickNum
-                label="Ngăn kéo"
-                value={firstCol.drawerCount}
-                min={0}
-                max={6}
-                step={1}
-                onChange={(v) => patchFirstColumn({drawerCount: v})}
-              />
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-500">
-                  Cánh tủ
-                </label>
-                <select
-                  value={firstCol.doorMode}
-                  onChange={(e) =>
-                    patchFirstColumn({doorMode: e.target.value as DoorSwingType})
-                  }
-                  className="h-8 w-full rounded-md border border-slate-200 bg-white px-1.5 text-xs text-slate-900"
-                >
-                  <option value="double">2 cánh</option>
-                  <option value="left">1 trái</option>
-                  <option value="right">1 phải</option>
-                  <option value="flip_up">Cánh lật</option>
-                  <option value="none">Không cánh</option>
-                </select>
-              </div>
+                );
+              })}
             </div>
-            <button
-              type="button"
-              onClick={handleQuickAddBay}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700"
-            >
-              <Columns3 className="h-3.5 w-3.5" />
-              <span>+ Chia thêm vách ngăn dọc (Tạo tủ nhiều khoang)</span>
-            </button>
-          </div>
-        ) : (
-          <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1 text-[11px] font-semibold text-blue-900">
-                <Columns3 className="h-3.5 w-3.5 text-blue-600" />
-                <span>
-                  Tủ {columns.length} khoang dọc ({columns.length - 1} vách ngăn)
-                </span>
-              </span>
-              <div className="flex items-center gap-1">
-                {columns.length < 4 && (
+          )}
+
+          {/* Quick Spatial Actions */}
+          {modules.length > 0 && (
+            <div className="mt-2.5 grid grid-cols-3 gap-1">
+              <button
+                type="button"
+                onClick={onAutoPackLine}
+                disabled={modules.length < 2}
+                title="Ghép khít toàn bộ dãy tủ liên tiếp"
+                className="flex items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-[#1B1F2B] px-2 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-white/[0.1] disabled:opacity-35"
+              >
+                <Magnet className="h-3 w-3 text-emerald-400" />
+                <span>Ghép dãy</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAlignPanel}
+                title="Mở bảng căn chỉnh Align"
+                className="flex items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-[#1B1F2B] px-2 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-white/[0.1]"
+              >
+                <AlignHorizontalJustifyStart className="h-3 w-3 text-blue-400" />
+                <span>Align</span>
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePointSnapMode}
+                title="Bắt điểm 2 chạm"
+                className={`flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium ${
+                  pointSnapMode
+                    ? 'border-blue-500 bg-blue-600 text-white'
+                    : 'border-white/[0.08] bg-[#1B1F2B] text-slate-300 hover:bg-white/[0.1]'
+                }`}
+              >
+                <Crosshair className="h-3 w-3" />
+                <span>Điểm</span>
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Collapsible Room & Walls Section */}
+        <section className="p-3.5">
+          <button
+            type="button"
+            onClick={() => setRoomOpen((v) => !v)}
+            className="flex w-full items-center justify-between text-left"
+          >
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <Home className="h-3.5 w-3.5 text-slate-400" />
+              <span>Phòng & Màu tường</span>
+            </span>
+            <span className="flex items-center gap-1 font-mono text-[10px] text-slate-500 tabular-nums">
+              {room.width}×{room.ceilingHeight}
+              {roomOpen ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </span>
+          </button>
+
+          {roomOpen && (
+            <div className="mt-3 space-y-3">
+              <div className="grid grid-cols-3 gap-1.5">
+                <label className="block">
+                  <span className="mb-1 block text-[10px] text-slate-400">
+                    Rộng (mm)
+                  </span>
+                  <NumericInput
+                    value={room.width}
+                    min={1000}
+                    max={15000}
+                    step={100}
+                    onChange={(width) => onChangeRoom({...room, width})}
+                    className={inputCls}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] text-slate-400">
+                    Trần (mm)
+                  </span>
+                  <NumericInput
+                    value={room.ceilingHeight}
+                    min={1800}
+                    max={5000}
+                    step={100}
+                    onChange={(ceilingHeight) =>
+                      onChangeRoom({...room, ceilingHeight})
+                    }
+                    className={inputCls}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] text-slate-400">
+                    Sâu (mm)
+                  </span>
+                  <NumericInput
+                    value={room.depth}
+                    min={1000}
+                    max={10000}
+                    step={100}
+                    onChange={(depth) => onChangeRoom({...room, depth})}
+                    className={inputCls}
+                  />
+                </label>
+              </div>
+
+              {/* Rear wall clearance batch */}
+              <div className="rounded-lg border border-white/[0.07] bg-[#0F131C] p-2">
+                <div className="mb-1.5 text-[10px] font-medium text-slate-400">
+                  Khoảng hở tường sau (Tất cả tủ)
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <NumericInput
+                    value={rearGapBatch}
+                    min={0}
+                    max={600}
+                    step={5}
+                    onChange={setRearGapBatch}
+                    className={inputCls}
+                  />
                   <button
                     type="button"
-                    onClick={handleQuickAddBay}
-                    className="rounded border border-blue-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50"
+                    disabled={modules.length === 0}
+                    onClick={() => onApplyRearWallGapAll(rearGapBatch)}
+                    className="shrink-0 rounded-md bg-white/[0.1] px-2.5 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-white/[0.18] disabled:opacity-35"
                   >
-                    <Plus className="inline h-2.5 w-2.5" /> Khoang
+                    Áp dụng
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onOpenDeepEditor}
-                  className="rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
-                >
-                  Sửa khoang
-                </button>
+                </div>
+              </div>
+
+              {/* Wall Color Swatches */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-[10px] text-slate-400">
+                  <span>Màu tường</span>
+                  <input
+                    type="color"
+                    value={room.wallColor ?? '#272E3D'}
+                    onChange={(e) =>
+                      onChangeRoom({...room, wallColor: e.target.value})
+                    }
+                    className="h-4 w-6 cursor-pointer rounded border border-white/20 bg-transparent"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {WALL_COLOR_SWATCHES.map((sw) => {
+                    const active =
+                      (room.wallColor ?? '#272E3D').toLowerCase() ===
+                      sw.hex.toLowerCase();
+                    return (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        title={sw.label}
+                        onClick={() =>
+                          onChangeRoom({...room, wallColor: sw.hex})
+                        }
+                        className={`h-5 w-5 rounded-md border transition-transform ${
+                          active
+                            ? 'scale-110 border-blue-400 ring-2 ring-blue-500/40'
+                            : 'border-white/20 hover:scale-105'
+                        }`}
+                        style={{backgroundColor: sw.hex}}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Floor Color Swatches */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-[10px] text-slate-400">
+                  <span>Màu sàn</span>
+                  <input
+                    type="color"
+                    value={room.floorColor ?? '#1A1F2B'}
+                    onChange={(e) =>
+                      onChangeRoom({...room, floorColor: e.target.value})
+                    }
+                    className="h-4 w-6 cursor-pointer rounded border border-white/20 bg-transparent"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {FLOOR_COLOR_SWATCHES.map((sw) => {
+                    const active =
+                      (room.floorColor ?? '#1A1F2B').toLowerCase() ===
+                      sw.hex.toLowerCase();
+                    return (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        title={sw.label}
+                        onClick={() =>
+                          onChangeRoom({...room, floorColor: sw.hex})
+                        }
+                        className={`h-5 w-5 rounded-md border transition-transform ${
+                          active
+                            ? 'scale-110 border-blue-400 ring-2 ring-blue-500/40'
+                            : 'border-white/20 hover:scale-105'
+                        }`}
+                        style={{backgroundColor: sw.hex}}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-1">
-              {columns.map((c, i) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={onOpenDeepEditor}
-                  className="rounded border border-blue-100 bg-white px-1.5 py-1 text-left hover:border-blue-400"
-                >
-                  <div className="truncate text-[10px] font-semibold text-slate-800">
-                    K{i + 1}: {c.label}
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  // ==================== RIGHT FLOATING PANEL: INSPECTOR + RESET CONTROLS ====================
+  if (!activeModule) {
+    return (
+      <div className="p-5 text-center text-slate-400">
+        <Sliders className="mx-auto mb-2 h-6 w-6 text-slate-600" />
+        <div className="text-xs font-semibold text-slate-300">
+          Chưa chọn khối tủ
+        </div>
+        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+          Thêm một khối từ thư viện hoặc chọn trực tiếp trên 3D để hiệu chỉnh thông số.
+        </p>
+      </div>
+    );
+  }
+
+  const cfg = activeModule.config;
+  const columns = resolveModuleColumns(cfg);
+
+  const updateCfg = (patch: Partial<CabinetConfig>) => {
+    onUpdateActiveModule({
+      ...activeModule,
+      config: {...cfg, ...patch},
+    });
+  };
+
+  const handleChangeBayCount = (nextCount: number) => {
+    const safe = Math.max(1, Math.min(4, Math.round(nextCount)));
+    const nextCols = Array.from({length: safe}, (_, idx) => {
+      const existing = columns[idx];
+      if (existing) return existing;
+      return createDefaultColumn(idx, {
+        label: `Khoang ${idx + 1}`,
+        shelfCount: cfg.shelfCount,
+        drawerCount: 0,
+        doorMode: cfg.doorSwing,
+      });
+    });
+    updateCfg({columns: nextCols});
+  };
+
+  const handleChangeAllShelves = (shelfCount: number) => {
+    const nextCols = columns.map((c) => ({...c, shelfCount}));
+    updateCfg({shelfCount, columns: nextCols});
+  };
+
+  const handleChangeAllDrawers = (drawerCount: number) => {
+    const nextCols = columns.map((c, idx) =>
+      idx === 0 ? {...c, drawerCount} : c,
+    );
+    updateCfg({drawerCount, columns: nextCols});
+  };
+
+  const handleChangeAllDoors = (doorSwing: DoorSwingType) => {
+    const nextCols = columns.map((c) => ({...c, doorMode: doorSwing}));
+    updateCfg({doorSwing, columns: nextCols});
+  };
+
+  const moduleOverrideCount = countModuleOverrides(
+    activeModule,
+    activeModuleManualOpsCount,
+  );
+
+  const selectedLocalId = selectedPanel?.localId ?? null;
+  const selectedIsInActive =
+    selectedPanel && selectedPanel.moduleId === activeModule.id;
+  const selectedHasOverride =
+    selectedIsInActive && selectedLocalId
+      ? hasPanelOverrides(
+          activeModule,
+          selectedLocalId,
+          selectedPanelManualOpsCount,
+        )
+      : false;
+
+  const updateSelectedPanelEdge = (
+    side: keyof EdgeBanding,
+    val: number,
+  ) => {
+    if (!selectedPanel || !selectedIsInActive) return;
+    const prev = activeModule.manualEdgeOverrides?.[selectedPanel.localId] ?? {
+      ...selectedPanel.edgeBanding,
+    };
+    onUpdateActiveModule({
+      ...activeModule,
+      manualEdgeOverrides: {
+        ...(activeModule.manualEdgeOverrides ?? {}),
+        [selectedPanel.localId]: {...prev, [side]: val},
+      },
+    });
+  };
+
+  const updateSelectedPanelMaterial = (matId: string) => {
+    if (!selectedPanel || !selectedIsInActive) return;
+    const nextMap = {...(activeModule.panelMaterialOverrides ?? {})};
+    if (!matId) {
+      delete nextMap[selectedPanel.localId];
+    } else {
+      nextMap[selectedPanel.localId] = matId;
+    }
+    onUpdateActiveModule({
+      ...activeModule,
+      panelMaterialOverrides: nextMap,
+    });
+  };
+
+  const thickMaterials = projectMaterials.filter((m) => m.thickness >= 15);
+  const swatchMaterials =
+    thickMaterials.length > 0 ? thickMaterials : projectMaterials;
+
+  return (
+    <div className="divide-y divide-white/[0.08] text-slate-200">
+      {/* SELECTED PANEL INSPECTOR */}
+      {selectedPanel && selectedIsInActive && (
+        <section className="bg-blue-500/[0.07] p-3.5">
+          <div className="mb-2 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-xs font-bold text-blue-400">
+                  {selectedPanel.code}
+                </span>
+                <span className="truncate text-xs font-semibold text-slate-100">
+                  {selectedPanel.name}
+                </span>
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                Thành phẩm {selectedPanel.finishedLength}×
+                {selectedPanel.finishedWidth} · Dày {selectedPanel.thickness}mm
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectPanel(null)}
+              className="rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+            >
+              Bỏ chọn
+            </button>
+          </div>
+
+          {/* Quick Actions Row: 2D Contour + Hide + Reset Single Panel */}
+          <div className="mb-3 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenPanelContourEditor(selectedPanel.localId)}
+              className="flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-500"
+            >
+              <PenTool className="h-3 w-3" />
+              <span>Sửa 2D</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onHidePanel(selectedPanel.id)}
+              title={`Ẩn tấm này (${hideShortcutLabel})`}
+              className="flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#1B1F2B] px-2 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-white/[0.1]"
+            >
+              <EyeOff className="h-3 w-3" />
+              <span>Ẩn</span>
+            </button>
+            <button
+              type="button"
+              disabled={!selectedHasOverride}
+              onClick={() =>
+                onResetSinglePanel(activeModule.id, selectedPanel.localId)
+              }
+              title={
+                selectedHasOverride
+                  ? 'Đặt lại toàn bộ chỉnh sửa của tấm này (vị trí, biên dạng 2D, vật liệu, dán cạnh, khoan thủ công)'
+                  : 'Tấm đang ở trạng thái mặc định'
+              }
+              className={`flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                selectedHasOverride
+                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                  : 'cursor-not-allowed border-white/[0.06] bg-white/[0.03] text-slate-600'
+              }`}
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Reset tấm</span>
+            </button>
+          </div>
+
+          {/* Panel Material Override */}
+          <div className="mb-2.5">
+            <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
+              <span>Vật liệu riêng cho tấm</span>
+              <button
+                type="button"
+                onClick={onOpenProjectCatalog}
+                className="text-blue-400 hover:text-blue-300"
+              >
+                + Kho ván
+              </button>
+            </div>
+            <select
+              value={
+                activeModule.panelMaterialOverrides?.[selectedPanel.localId] ??
+                ''
+              }
+              onChange={(e) => updateSelectedPanelMaterial(e.target.value)}
+              className={selectCls}
+            >
+              <option value="">
+                Mặc định theo tủ ({selectedPanel.materialLabel})
+              </option>
+              {projectMaterials.map((mat) => (
+                <option key={mat.id} value={mat.id}>
+                  {mat.code} · {mat.shortLabel} ({mat.thickness}mm)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 4-Edge Banding Controls */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-[10px] text-slate-400">
+              <span>Chỉ dán cạnh (mm)</span>
+              <label className="flex cursor-pointer items-center gap-1 text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={showEdgeBanding3D}
+                  onChange={(e) => onToggleEdgeBanding3D(e.target.checked)}
+                  className="accent-blue-500"
+                />
+                <span>Hiện 3D</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  {side: 'top', label: 'Trên'},
+                  {side: 'bottom', label: 'Dưới'},
+                  {side: 'left', label: 'Trái'},
+                  {side: 'right', label: 'Phải'},
+                ] as const
+              ).map(({side, label}) => (
+                <div key={side}>
+                  <div className="mb-0.5 text-center text-[10px] text-slate-500">
+                    {label}
                   </div>
-                  <div className="text-[9px] text-slate-500">
-                    {c.hasHangingRod ? 'Treo · ' : ''}
-                    {c.shelfCount} đợt · {c.drawerCount} kéo
-                  </div>
-                </button>
+                  <select
+                    value={selectedPanel.edgeBanding[side]}
+                    onChange={(e) =>
+                      updateSelectedPanelEdge(side, Number(e.target.value))
+                    }
+                    className="w-full rounded border border-white/[0.1] bg-[#1B1F2B] px-1 py-1 text-center font-mono text-[11px] text-slate-100"
+                  >
+                    <option value={0}>0</option>
+                    <option value={0.4}>0.4</option>
+                    <option value={1}>1.0</option>
+                    <option value={2}>2.0</option>
+                  </select>
+                </div>
               ))}
             </div>
           </div>
+        </section>
+      )}
+
+      {/* ACTIVE MODULE HEADER + RESET ALL MODULE OVERRIDES */}
+      <section className="p-3.5">
+        <div className="mb-2.5 flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-xs font-bold text-blue-400">
+                {activeModule.code}
+              </span>
+              <h3 className="truncate text-xs font-semibold text-slate-100">
+                {activeModule.label}
+              </h3>
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+              {cfg.width}×{cfg.height}×{cfg.depth} mm · Y:{activeModule.elevationY}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDeepEditor}
+            className="flex shrink-0 items-center gap-1 rounded-md bg-blue-600/20 px-2 py-1 text-[11px] font-semibold text-blue-300 ring-1 ring-blue-400/35 hover:bg-blue-600/30"
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>Studio</span>
+          </button>
+        </div>
+
+        {/* Reset Entire Module Overrides Action */}
+        {moduleOverrideCount > 0 && (
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-2">
+            <span className="text-[11px] text-amber-200">
+              Khối có <strong className="font-mono">{moduleOverrideCount}</strong>{' '}
+              chỉnh sửa tấm
+            </span>
+            <button
+              type="button"
+              onClick={() => onResetModuleOverrides(activeModule.id)}
+              className="flex shrink-0 items-center gap-1 rounded-md bg-amber-500/20 px-2 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-500/30"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Reset cả khối</span>
+            </button>
+          </div>
         )}
 
-        {/* MelaminaPRO Quick Style: Door Face & Opening System (Gola / Shaker / Glass) */}
-        <div className="grid grid-cols-2 gap-2 pt-0.5">
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-500">
-              Kiểu cánh (MelaminaPRO)
-            </label>
-            <select
-              value={config.doorStyle ?? 'flat'}
-              onChange={(e) =>
-                patchConfig({doorStyle: e.target.value as DoorFaceStyle})
+        {/* Oversize 1220x2440 Standard Sheet Banner */}
+        {(cfg.width > STANDARD_SHEET_LENGTH_MM ||
+          cfg.height > STANDARD_SHEET_LENGTH_MM ||
+          cfg.depth > STANDARD_SHEET_WIDTH_MM) && (
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2">
+            <span className="flex items-center gap-1.5 text-[11px] text-amber-200">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>Vượt khổ ván chuẩn 1220×2440</span>
+            </span>
+            {onRequestOversizeSplit && (
+              <button
+                type="button"
+                onClick={() => onRequestOversizeSplit(activeModule.id)}
+                className="shrink-0 rounded-md bg-amber-500/25 px-2 py-1 text-[11px] font-semibold text-amber-100 ring-1 ring-amber-400/45 hover:bg-amber-500/35"
+              >
+                Tách khối
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Primary Dimensions W x H x D */}
+        <div className="grid grid-cols-3 gap-1.5">
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Rộng (W)
+            </span>
+            <NumericInput
+              value={cfg.width}
+              min={150}
+              max={4800}
+              step={10}
+              onChange={(width) => updateCfg({width})}
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Cao (H)
+            </span>
+            <NumericInput
+              value={cfg.height}
+              min={200}
+              max={3600}
+              step={10}
+              onChange={(height) => updateCfg({height})}
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Sâu (D)
+            </span>
+            <NumericInput
+              value={cfg.depth}
+              min={150}
+              max={1600}
+              step={10}
+              onChange={(depth) => updateCfg({depth})}
+              className={inputCls}
+            />
+          </label>
+        </div>
+
+        {/* Position & Clearances */}
+        <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Tọa độ X
+            </span>
+            <NumericInput
+              value={activeModule.offsetX}
+              min={0}
+              max={Math.max(0, room.width - 100)}
+              step={10}
+              onChange={(offsetX) =>
+                onUpdateActiveModule({...activeModule, offsetX})
               }
-              className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Cách sàn Y
+            </span>
+            <NumericInput
+              value={activeModule.elevationY}
+              min={0}
+              max={Math.max(0, room.ceilingHeight - 200)}
+              step={10}
+              onChange={(elevationY) =>
+                onUpdateActiveModule({...activeModule, elevationY})
+              }
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Cách tường Z
+            </span>
+            <NumericInput
+              value={activeModule.offsetZ}
+              min={0}
+              max={Math.max(0, room.depth - 150)}
+              step={5}
+              onChange={(offsetZ) =>
+                onUpdateActiveModule({...activeModule, offsetZ})
+              }
+              className={inputCls}
+            />
+          </label>
+        </div>
+
+        {/* Rotation & Plinth */}
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Góc xoay
+            </span>
+            <select
+              value={activeModule.rotationY}
+              onChange={(e) =>
+                onUpdateActiveModule({
+                  ...activeModule,
+                  rotationY: Number(e.target.value) as 0 | 90 | -90 | 180,
+                })
+              }
+              className={selectCls}
+            >
+              <option value={0}>0° (Nhìn trước)</option>
+              <option value={90}>90° (Xoay trái)</option>
+              <option value={-90}>-90° (Xoay phải)</option>
+              <option value={180}>180° (Quay sau)</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Cao chân đế (mm)
+            </span>
+            <NumericInput
+              value={cfg.plinthHeight}
+              min={0}
+              max={250}
+              step={10}
+              onChange={(plinthHeight) =>
+                updateCfg({
+                  plinthHeight,
+                  baseStyle:
+                    plinthHeight <= 0
+                      ? 'none'
+                      : cfg.baseStyle === 'legs'
+                        ? 'legs'
+                        : 'plinth',
+                  ...(cfg.customShell
+                    ? {
+                        customShell: {
+                          ...cfg.customShell,
+                          plinth: plinthHeight > 0,
+                        },
+                      }
+                    : {}),
+                })
+              }
+              className={inputCls}
+            />
+          </label>
+        </div>
+      </section>
+
+      {/* COMPARTMENTS, DOORS & HANDLES */}
+      <section className="space-y-2.5 p-3.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          Chia khoang & Cánh mở
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Khoang dọc
+            </span>
+            <NumericInput
+              value={columns.length}
+              min={1}
+              max={4}
+              step={1}
+              onChange={handleChangeBayCount}
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Số đợt
+            </span>
+            <NumericInput
+              value={cfg.shelfCount}
+              min={0}
+              max={10}
+              step={1}
+              onChange={handleChangeAllShelves}
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Ngăn kéo
+            </span>
+            <NumericInput
+              value={cfg.drawerCount}
+              min={0}
+              max={6}
+              step={1}
+              onChange={handleChangeAllDrawers}
+              className={inputCls}
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Gắn cánh tủ
+            </span>
+            <select
+              value={cfg.doorSwing}
+              onChange={(e) =>
+                handleChangeAllDoors(e.target.value as DoorSwingType)
+              }
+              className={selectCls}
+            >
+              {(Object.keys(DOOR_SWING_META) as DoorSwingType[]).map((dm) => (
+                <option key={dm} value={dm}>
+                  {DOOR_SWING_META[dm].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Loại mặt cánh
+            </span>
+            <select
+              value={cfg.doorStyle ?? 'flat'}
+              onChange={(e) =>
+                updateCfg({doorStyle: e.target.value as DoorFaceStyle})
+              }
+              className={selectCls}
             >
               {(Object.keys(DOOR_STYLE_META) as DoorFaceStyle[]).map((st) => (
                 <option key={st} value={st}>
@@ -630,17 +1044,36 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-500">
-              Hệ mở / Tay nắm
-            </label>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Kiểu phủ cánh
+            </span>
             <select
-              value={config.handleStyle ?? 'bar'}
+              value={cfg.doorOverlay}
               onChange={(e) =>
-                patchConfig({handleStyle: e.target.value as HandleStyle})
+                updateCfg({doorOverlay: e.target.value as DoorOverlayType})
               }
-              className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+              className={selectCls}
+            >
+              <option value="full_overlay">Phủ ngoài</option>
+              <option value="half_overlay">Nửa cạnh</option>
+              <option value="inset">Lọt lòng</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] text-slate-400">
+              Tay nắm
+            </span>
+            <select
+              value={cfg.handleStyle ?? 'bar'}
+              onChange={(e) =>
+                updateCfg({handleStyle: e.target.value as HandleStyle})
+              }
+              className={selectCls}
             >
               {(Object.keys(HANDLE_STYLE_META) as HandleStyle[]).map((hs) => (
                 <option key={hs} value={hs}>
@@ -648,415 +1081,133 @@ export const ModelingTab: React.FC<ModelingTabProps> = ({
                 </option>
               ))}
             </select>
-          </div>
+          </label>
         </div>
 
-        {/* 1-Click Live Melamine Color Swatch Switcher */}
-        <div className="space-y-1.5 pt-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-slate-500">
-              Đổi nhanh màu ván 1-chạm
-            </span>
-            <div className="flex rounded bg-slate-100 p-0.5">
-              <button
-                type="button"
-                onClick={() => setSwatchTarget('front')}
-                className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                  swatchTarget === 'front'
-                    ? 'bg-white text-blue-700 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Mặt cánh
-              </button>
-              <button
-                type="button"
-                onClick={() => setSwatchTarget('carcass')}
-                className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                  swatchTarget === 'carcass'
-                    ? 'bg-white text-blue-700 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Thùng tủ
-              </button>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {projectMaterials
-              .filter((m) => m.thickness >= 15)
-              .map((m) => {
-                const isSelected =
-                  swatchTarget === 'carcass'
-                    ? config.material === m.id
-                    : config.frontFinish === m.id ||
-                      (config.frontFinish === 'same' && config.material === m.id);
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    title={`${m.shortLabel} (${m.code})`}
-                    onClick={() =>
-                      swatchTarget === 'carcass'
-                        ? patchConfig({material: m.id})
-                        : patchConfig({frontFinish: m.id})
-                    }
-                    className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
-                      isSelected
-                        ? 'border-blue-600 bg-blue-50 text-blue-900'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
-                    }`}
-                  >
-                    <span
-                      className="h-3.5 w-3.5 shrink-0 rounded-xs border border-slate-300"
-                      style={{backgroundColor: m.colorHex}}
-                    />
-                    <span className="max-w-[78px] truncate">{m.shortLabel}</span>
-                  </button>
-                );
-              })}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={onOpenProjectCatalog}
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-slate-50/70 py-1.5 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:bg-blue-50/40 hover:text-blue-700"
-        >
-          <Layers className="h-3.5 w-3.5" />
-          <span>
-            Khai báo vật tư & phụ kiện dự án ({projectMaterials.length} loại ván)
-          </span>
-        </button>
-      </section>
-      )}
-
-      {/* ================================================================= */}
-      {/* 3. CHỌN CHI TIẾT TẤM — ĐỔI VẬT LIỆU RIÊNG & DÁN CẠNH THỦ CÔNG     */}
-      {/* ================================================================= */}
-      {activeModule && config && (
-      <section className="space-y-3 p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-slate-900">
-            Vật liệu riêng & Dán cạnh chi tiết
-          </h2>
+        {onOpenCompartmentEditor && (
           <button
             type="button"
-            onClick={() => onToggleEdgeBanding3D(!showEdgeBanding3D)}
-            className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
-              showEdgeBanding3D
-                ? 'bg-emerald-600 text-white'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
+            onClick={onOpenCompartmentEditor}
+            className="flex w-full items-center justify-center gap-1.5 rounded-md border border-blue-500/35 bg-blue-500/12 px-2.5 py-1.5 text-[11px] font-semibold text-blue-300 transition-colors hover:bg-blue-500/20"
           >
-            <Paintbrush className="h-3 w-3" />
-            <span>{showEdgeBanding3D ? 'Đang hiện nẹp' : 'Hiện nẹp 3D'}</span>
+            <Grid2x2 className="h-3.5 w-3.5" />
+            <span>
+              Gắn Thoại & Cánh theo ô chia
+              {(cfg.spaceAttachments?.length ?? 0) > 0
+                ? ` (${cfg.spaceAttachments!.length} ô)`
+                : ''}
+            </span>
+          </button>
+        )}
+      </section>
+
+      {/* 1-CLICK MATERIAL SWATCHES FROM PROJECT CATALOG */}
+      <section className="space-y-2.5 p-3.5">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <Palette className="h-3.5 w-3.5" />
+            <span>Màu ván nhanh</span>
+          </span>
+          <button
+            type="button"
+            onClick={onOpenProjectCatalog}
+            className="text-[11px] font-medium text-blue-400 hover:text-blue-300"
+          >
+            Kho ván
           </button>
         </div>
 
-        {/* Auto edge banding rule */}
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-slate-500">
-            Quy tắc dán cạnh tự động cho khối {activeModule.code}
-          </label>
-          <select
-            value={config.autoEdgeRule}
-            onChange={(e) =>
-              patchConfig({autoEdgeRule: e.target.value as AutoEdgeRuleId})
-            }
-            className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
-          >
-            {Object.values(AUTO_EDGE_RULES).map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}
-              </option>
-            ))}
-          </select>
+          <div className="mb-1 text-[10px] text-slate-400">Thùng tủ</div>
+          <div className="flex flex-wrap gap-1.5">
+            {swatchMaterials.slice(0, 8).map((mat) => {
+              const active = cfg.material === mat.id;
+              return (
+                <button
+                  key={`c_${mat.id}`}
+                  type="button"
+                  title={`${mat.code} · ${mat.shortLabel} (${mat.thickness}mm)`}
+                  onClick={() => updateCfg({material: mat.id})}
+                  className={`relative flex h-6 w-6 items-center justify-center rounded-md border transition-transform ${
+                    active
+                      ? 'scale-110 border-blue-400 ring-2 ring-blue-500/40'
+                      : 'border-white/20 hover:scale-105'
+                  }`}
+                  style={{backgroundColor: mat.colorHex}}
+                >
+                  {active && (
+                    <Check className="h-3 w-3 text-slate-900 drop-shadow" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Selected Panel Inspector */}
-        {selectedPanel && selectedPanel.moduleId === activeModule.id ? (
-          <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-slate-900">
-                  {selectedPanel.code} · {selectedPanel.name}
-                </div>
-                <div className="font-mono text-[11px] text-slate-600 tabular-nums">
-                  Cắt: {selectedPanel.cutLength}×{selectedPanel.cutWidth}×
-                  {selectedPanel.thickness} mm
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onHidePanel(selectedPanel.id)}
-                  title={`Ẩn chi tiết này trên 3D (Phím ${hideShortcutLabel})`}
-                  className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800"
-                >
-                  <EyeOff className="h-3 w-3" />
-                  <span>Ẩn ({hideShortcutLabel})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectPanel(null)}
-                  className="text-[11px] font-medium text-blue-700 hover:underline"
-                >
-                  Bỏ chọn
-                </button>
-              </div>
-            </div>
-
-            {/* Direct 2D Panel Contour CAD Editor Button */}
-            <button
-              type="button"
-              onClick={() => onOpenPanelContourEditor(selectedPanel.localId)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
-            >
-              <PenTool className="h-3.5 w-3.5" />
-              <span>
-                {selectedPanel.customContour
-                  ? `Sửa biên dạng 2D (${selectedPanel.customContourLabel ?? 'Tùy chỉnh'})`
-                  : 'Vẽ lại biên dạng hình học tấm (2D CAD)'}
-              </span>
-            </button>
-
-            {/* Per-panel custom material picker */}
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-700">
-                Vật liệu riêng cho tấm này
-              </label>
-              <div className="flex items-center gap-2">
-                <span
-                  className="h-7 w-7 shrink-0 rounded border border-slate-300"
-                  style={{backgroundColor: selectedPanel.colorHex}}
-                />
-                <select
-                  value={currentPanelMatOverride ?? '__default__'}
-                  onChange={(e) =>
-                    handleSetSelectedPanelMaterial(e.target.value)
-                  }
-                  className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
-                >
-                  <option value="__default__">
-                    Theo mặc định khối ({selectedPanel.materialLabel})
-                  </option>
-                  {projectMaterials.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.shortLabel} ({m.code} · {m.thickness}mm)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Manual 4-Edge Banding */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-700">
-                  Dán cạnh thủ công 4 mép (mm)
-                </span>
-                {selectedPanel.hasManualEdge && (
-                  <button
-                    type="button"
-                    onClick={handleResetSelectedPanelEdge}
-                    className="flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>Về tự động</span>
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(
-                  [
-                    {key: 'top', label: 'Trên'},
-                    {key: 'bottom', label: 'Dưới'},
-                    {key: 'left', label: 'Trái'},
-                    {key: 'right', label: 'Phải'},
-                  ] as {key: keyof EdgeBanding; label: string}[]
-                ).map((e) => (
-                  <div key={e.key} className="flex items-center gap-1.5">
-                    <span className="w-8 text-[11px] text-slate-600">
-                      {e.label}
-                    </span>
-                    <select
-                      value={selectedPanel.edgeBanding[e.key]}
-                      onChange={(ev) =>
-                        handleSetSelectedPanelEdge(
-                          e.key,
-                          Number(ev.target.value),
-                        )
-                      }
-                      className="h-7 flex-1 rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px] text-slate-900"
-                    >
-                      {EDGE_CHOICES.map((v) => (
-                        <option key={v} value={v}>
-                          {v === 0 ? '0' : `${v.toFixed(1)}mm`}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-center space-y-2">
-            <p className="text-[11px] text-slate-600">
-              {selectionMode === 'group'
-                ? 'Đang ở chế độ Chọn khối. Nhấp đúp vào tủ trên 3D hoặc bật chế độ Sửa tấm để chọn từng chi tiết.'
-                : 'Nhấp trực tiếp vào bất kỳ tấm ván nào trên mô hình 3D để đổi vật liệu riêng và chỉnh dán cạnh 4 mép.'}
-            </p>
-            {selectionMode === 'group' && (
+        <div>
+          <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
+            <span>Mặt cánh</span>
+            {cfg.frontFinish !== 'same' && (
               <button
                 type="button"
-                onClick={() => onChangeSelectionMode('panel')}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                onClick={() => updateCfg({frontFinish: 'same'})}
+                className="text-[10px] text-blue-400 hover:text-blue-300"
               >
-                <MousePointerClick className="h-3.5 w-3.5" />
-                <span>Chuyển sang chế độ Sửa tấm</span>
+                Đồng bộ thùng
               </button>
             )}
           </div>
-        )}
+          <div className="flex flex-wrap gap-1.5">
+            {swatchMaterials.slice(0, 8).map((mat) => {
+              const active =
+                cfg.frontFinish === mat.id ||
+                (cfg.frontFinish === 'same' && cfg.material === mat.id);
+              return (
+                <button
+                  key={`f_${mat.id}`}
+                  type="button"
+                  title={`${mat.code} · ${mat.shortLabel}`}
+                  onClick={() => updateCfg({frontFinish: mat.id})}
+                  className={`relative flex h-6 w-6 items-center justify-center rounded-md border transition-transform ${
+                    active
+                      ? 'scale-110 border-blue-400 ring-2 ring-blue-500/40'
+                      : 'border-white/20 hover:scale-105'
+                  }`}
+                  style={{backgroundColor: mat.colorHex}}
+                >
+                  {active && (
+                    <Check className="h-3 w-3 text-slate-900 drop-shadow" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </section>
-      )}
 
-      {/* ================================================================= */}
-      {/* 4. MẶT BẰNG & TƯỜNG BAO (COLLAPSIBLE TO KEEP UI SIMPLE)           */}
-      {/* ================================================================= */}
-      <section className="p-4">
+      {/* COLLAPSIBLE CARCASS JOINTS, BASE FRAME & SCRIBE FILLERS */}
+      <section className="p-3.5">
         <button
           type="button"
-          onClick={() => setRoomExpanded((v) => !v)}
+          onClick={() => setStructureOpen((v) => !v)}
           className="flex w-full items-center justify-between text-left"
         >
-          <div className="flex items-center gap-2">
-            <span
-              className="h-4 w-4 shrink-0 rounded border border-slate-300"
-              style={{backgroundColor: room.wallColor || '#B8C7D6'}}
-              title="Màu sơn tường hiện tại"
-            />
-            <div>
-              <div className="text-xs font-semibold text-slate-900">
-                Mặt bằng & Màu tường bao phòng
-              </div>
-              <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                {room.width}×{room.depth}×{room.ceilingHeight} mm
-              </div>
-            </div>
-          </div>
-          {roomExpanded ? (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Kết cấu, Chân khung & Nẹp tường
+          </span>
+          {structureOpen ? (
+            <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
           ) : (
-            <ChevronRight className="h-4 w-4 text-slate-400" />
+            <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
           )}
         </button>
 
-        {roomExpanded && (
-          <div className="mt-3 space-y-3">
-            <div className="grid grid-cols-4 gap-1 rounded-md bg-slate-100 p-1">
-              {(
-                [
-                  {id: 'i_wall', label: 'Chữ I'},
-                  {id: 'l_wall', label: 'Chữ L'},
-                  {id: 'u_wall', label: 'Chữ U'},
-                  {id: 'open', label: 'Mở'},
-                ] as {id: RoomLayoutType; label: string}[]
-              ).map((ly) => (
-                <button
-                  key={ly.id}
-                  type="button"
-                  onClick={() => onChangeRoom({...room, layout: ly.id})}
-                  className={`rounded py-1 text-[11px] font-medium ${
-                    room.layout === ly.id
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {ly.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Wall Color Painting Swatches + Custom Color Picker */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-600">
-                  Đổ màu tường nhận dạng
-                </span>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] font-medium text-blue-700 hover:underline">
-                  <span>Màu tùy chọn</span>
-                  <input
-                    type="color"
-                    value={room.wallColor || '#B8C7D6'}
-                    onChange={(e) =>
-                      onChangeRoom({...room, wallColor: e.target.value})
-                    }
-                    className="h-5 w-6 cursor-pointer rounded border border-slate-300 bg-white p-0"
-                  />
-                </label>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {WALL_COLOR_PRESETS.map((preset) => {
-                  const active =
-                    (room.wallColor || '#B8C7D6').toLowerCase() ===
-                    preset.hex.toLowerCase();
-                  return (
-                    <button
-                      key={preset.hex}
-                      type="button"
-                      title={preset.label}
-                      onClick={() =>
-                        onChangeRoom({...room, wallColor: preset.hex})
-                      }
-                      className={`flex items-center gap-1 rounded border px-1.5 py-1 text-[10px] font-medium transition-colors ${
-                        active
-                          ? 'border-blue-600 bg-blue-50 text-blue-900'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
-                      }`}
-                    >
-                      <span
-                        className="h-3 w-3 rounded-xs border border-slate-400/60"
-                        style={{backgroundColor: preset.hex}}
-                      />
-                      <span>{preset.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              <QuickNum
-                label="Rộng phòng"
-                value={room.width}
-                min={1200}
-                max={8000}
-                step={100}
-                onChange={(v) => onChangeRoom({...room, width: v})}
-              />
-              <QuickNum
-                label="Sâu phòng"
-                value={room.depth}
-                min={1000}
-                max={6000}
-                step={100}
-                onChange={(v) => onChangeRoom({...room, depth: v})}
-              />
-              <QuickNum
-                label="Cao trần"
-                value={room.ceilingHeight}
-                min={2000}
-                max={3600}
-                step={50}
-                onChange={(v) => onChangeRoom({...room, ceilingHeight: v})}
-              />
-            </div>
+        {structureOpen && (
+          <div className="mt-3">
+            <CarcassJointControls config={cfg} onPatchConfig={updateCfg} />
           </div>
         )}
       </section>
     </div>
   );
-};
+}

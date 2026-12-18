@@ -6,17 +6,44 @@
 }
 
 @layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  html[data-theme="light"] {
+    color-scheme: light;
+  }
+
   html,
   body,
   #root {
     height: 100%;
     width: 100%;
     overflow-x: hidden;
+    background-color: #0b0d11;
+    color: #f1f5f9;
+  }
+
+  html[data-theme="light"],
+  html[data-theme="light"] body,
+  html[data-theme="light"] #root {
+    background-color: #f4f6f9;
+    color: #0f172a;
   }
 
   body {
     font-family: var(--font-sans);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  select option {
+    background-color: #151821;
+    color: #f1f5f9;
+  }
+
+  html[data-theme="light"] select option {
+    background-color: #ffffff;
+    color: #0f172a;
   }
 }
 
@@ -24,7 +51,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Clean slender scrollbars for CAD inspector panels */
+/* Dark Studio slender scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -35,10 +62,201 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: rgba(148, 163, 184, 0.24);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: rgba(148, 163, 184, 0.42);
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.48);
+}
+
+/* ==========================================================================
+   ARCHITECTURAL LIGHT STUDIO THEME (html[data-theme="light"])
+   Cleanly remaps Dark Studio surface/border/ink tokens while keeping
+   saturated CTAs (bg-blue-600 text-white) and G-code terminals crisp.
+   ========================================================================== */
+
+html[data-theme="light"] [class*="bg-[#0B0D11]"],
+html[data-theme="light"] [class*="bg-[#0E1117]"] {
+  background-color: #eef2f7 !important;
+}
+
+html[data-theme="light"] [class*="bg-[#0F1219]"],
+html[data-theme="light"] [class*="bg-[#10131B]"],
+html[data-theme="light"] [class*="bg-[#121620]"] {
+  background-color: #ffffff !important;
+}
+
+html[data-theme="light"] [class*="bg-[#0F131C]"],
+html[data-theme="light"] [class*="bg-[#0F131D]"],
+html[data-theme="light"] [class*="bg-[#10131C]"],
+html[data-theme="light"] [class*="bg-[#10141E]"] {
+  background-color: #f8fafc !important;
+}
+
+html[data-theme="light"] [class*="bg-[#141822]"],
+html[data-theme="light"] [class*="bg-[#151821]"],
+html[data-theme="light"] [class*="bg-[#151924]"] {
+  background-color: #ffffff !important;
+}
+
+html[data-theme="light"] [class*="bg-[#141822]/"],
+html[data-theme="light"] [class*="bg-[#151924]/"],
+html[data-theme="light"] [class*="bg-[#10131B]/"] {
+  background-color: rgba(255, 255, 255, 0.94) !important;
+}
+
+html[data-theme="light"] [class*="bg-[#161A25]"],
+html[data-theme="light"] [class*="bg-[#181E2B]"],
+html[data-theme="light"] [class*="bg-[#1A202E]"],
+html[data-theme="light"] [class*="bg-[#1B1F2B]"],
+html[data-theme="light"] [class*="bg-[#1B2130]"],
+html[data-theme="light"] [class*="bg-[#1C2230]"],
+html[data-theme="light"] [class*="bg-[#1E2536]"],
+html[data-theme="light"] [class*="bg-[#1E2637]"],
+html[data-theme="light"] [class*="bg-[#232B3E]"] {
+  background-color: #f1f5f9 !important;
+}
+
+html[data-theme="light"] [class*="bg-white/[0.02]"],
+html[data-theme="light"] [class*="bg-white/[0.03]"],
+html[data-theme="light"] [class*="bg-white/[0.04]"],
+html[data-theme="light"] [class*="bg-white/[0.05]"],
+html[data-theme="light"] [class*="bg-white/[0.06]"],
+html[data-theme="light"] [class*="bg-white/[0.07]"],
+html[data-theme="light"] [class*="bg-white/[0.08]"] {
+  background-color: rgba(15, 23, 42, 0.045) !important;
+}
+
+html[data-theme="light"] [class*="hover:bg-white/"]:hover {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+html[data-theme="light"] [class*="hover:bg-[#1C2230]"]:hover,
+html[data-theme="light"] [class*="hover:bg-[#1E2637]"]:hover,
+html[data-theme="light"] [class*="hover:bg-[#232B3E]"]:hover,
+html[data-theme="light"] [class*="hover:bg-[#191F2D]"]:hover {
+  background-color: #e2e8f0 !important;
+}
+
+/* Hairline borders & dividers */
+html[data-theme="light"] [class*="border-white/"] {
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+html[data-theme="light"] [class*="divide-white/"] > :not(:last-child) {
+  border-color: rgba(15, 23, 42, 0.09) !important;
+}
+
+html[data-theme="light"] [class*="ring-white/"] {
+  --tw-ring-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+/* Shadows for floating panels & docks */
+html[data-theme="light"] [class*="shadow-[0_18px_48px"],
+html[data-theme="light"] [class*="shadow-[0_12px_36px"] {
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06) !important;
+}
+
+/* Neutral ink remapping (never touches .text-white inside blue/red CTAs) */
+html[data-theme="light"] .text-slate-100 {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .text-slate-200 {
+  color: #1e293b !important;
+}
+
+html[data-theme="light"] .text-slate-300 {
+  color: #334155 !important;
+}
+
+html[data-theme="light"] .text-slate-400 {
+  color: #475569 !important;
+}
+
+html[data-theme="light"] .text-slate-500 {
+  color: #64748b !important;
+}
+
+html[data-theme="light"] [class*="hover:text-white"]:hover:not(.bg-blue-600):not(.bg-red-600):not(.bg-orange-600):not(.bg-emerald-600) {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] [class*="hover:text-slate-100"]:hover {
+  color: #0f172a !important;
+}
+
+/* Accent text contrast calibrated for light backgrounds */
+html[data-theme="light"] .text-blue-200,
+html[data-theme="light"] .text-blue-300,
+html[data-theme="light"] .text-blue-400 {
+  color: #1d4ed8 !important;
+}
+
+html[data-theme="light"] .text-amber-200,
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-400 {
+  color: #b45309 !important;
+}
+
+html[data-theme="light"] .text-emerald-200,
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-400 {
+  color: #047857 !important;
+}
+
+html[data-theme="light"] .text-red-200,
+html[data-theme="light"] .text-red-300,
+html[data-theme="light"] .text-red-400 {
+  color: #b91c1c !important;
+}
+
+html[data-theme="light"] .text-cyan-300,
+html[data-theme="light"] .text-cyan-400 {
+  color: #0e7490 !important;
+}
+
+html[data-theme="light"] .text-violet-300,
+html[data-theme="light"] .text-violet-400 {
+  color: #6d28d9 !important;
+}
+
+html[data-theme="light"] .text-rose-300,
+html[data-theme="light"] .text-rose-400 {
+  color: #be123c !important;
+}
+
+/* Preserve dark terminal aesthetic for G-code viewer & Post templates */
+html[data-theme="light"] .gcode-terminal {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-theme="light"] .gcode-terminal .text-slate-100 {
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="light"] .gcode-terminal .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+html[data-theme="light"] .gcode-terminal .text-slate-500 {
+  color: #64748b !important;
+}
+
+html[data-theme="light"] .gcode-terminal .text-amber-300 {
+  color: #fcd34d !important;
+}
+
+html[data-theme="light"] .gcode-terminal .text-emerald-400 {
+  color: #34d399 !important;
 }

@@ -141,20 +141,20 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
       onClick={onClose}
     >
       <div
-        className="flex h-[86vh] max-h-[800px] w-full max-w-[1040px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+        className="flex h-[86vh] max-h-[800px] w-full max-w-[1040px] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141822] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-white/[0.08] bg-[#10141E] px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">
+            <h2 className="text-sm font-bold text-slate-100">
               Khai báo Vật tư Dự án & Phụ kiện Liên kết
             </h2>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-slate-400">
               {project.orderCode} · {project.projectName} — Đồng bộ trực tiếp
               sang gán vật liệu 3D, liên kết CNC và dự toán BOM
             </p>
@@ -162,7 +162,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-[#141822]/[0.1] hover:text-slate-100"
             aria-label="Đóng"
           >
             <X className="h-4 w-4" />
@@ -170,7 +170,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
         </div>
 
         {/* Sub-navigation */}
-        <div className="flex shrink-0 items-center gap-6 border-b border-slate-200 bg-white px-5">
+        <div className="flex shrink-0 items-center gap-6 border-b border-white/[0.08] bg-[#141822] px-5">
           {(
             [
               {
@@ -198,8 +198,8 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                 onClick={() => setTab(t.id)}
                 className={`relative flex items-center gap-1.5 py-3 text-xs font-semibold transition-colors ${
                   active
-                    ? 'text-blue-700'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'text-blue-400'
+                    : 'text-slate-400 hover:text-slate-100'
                 }`}
               >
                 {t.icon}
@@ -220,7 +220,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
           {tab === 'materials' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-slate-400">
                   Khai báo mã ván, màu sắc bề mặt, độ dày và đơn giá theo tấm
                   (1220×2440mm) để áp dụng cho thùng, cánh hoặc từng tấm riêng lẻ.
                 </p>
@@ -234,10 +234,10 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                 </button>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <div className="overflow-x-auto rounded-lg border border-white/[0.08]">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-slate-50 text-[11px] text-slate-600">
-                    <tr className="border-b border-slate-200">
+                  <thead className="bg-[#10141E] text-[11px] text-slate-400">
+                    <tr className="border-b border-white/[0.08]">
                       <th className="px-3 py-2 font-medium">Màu</th>
                       <th className="px-2 py-2 font-medium">Mã ván</th>
                       <th className="px-2 py-2 font-medium">Tên hiển thị ngắn</th>
@@ -250,9 +250,9 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                       <th className="px-2 py-2 text-center font-medium">Xóa</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-white/[0.06]">
                     {project.materials.map((m) => (
-                      <tr key={m.id} className="hover:bg-slate-50/70">
+                      <tr key={m.id} className="hover:bg-[#141822]/[0.04]">
                         <td className="px-3 py-2">
                           <input
                             type="color"
@@ -263,7 +263,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                                 grainHex: e.target.value,
                               })
                             }
-                            className="h-7 w-7 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                            className="h-7 w-7 cursor-pointer rounded border border-white/[0.12] bg-[#141822] p-0.5"
                             title="Chọn màu bề mặt 3D"
                           />
                         </td>
@@ -274,7 +274,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(e) =>
                               updateMaterial(m.id, {code: e.target.value})
                             }
-                            className="h-8 w-24 rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900"
+                            className="h-8 w-24 rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-xs text-slate-100"
                           />
                         </td>
                         <td className="px-2 py-2">
@@ -287,7 +287,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                                 name: e.target.value,
                               })
                             }
-                            className="h-8 w-44 rounded border border-slate-200 bg-white px-2 text-xs font-medium text-slate-900"
+                            className="h-8 w-44 rounded border border-white/[0.08] bg-[#141822] px-2 text-xs font-medium text-slate-100"
                           />
                         </td>
                         <td className="px-2 py-2">
@@ -298,7 +298,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                                 coreType: e.target.value as BoardCoreType,
                               })
                             }
-                            className="h-8 rounded border border-slate-200 bg-white px-2 text-xs text-slate-800"
+                            className="h-8 rounded border border-white/[0.08] bg-[#141822] px-2 text-xs text-slate-200"
                           >
                             {CORE_TYPES.map((ct) => (
                               <option key={ct} value={ct}>
@@ -316,7 +316,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(v) =>
                               updateMaterial(m.id, {thickness: v})
                             }
-                            className="h-8 w-16 rounded border border-slate-200 bg-white px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                            className="h-8 w-16 rounded border border-white/[0.08] bg-[#141822] px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
                           />
                         </td>
                         <td className="px-2 py-2 text-center">
@@ -326,7 +326,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(e) =>
                               updateMaterial(m.id, {hasGrain: e.target.checked})
                             }
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                            className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
                           />
                         </td>
                         <td className="px-2 py-2 text-right">
@@ -338,7 +338,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(v) =>
                               updateMaterial(m.id, {unitPriceVnd: v})
                             }
-                            className="h-8 w-28 rounded border border-slate-200 bg-white px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                            className="h-8 w-28 rounded border border-white/[0.08] bg-[#141822] px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
                           />
                         </td>
                         <td className="px-2 py-2 text-center">
@@ -346,7 +346,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             type="button"
                             disabled={project.materials.length <= 2}
                             onClick={() => deleteMaterial(m.id)}
-                            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                            className="rounded p-1.5 text-slate-400 hover:bg-red-500/15 hover:text-red-400 disabled:opacity-30"
                             title="Xóa mã ván"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -366,7 +366,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
           {tab === 'hardware' && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1">
+                <div className="flex flex-wrap items-center gap-1 rounded-md bg-[#0F131C] p-1">
                   {HARDWARE_CATEGORIES.map((c) => (
                     <button
                       key={c.id}
@@ -374,8 +374,8 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                       onClick={() => setHwFilter(c.id)}
                       className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         hwFilter === c.id
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-[#1E2536] text-slate-100 shadow-xs ring-1 ring-white/[0.08]'
+                          : 'text-slate-400 hover:text-slate-100'
                       }`}
                     >
                       {c.label}
@@ -393,10 +393,10 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                 </button>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <div className="overflow-x-auto rounded-lg border border-white/[0.08]">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-slate-50 text-[11px] text-slate-600">
-                    <tr className="border-b border-slate-200">
+                  <thead className="bg-[#10141E] text-[11px] text-slate-400">
+                    <tr className="border-b border-white/[0.08]">
                       <th className="px-2.5 py-2 text-center font-medium">Dùng</th>
                       <th className="px-2 py-2 font-medium">Mã</th>
                       <th className="px-2 py-2 font-medium">Tên phụ kiện / Liên kết</th>
@@ -408,14 +408,14 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                       <th className="px-2 py-2 text-center font-medium">Xóa</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-white/[0.06]">
                     {filteredHardware.map((h) => (
                       <tr
                         key={h.id}
                         className={
                           h.enabled
-                            ? 'hover:bg-slate-50/70'
-                            : 'bg-slate-50/50 opacity-55'
+                            ? 'hover:bg-[#141822]/[0.04]'
+                            : 'bg-[#10141E] opacity-55'
                         }
                       >
                         <td className="px-2.5 py-2 text-center">
@@ -425,7 +425,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(e) =>
                               updateHardware(h.id, {enabled: e.target.checked})
                             }
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                            className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
                           />
                         </td>
                         <td className="px-2 py-2">
@@ -435,7 +435,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(e) =>
                               updateHardware(h.id, {code: e.target.value})
                             }
-                            className="h-8 w-24 rounded border border-slate-200 bg-white px-2 font-mono text-[11px] text-slate-900"
+                            className="h-8 w-24 rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-[11px] text-slate-100"
                           />
                         </td>
                         <td className="px-2 py-2">
@@ -445,7 +445,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(e) =>
                               updateHardware(h.id, {name: e.target.value})
                             }
-                            className="h-8 w-56 rounded border border-slate-200 bg-white px-2 text-xs font-medium text-slate-900"
+                            className="h-8 w-56 rounded border border-white/[0.08] bg-[#141822] px-2 text-xs font-medium text-slate-100"
                           />
                         </td>
                         <td className="px-2 py-2">
@@ -455,7 +455,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(e) =>
                               updateHardware(h.id, {brand: e.target.value})
                             }
-                            className="h-8 w-24 rounded border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                            className="h-8 w-24 rounded border border-white/[0.08] bg-[#141822] px-2 text-xs text-slate-500"
                           />
                         </td>
                         <td className="px-2 py-2">
@@ -465,7 +465,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                             onChange={(e) =>
                               updateHardware(h.id, {spec: e.target.value})
                             }
-                            className="h-8 w-44 rounded border border-slate-200 bg-white px-2 text-[11px] text-slate-600"
+                            className="h-8 w-44 rounded border border-white/[0.08] bg-[#141822] px-2 text-[11px] text-slate-400"
                           />
                         </td>
                         <td className="px-2 py-2 text-right">
@@ -478,7 +478,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                               onChange={(v) =>
                                 updateHardware(h.id, {unitPriceVnd: v})
                               }
-                              className="h-8 w-24 rounded border border-slate-200 bg-white px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                              className="h-8 w-24 rounded border border-white/[0.08] bg-[#141822] px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
                             />
                             <span className="w-6 text-left text-[11px] text-slate-400">
                               /{h.unit}
@@ -489,7 +489,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                           <button
                             type="button"
                             onClick={() => deleteHardware(h.id)}
-                            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            className="rounded p-1.5 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
                             title="Xóa phụ kiện"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -509,7 +509,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
           {tab === 'info' && (
             <div className="max-w-xl space-y-4">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-500">
                   Tên công trình / Dự án
                 </label>
                 <input
@@ -518,12 +518,12 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                   onChange={(e) =>
                     onChangeProject({...project, projectName: e.target.value})
                   }
-                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 text-sm text-slate-100 focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
                     Chủ đầu tư / Khách hàng
                   </label>
                   <input
@@ -535,11 +535,11 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                         customerName: e.target.value,
                       })
                     }
-                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
                     Mã đơn sản xuất (Order Code)
                   </label>
                   <input
@@ -548,14 +548,14 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                     onChange={(e) =>
                       onChangeProject({...project, orderCode: e.target.value})
                     }
-                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 font-mono text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
                     Số điện thoại liên hệ
                   </label>
                   <input
@@ -568,11 +568,11 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                         customerPhone: e.target.value,
                       })
                     }
-                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 font-mono text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
                     Ngày dự kiến giao / lắp đặt
                   </label>
                   <input
@@ -584,14 +584,14 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                         deliveryDate: e.target.value,
                       })
                     }
-                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 font-mono text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
                     Địa chỉ công trình
                   </label>
                   <input
@@ -604,11 +604,11 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                         siteAddress: e.target.value,
                       })
                     }
-                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
                     Kỹ thuật / Người thiết kế
                   </label>
                   <input
@@ -621,13 +621,13 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                         designerName: e.target.value,
                       })
                     }
-                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-slate-500">
                   Ghi chú đơn hàng & Yêu cầu sản xuất
                 </label>
                 <textarea
@@ -637,30 +637,30 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                   onChange={(e) =>
                     onChangeProject({...project, notes: e.target.value})
                   }
-                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 py-2 text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-3 gap-3 pt-2">
-                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-                  <div className="text-[11px] text-slate-500">Mã ván dự án</div>
-                  <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
+                <div className="rounded-lg border border-white/[0.08] bg-[#10141E] p-3">
+                  <div className="text-[11px] text-slate-400">Mã ván dự án</div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-slate-100 tabular-nums">
                     {project.materials.length} loại
                   </div>
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-                  <div className="text-[11px] text-slate-500">
+                <div className="rounded-lg border border-white/[0.08] bg-[#10141E] p-3">
+                  <div className="text-[11px] text-slate-400">
                     Phụ kiện đang bật
                   </div>
-                  <div className="mt-0.5 font-mono text-base font-bold text-blue-700 tabular-nums">
+                  <div className="mt-0.5 font-mono text-base font-bold text-blue-400 tabular-nums">
                     {project.hardware.filter((h) => h.enabled).length} mục
                   </div>
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-                  <div className="text-[11px] text-slate-500">
+                <div className="rounded-lg border border-white/[0.08] bg-[#10141E] p-3">
+                  <div className="text-[11px] text-slate-400">
                     Giá ván TB / tấm
                   </div>
-                  <div className="mt-0.5 font-mono text-sm font-bold text-emerald-700 tabular-nums">
+                  <div className="mt-0.5 font-mono text-sm font-bold text-emerald-400 tabular-nums">
                     {formatVnd(
                       Math.round(
                         project.materials.reduce(
@@ -677,15 +677,15 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3">
-          <span className="text-[11px] text-slate-500">
+        <div className="flex shrink-0 items-center justify-between border-t border-white/[0.08] bg-[#10141E] px-5 py-3">
+          <span className="text-[11px] text-slate-400">
             Đơn giá vật tư & phụ kiện tự động tính vào Bảng tổng hợp BOM và file
             CSV xuất xưởng.
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            className="rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
           >
             Lưu & Đóng
           </button>

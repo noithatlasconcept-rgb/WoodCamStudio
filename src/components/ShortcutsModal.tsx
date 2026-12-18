@@ -204,24 +204,24 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+        className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141822] shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
               <Keyboard className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">
+              <h2 className="text-sm font-bold text-slate-100">
                 Thiết lập Phím tắt & Thao tác chuột SketchUp
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-400">
                 Nhấp vào ô phím bất kỳ rồi nhấn phím mới để gán (tự động lưu)
               </p>
             </div>
@@ -229,7 +229,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-md p-1.5 text-slate-400 hover:bg-[#141822]/[0.08] hover:text-slate-200"
           >
             <X className="h-4 w-4" />
           </button>
@@ -238,28 +238,28 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {/* SketchUp Mouse Reference Card */}
-          <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3.5">
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-blue-900">
-              <Mouse className="h-3.5 w-3.5 text-blue-600" />
+          <div className="rounded-lg border border-blue-500/30 bg-blue-500/12 p-3.5">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-blue-200">
+              <Mouse className="h-3.5 w-3.5 text-blue-400" />
               <span>Điều khiển chuột 3D theo chuẩn SketchUp</span>
             </div>
-            <div className="grid grid-cols-1 gap-2 text-[11px] text-slate-700 sm:grid-cols-3">
-              <div className="rounded-md border border-blue-100 bg-white px-2.5 py-2">
-                <div className="font-semibold text-slate-900">Xoay 360° (Orbit)</div>
-                <div className="mt-0.5 text-slate-600">
-                  Giữ <span className="font-mono font-semibold text-blue-700">Chuột giữa</span> + kéo (hoặc phím <span className="font-mono font-semibold">{shortcuts.orbitTool}</span>)
+            <div className="grid grid-cols-1 gap-2 text-[11px] text-slate-500 sm:grid-cols-3">
+              <div className="rounded-md border border-blue-500/20 bg-[#141822] px-2.5 py-2">
+                <div className="font-semibold text-slate-100">Xoay 360° (Orbit)</div>
+                <div className="mt-0.5 text-slate-400">
+                  Giữ <span className="font-mono font-semibold text-blue-400">Chuột giữa</span> + kéo (hoặc phím <span className="font-mono font-semibold">{shortcuts.orbitTool}</span>)
                 </div>
               </div>
-              <div className="rounded-md border border-blue-100 bg-white px-2.5 py-2">
-                <div className="font-semibold text-slate-900">Trượt khung nhìn (Pan)</div>
-                <div className="mt-0.5 text-slate-600">
-                  <span className="font-mono font-semibold text-blue-700">Shift + Chuột giữa</span> hoặc <span className="font-mono font-semibold text-blue-700">Chuột phải</span>
+              <div className="rounded-md border border-blue-500/20 bg-[#141822] px-2.5 py-2">
+                <div className="font-semibold text-slate-100">Trượt khung nhìn (Pan)</div>
+                <div className="mt-0.5 text-slate-400">
+                  <span className="font-mono font-semibold text-blue-400">Shift + Chuột giữa</span> hoặc <span className="font-mono font-semibold text-blue-400">Chuột phải</span>
                 </div>
               </div>
-              <div className="rounded-md border border-blue-100 bg-white px-2.5 py-2">
-                <div className="font-semibold text-slate-900">Thu phóng (Zoom)</div>
-                <div className="mt-0.5 text-slate-600">
-                  Cuộn <span className="font-mono font-semibold text-blue-700">Con lăn chuột</span> · Nhấn <span className="font-mono font-semibold">{shortcuts.zoomFit}</span> vừa khung
+              <div className="rounded-md border border-blue-500/20 bg-[#141822] px-2.5 py-2">
+                <div className="font-semibold text-slate-100">Thu phóng (Zoom)</div>
+                <div className="mt-0.5 text-slate-400">
+                  Cuộn <span className="font-mono font-semibold text-blue-400">Con lăn chuột</span> · Nhấn <span className="font-mono font-semibold">{shortcuts.zoomFit}</span> vừa khung
                 </div>
               </div>
             </div>
@@ -270,10 +270,10 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             const items = SHORTCUT_META.filter((m) => m.group === grp.id);
             return (
               <div key={grp.id} className="space-y-2">
-                <h3 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">
+                <h3 className="text-[11px] font-bold tracking-wide text-slate-400 uppercase">
                   {grp.title}
                 </h3>
-                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
+                <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#141822]">
                   {items.map((item) => {
                     const isCapturing = capturingId === item.id;
                     const currentKey = shortcuts[item.id];
@@ -283,10 +283,10 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                         className="flex items-center justify-between gap-3 px-3.5 py-2.5"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900">
+                          <div className="text-xs font-semibold text-slate-100">
                             {item.label}
                           </div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px] text-slate-400">
                             {item.desc}
                           </div>
                         </div>
@@ -299,7 +299,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                           className={`min-w-[84px] shrink-0 rounded-md border px-2.5 py-1.5 text-center font-mono text-xs font-bold transition-colors ${
                             isCapturing
                               ? 'border-blue-600 bg-blue-600 text-white'
-                              : 'border-slate-300 bg-slate-50 text-slate-800 hover:border-blue-500 hover:bg-blue-50 hover:text-blue-700'
+                              : 'border-white/[0.12] bg-[#10141E] text-slate-200 hover:border-blue-500 hover:bg-blue-500/15 hover:text-blue-300'
                           }`}
                         >
                           {isCapturing ? 'Nhấn phím...' : currentKey}
@@ -314,14 +314,14 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3">
+        <div className="flex items-center justify-between border-t border-white/[0.08] bg-[#10141E] px-5 py-3">
           <button
             type="button"
             onClick={() => {
               onChangeShortcuts({...DEFAULT_SHORTCUTS});
               setCapturingId(null);
             }}
-            className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="flex items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#141822] px-3 py-1.5 text-xs font-medium text-slate-500 hover:bg-[#141822]/[0.08]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>Khôi phục mặc định</span>
@@ -330,7 +330,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
           >
             Hoàn tất
           </button>

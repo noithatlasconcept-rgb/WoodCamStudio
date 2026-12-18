@@ -27,6 +27,7 @@ import {
   DEFAULT_PART_VISIBILITY,
   DEFAULT_SECTION_CUT,
   DOOR_STYLE_META,
+  DOOR_SWING_META,
   HANDLE_STYLE_META,
 } from '../config/presets';
 import {generateSystemJoineryOps} from '../engine/joinery';
@@ -38,7 +39,6 @@ import {
 import {CabinetScene3D} from '../three/CabinetScene3D';
 import {
   AutoEdgeRuleId,
-  BaseSupportStyle,
   CabinetColumnConfig,
   CabinetConfig,
   CabinetModule,
@@ -56,8 +56,10 @@ import {
   PanelContourOverride,
   ProjectMaterial,
   RoomConfig,
+  Vec3,
 } from '../types/cabinet';
 import {CarcassJointControls, CustomPanelsEditor} from './CabinetJointControls';
+import {CompartmentAttachmentsEditor} from './CompartmentAttachmentsEditor';
 import {NumericInput} from './NumericInput';
 import {PanelContourEditor} from './PanelContourEditor';
 
@@ -76,7 +78,11 @@ interface DeepModuleModalProps {
   projectMaterials: ProjectMaterial[];
   joineryRules: JoineryRules;
   onUpdateModule: (updated: CabinetModule) => void;
+  onResetSinglePanel?: (localId: string) => void;
+  onResetModuleOverrides?: () => void;
   onOpenProjectCatalog: () => void;
+  theme?: 'dark' | 'light';
+  hasAttachedJoinery?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -107,7 +113,7 @@ function NumberField({
   return (
     <div>
       <div className="mb-1 flex items-baseline justify-between gap-1.5">
-        <label className="text-[11px] font-medium text-slate-700 truncate">
+        <label className="text-[11px] font-medium text-slate-300 truncate">
           {label}
         </label>
         {hint && (
@@ -121,7 +127,7 @@ function NumberField({
           max={max}
           step={step}
           onChange={onChange}
-          className="h-8 w-full rounded-md border border-slate-200 bg-white pr-9 pl-2.5 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+          className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] pr-9 pl-2.5 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
         />
         <span className="pointer-events-none absolute right-2 text-[10px] text-slate-400">
           {unit}
@@ -161,7 +167,11 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   projectMaterials,
   joineryRules,
   onUpdateModule,
+  onResetSinglePanel,
+  onResetModuleOverrides,
   onOpenProjectCatalog,
+  theme = 'dark',
+  hasAttachedJoinery = false,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -232,8 +242,11 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
     [isolatedModules],
   );
   const isolatedOps = useMemo(
-    () => generateSystemJoineryOps(isolatedModules, isolatedPanels, joineryRules),
-    [isolatedModules, isolatedPanels, joineryRules],
+    () =>
+      hasAttachedJoinery || studioShowJoinery
+        ? generateSystemJoineryOps(isolatedModules, isolatedPanels, joineryRules)
+        : [],
+    [hasAttachedJoinery, studioShowJoinery, isolatedModules, isolatedPanels, joineryRules],
   );
 
   const selectedPanel = useMemo(() => {
@@ -424,20 +437,99 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
     });
   };
 
+  const handleSetPanelPosition = (localId: string, offset: Vec3 | null) => {
+    const next = {...(module.panelPositionOverrides ?? {})};
+    if (!offset || (offset.x === 0 && offset.y === 0 && offset.z === 0)) {
+      delete next[localId];
+    } else {
+      next[localId] = {
+        x: Math.round(offset.x * 10) / 10,
+        y: Math.round(offset.y * 10) / 10,
+        z: Math.round(offset.z * 10) / 10,
+      };
+    }
+    onUpdateModule({
+      ...module,
+      panelPositionOverrides: next,
+    });
+  };
+
   const customContourCount = Object.keys(
     module.panelContourOverrides ?? {},
+  ).length;
+  const movedPanelCount = Object.keys(
+    module.panelPositionOverrides ?? {},
   ).length;
   const customMaterialCount = Object.keys(
     module.panelMaterialOverrides ?? {},
   ).length;
   const manualEdgeCount = Object.keys(module.manualEdgeOverrides ?? {}).length;
+  const moduleManualOpsCount = (joineryRules.manualOps ?? []).filter(
+    (op) => op.moduleId === module.id,
+  ).length;
+  const totalModuleOverrideCount =
+    customContourCount +
+    movedPanelCount +
+    customMaterialCount +
+    manualEdgeCount +
+    moduleManualOpsCount;
+
+  const hasSinglePanelOverride = (localId: string) =>
+    Boolean(
+      module.panelPositionOverrides?.[localId] ||
+        module.panelContourOverrides?.[localId] ||
+        module.panelMaterialOverrides?.[localId] ||
+        module.manualEdgeOverrides?.[localId] ||
+        (joineryRules.manualOps ?? []).some(
+          (op) => op.moduleId === module.id && op.panelLocalId === localId,
+        ),
+    );
+
+  const triggerResetSinglePanel = (localId: string) => {
+    if (onResetSinglePanel) {
+      onResetSinglePanel(localId);
+      return;
+    }
+    const nextPos = {...(module.panelPositionOverrides ?? {})};
+    delete nextPos[localId];
+    const nextContour = {...(module.panelContourOverrides ?? {})};
+    delete nextContour[localId];
+    const nextMat = {...(module.panelMaterialOverrides ?? {})};
+    delete nextMat[localId];
+    const nextEdge = {...(module.manualEdgeOverrides ?? {})};
+    delete nextEdge[localId];
+    onUpdateModule({
+      ...module,
+      panelPositionOverrides: nextPos,
+      panelContourOverrides: nextContour,
+      panelMaterialOverrides: nextMat,
+      manualEdgeOverrides: nextEdge,
+    });
+  };
+
+  const triggerResetAllModuleOverrides = () => {
+    if (onResetModuleOverrides) {
+      onResetModuleOverrides();
+      return;
+    }
+    onUpdateModule({
+      ...module,
+      panelPositionOverrides: {},
+      panelContourOverrides: {},
+      panelMaterialOverrides: {},
+      manualEdgeOverrides: {},
+    });
+  };
 
   const tabs: {id: DeepTabId; label: string; icon: React.ReactNode}[] = [
     {id: 'structure', label: 'Kết cấu', icon: <Box className="h-3.5 w-3.5" />},
     {id: 'front', label: 'Khoang & Cánh', icon: <DoorOpen className="h-3.5 w-3.5" />},
     {
       id: 'contour',
-      label: customContourCount > 0 ? `Biên dạng (${customContourCount})` : 'Biên dạng',
+      label:
+        customContourCount + movedPanelCount > 0
+          ? `Tấm (${customContourCount + movedPanelCount})`
+          : 'Tấm & 2D',
       icon: <PenTool className="h-3.5 w-3.5" />,
     },
     {id: 'materials', label: 'Ván & Nẹp', icon: <Layers className="h-3.5 w-3.5" />},
@@ -461,11 +553,11 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#EEF2F6] text-slate-900">
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#0B0D11] text-slate-100">
       {/* ===================================================================== */}
       {/* TOP DEDICATED STUDIO HEADER BAR                                       */}
       {/* ===================================================================== */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4">
+      <header className="flex h-13 shrink-0 items-center justify-between gap-4 border-b border-white/[0.09] bg-[#151924] px-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="flex h-7 px-2 shrink-0 items-center justify-center rounded bg-blue-600 font-mono text-xs font-bold text-white">
             {module.code}
@@ -474,16 +566,16 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
             type="text"
             value={module.label}
             onChange={(e) => onUpdateModule({...module, label: e.target.value})}
-            className="w-48 sm:w-56 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-semibold text-slate-900 hover:border-slate-300 focus:border-blue-600 focus:bg-white focus:outline-none"
+            className="w-48 sm:w-56 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-semibold text-slate-100 hover:border-white/[0.14] focus:border-blue-600 focus:bg-[#1B1F2B] focus:outline-none"
           />
-          <span className="hidden md:inline font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+          <span className="hidden md:inline font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
             {config.width} × {config.height} × {config.depth} mm ·{' '}
             {isolatedPanels.length} tấm
           </span>
         </div>
 
         {/* Isolated Studio View Switcher: 3D | Split 3D+2D | Full 2D Contour */}
-        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+        <div className="flex items-center gap-1 rounded-lg bg-[#1B1F2B] p-1">
           {(
             [
               {id: '3d', label: '3D Tách khối', icon: <Box className="h-3.5 w-3.5" />},
@@ -510,8 +602,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
               }}
               className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 viewMode === vm.id
-                  ? 'bg-white text-blue-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#151924] text-blue-400 shadow-xs'
+                  : 'text-slate-400 hover:text-white'
               }`}
             >
               {vm.icon}
@@ -521,25 +613,36 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {totalModuleOverrideCount > 0 && (
+            <button
+              type="button"
+              onClick={triggerResetAllModuleOverrides}
+              title="Đặt lại toàn bộ tùy chỉnh vị trí, 2D, vật liệu & dán cạnh của tất cả tấm trong khối"
+              className="flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset cả khối ({totalModuleOverrideCount})</span>
+            </button>
+          )}
           {onUndo && onRedo && (
-            <div className="flex items-center rounded-md border border-slate-200 bg-white p-0.5">
+            <div className="flex items-center rounded-md border border-white/[0.09] bg-[#151924] p-0.5">
               <button
                 type="button"
                 disabled={!canUndo}
                 onClick={onUndo}
                 title="Hoàn tác (Ctrl+Z)"
-                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent"
+                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-300 hover:bg-white/[0.08] disabled:opacity-35 disabled:hover:bg-transparent"
               >
                 <Undo2 className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Undo</span>
               </button>
-              <span className="h-4 w-px bg-slate-200" />
+              <span className="h-4 w-px bg-white/[0.1]" />
               <button
                 type="button"
                 disabled={!canRedo}
                 onClick={onRedo}
                 title="Làm lại (Ctrl+Y)"
-                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent"
+                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-300 hover:bg-white/[0.08] disabled:opacity-35 disabled:hover:bg-transparent"
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
@@ -548,14 +651,14 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+            className="rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
           >
             Hoàn tất & Về mặt bằng
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-white/[0.08] hover:text-white"
             aria-label="Đóng cửa sổ chỉnh sửa"
           >
             <X className="h-4 w-4" />
@@ -568,13 +671,13 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
       {/* ===================================================================== */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* LEFT PANE: Dedicated Live Isolated 3D & 2D Panel Contour Studio */}
-        <div className="flex flex-1 min-w-0 flex-col overflow-hidden bg-[#EEF2F6]">
+        <div className="flex flex-1 min-w-0 flex-col overflow-hidden bg-[#0B0D11]">
           {/* Isolated 3D Canvas (Visible in '3d' and 'split' modes) */}
           {viewMode !== '2d' && (
             <div
               className={`relative min-h-0 overflow-hidden ${
                 viewMode === 'split'
-                  ? 'h-[48%] border-b border-slate-300'
+                  ? 'h-[48%] border-b border-white/[0.14]'
                   : 'flex-1'
               }`}
             >
@@ -596,6 +699,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                 showEdgeBanding3D={studioShowEdge}
                 showDimensions3D={studioShowDims}
                 isolatedStudio
+                theme={theme}
                 joineryVisibility={STUDIO_JOINERY_VIS}
                 selectedPanelId={selectedPanel?.id ?? null}
                 hiddenPanelIds={studioHiddenPanelIdSet}
@@ -610,8 +714,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
 
               {/* Top-left Isolated Studio Selected Panel & Hide/Show Bar */}
               <div className="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2">
-                <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] shadow-xs">
-                  <span className="font-semibold text-slate-800">
+                <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#151924] px-2.5 py-1.5 text-[11px] shadow-xs">
+                  <span className="font-semibold text-slate-200">
                     {selectedPanel
                       ? `${selectedPanel.code} · ${selectedPanel.name}`
                       : 'Nhấp vào tấm trên 3D để chọn sửa hoặc ẩn/hiện'}
@@ -627,7 +731,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         className={`flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                           studioHiddenLocalSet.has(selectedPanel.localId)
                             ? 'bg-amber-600 text-white hover:bg-amber-700'
-                            : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            : 'border border-white/[0.09] bg-[#121620] text-slate-300 hover:bg-white/[0.08]'
                         }`}
                       >
                         {studioHiddenLocalSet.has(selectedPanel.localId) ? (
@@ -648,11 +752,24 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           setActiveTab('contour');
                           setViewMode('split');
                         }}
-                        className="flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
+                        className="flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-500"
                       >
                         <PenTool className="h-3 w-3" />
                         <span>Vẽ biên dạng</span>
                       </button>
+                      {hasSinglePanelOverride(selectedPanel.localId) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            triggerResetSinglePanel(selectedPanel.localId)
+                          }
+                          title="Đặt lại toàn bộ chỉnh sửa của tấm đang chọn (vị trí, 2D, ván, nẹp, khoan thủ công)"
+                          className="flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Reset tấm</span>
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
@@ -663,15 +780,15 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setStudioHiddenMenuOpen((v) => !v)}
-                      className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 shadow-xs hover:bg-amber-100"
+                      className="flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 shadow-xs hover:bg-amber-500/25"
                     >
                       <EyeOff className="h-3.5 w-3.5" />
                       <span>Đã ẩn ({studioHiddenPanels.length})</span>
                     </button>
                     {studioHiddenMenuOpen && (
-                      <div className="absolute top-full left-0 z-30 mt-1.5 w-64 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
-                        <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1.5">
-                          <span className="text-[11px] font-semibold text-slate-800">
+                      <div className="absolute top-full left-0 z-30 mt-1.5 w-64 rounded-lg border border-white/[0.09] bg-[#151924] p-2 shadow-lg">
+                        <div className="mb-1.5 flex items-center justify-between border-b border-white/[0.06] pb-1.5">
+                          <span className="text-[11px] font-semibold text-slate-200">
                             Chi tiết đang ẩn trong khối
                           </span>
                           <button
@@ -682,14 +799,14 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             Hiện tất cả (U)
                           </button>
                         </div>
-                        <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto">
+                        <div className="max-h-48 divide-y divide-white/[0.06] overflow-y-auto">
                           {studioHiddenPanels.map((hp) => (
                             <div
                               key={hp.localId}
                               className="flex items-center justify-between gap-2 py-1 text-[11px]"
                             >
-                              <span className="truncate text-slate-700">
-                                <span className="mr-1 font-mono font-semibold text-slate-900">
+                              <span className="truncate text-slate-300">
+                                <span className="mr-1 font-mono font-semibold text-slate-100">
                                   {hp.code}
                                 </span>
                                 {hp.name}
@@ -699,7 +816,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                                 onClick={() =>
                                   handleToggleHideLocalPanel(hp.localId)
                                 }
-                                className="flex shrink-0 items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50"
+                                className="flex shrink-0 items-center gap-1 rounded border border-white/[0.09] px-1.5 py-0.5 text-[10px] font-medium text-blue-400 hover:bg-blue-500/15"
                               >
                                 <Eye className="h-3 w-3" />
                                 <span>Hiện</span>
@@ -714,7 +831,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
               </div>
 
               {/* Top-right Compact Camera Angles */}
-              <div className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+              <div className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-lg border border-white/[0.09] bg-[#151924] p-1 shadow-xs">
                 {(
                   [
                     {id: 'iso', label: '3D'},
@@ -735,7 +852,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     className={`rounded px-2 py-1 text-[11px] font-medium ${
                       studioCam === c.id
                         ? 'bg-blue-600 text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
+                        : 'text-slate-400 hover:bg-white/[0.08]'
                     }`}
                   >
                     {c.label}
@@ -744,7 +861,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
               </div>
 
               {/* Bottom Isolated Studio Visual & Hide/Show Bar */}
-              <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[96%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
+              <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[96%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-lg border border-white/[0.09] bg-[#151924] px-2.5 py-1.5 shadow-sm">
                 {/* Category Hide/Show Toggles */}
                 {(
                   [
@@ -781,8 +898,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     title={item.active ? `Ẩn ${item.label}` : `Hiện ${item.label}`}
                     className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
                       item.active
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-400 line-through hover:text-slate-700'
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-[#1B1F2B] text-slate-400 line-through hover:text-slate-100'
                     }`}
                   >
                     {item.active ? (
@@ -794,7 +911,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   </button>
                 ))}
 
-                <div className="mx-0.5 h-4 w-px bg-slate-200" />
+                <div className="mx-0.5 h-4 w-px bg-white/[0.1]" />
 
                 <button
                   type="button"
@@ -802,7 +919,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
                     studioOpenDoors
                       ? 'bg-blue-600 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-400 hover:bg-white/[0.08]'
                   }`}
                 >
                   Mở cánh
@@ -813,7 +930,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
                     studioShowJoinery
                       ? 'bg-amber-600 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-400 hover:bg-white/[0.08]'
                   }`}
                 >
                   <Eye className="h-3 w-3" />
@@ -825,7 +942,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
                     studioShowEdge
                       ? 'bg-emerald-600 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-400 hover:bg-white/[0.08]'
                   }`}
                 >
                   Nẹp
@@ -835,8 +952,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   onClick={() => setStudioXray((v) => !v)}
                   className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
                     studioXray
-                      ? 'bg-slate-800 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      ? 'bg-[#252C3D] text-white'
+                      : 'text-slate-400 hover:bg-white/[0.08]'
                   }`}
                 >
                   X-Ray
@@ -847,14 +964,14 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
                     studioShowDims
                       ? 'bg-sky-600 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-400 hover:bg-white/[0.08]'
                   }`}
                 >
                   <Ruler className="h-3 w-3" />
                   <span>KT</span>
                 </button>
-                <div className="mx-0.5 h-4 w-px bg-slate-200" />
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                <div className="mx-0.5 h-4 w-px bg-white/[0.1]" />
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
                   <span className="whitespace-nowrap">Tách</span>
                   <input
                     type="range"
@@ -878,15 +995,15 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
               }`}
             >
               {/* Quick Panel Switcher Bar for 2D Contour Editor */}
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-100 px-3.5 py-1.5">
+              <div className="flex items-center justify-between gap-2 border-b border-white/[0.09] bg-[#1B1F2B] px-3.5 py-1.5">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
+                  <span className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">
                     Tấm đang sửa biên dạng:
                   </span>
                   <select
                     value={selectedPanel.localId}
                     onChange={(e) => setSelectedLocalId(e.target.value)}
-                    className="h-7 rounded border border-slate-300 bg-white px-2 text-xs font-medium text-slate-900"
+                    className="h-7 rounded border border-white/[0.14] bg-[#151924] px-2 text-xs font-medium text-slate-100"
                   >
                     {isolatedPanels.map((p) => (
                       <option key={p.localId} value={p.localId}>
@@ -898,7 +1015,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     ))}
                   </select>
                 </div>
-                <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                <span className="font-mono text-[11px] text-slate-400 whitespace-nowrap">
                   Đồng bộ 3D + Nesting + G-code
                 </span>
               </div>
@@ -913,6 +1030,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   onChangeContour={(ov) =>
                     handleSetPanelContour(selectedPanel.localId, ov)
                   }
+                  theme={theme}
                 />
               </div>
             </div>
@@ -922,9 +1040,9 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
         {/* =================================================================== */}
         {/* RIGHT DOCKED PARAMETER PANEL (LIVE VIEW NEVER BLOCKED)              */}
         {/* =================================================================== */}
-        <aside className="flex w-[440px] xl:w-[500px] shrink-0 flex-col border-l border-slate-200 bg-white">
+        <aside className="flex w-[440px] xl:w-[500px] shrink-0 flex-col border-l border-white/[0.09] bg-[#151924]">
           {/* Docked Tab Strip */}
-          <div className="grid grid-cols-5 border-b border-slate-200 bg-slate-50 p-1.5 gap-1">
+          <div className="grid grid-cols-5 border-b border-white/[0.09] bg-[#121620] p-1.5 gap-1">
             {tabs.map((t) => {
               const active = activeTab === t.id;
               return (
@@ -940,7 +1058,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   className={`flex flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors ${
                     active
                       ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                      : 'text-slate-400 hover:bg-[#151924]/[0.08] hover:text-white'
                   }`}
                 >
                   {t.icon}
@@ -958,7 +1076,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
             {activeTab === 'structure' && (
               <div className="space-y-5">
                 <div>
-                  <h3 className="text-xs font-semibold text-slate-900">
+                  <h3 className="text-xs font-semibold text-slate-100">
                     Kích thước phủ bì & Chân đế
                   </h3>
                   <div className="mt-2.5 grid grid-cols-2 gap-3">
@@ -966,7 +1084,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       label="Rộng phủ bì (W)"
                       value={config.width}
                       min={250}
-                      max={2400}
+                      max={4800}
                       step={10}
                       onChange={(v) => patchConfig({width: v})}
                     />
@@ -974,7 +1092,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       label="Cao tổng (H)"
                       value={config.height}
                       min={300}
-                      max={2600}
+                      max={3600}
                       step={10}
                       onChange={(v) => patchConfig({height: v})}
                     />
@@ -982,7 +1100,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       label="Sâu thùng (D)"
                       value={config.depth}
                       min={200}
-                      max={800}
+                      max={1600}
                       step={10}
                       onChange={(v) => patchConfig({depth: v})}
                     />
@@ -999,9 +1117,9 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                 </div>
 
                 {/* Structural Shell Toggles (Custom Block & Empty Frame Editing) */}
-                <div className="border-t border-slate-200 pt-4">
+                <div className="border-t border-white/[0.09] pt-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-slate-900">
+                    <h3 className="text-xs font-semibold text-slate-100">
                       Bật / Tắt từng mặt vỏ thùng
                     </h3>
                     <div className="flex items-center gap-1">
@@ -1021,7 +1139,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             },
                           })
                         }
-                        className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                        className="rounded border border-white/[0.09] bg-[#121620] px-2 py-0.5 text-[10px] font-medium text-slate-400 hover:bg-white/[0.08] hover:text-white"
                       >
                         Khung trống
                       </button>
@@ -1039,7 +1157,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             },
                           })
                         }
-                        className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-100"
+                        className="rounded border border-blue-500/35 bg-blue-500/15 px-2 py-0.5 text-[10px] font-medium text-blue-400 hover:bg-blue-500/25"
                       >
                         Đủ vỏ
                       </button>
@@ -1078,8 +1196,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           }}
                           className={`flex items-center justify-between rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors ${
                             on
-                              ? 'border-blue-600 bg-blue-50/70 text-blue-900'
-                              : 'border-slate-200 bg-slate-50 text-slate-400 hover:bg-white hover:text-slate-700'
+                              ? 'border-blue-600 bg-blue-500/15 text-blue-200'
+                              : 'border-white/[0.09] bg-[#121620] text-slate-400 hover:bg-[#151924]/[0.08] hover:text-slate-100'
                           }`}
                         >
                           <span>{sItem.label}</span>
@@ -1087,7 +1205,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             className={`flex h-3.5 w-3.5 items-center justify-center rounded border ${
                               on
                                 ? 'border-blue-600 bg-blue-600 text-white'
-                                : 'border-slate-300 bg-white'
+                                : 'border-white/[0.14] bg-[#151924]'
                             }`}
                           >
                             {on && <Check className="h-2.5 w-2.5" />}
@@ -1098,13 +1216,13 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   </div>
                 </div>
 
-                <div className="border-t border-slate-200 pt-4 space-y-3.5">
-                  <h3 className="text-xs font-semibold text-slate-900">
+                <div className="border-t border-white/[0.09] pt-4 space-y-3.5">
+                  <h3 className="text-xs font-semibold text-slate-100">
                     Kết cấu thùng, Độ dày & Đợt chuẩn
                   </h3>
                   <div className="grid grid-cols-2 gap-3">
                     <div className="col-span-2">
-                      <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
                         Kiểu nóc thùng tủ
                       </label>
                       <select
@@ -1114,7 +1232,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             topStyle: e.target.value as 'full' | 'stretchers',
                           })
                         }
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                       >
                         <option value="stretchers">
                           2 thanh giằng nóc (Tủ bếp dưới)
@@ -1126,7 +1244,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
                         Độ dày ván thùng
                       </label>
                       <select
@@ -1134,7 +1252,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         onChange={(e) =>
                           patchConfig({boardThickness: Number(e.target.value)})
                         }
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs text-slate-100"
                       >
                         <option value={15}>15 mm</option>
                         <option value={17}>17 mm (MDF VN)</option>
@@ -1144,7 +1262,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
                         Độ dày ván hậu
                       </label>
                       <select
@@ -1152,7 +1270,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         onChange={(e) =>
                           patchConfig({backThickness: Number(e.target.value)})
                         }
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs text-slate-100"
                       >
                         <option value={6}>6 mm</option>
                         <option value={9}>9 mm (Chuẩn)</option>
@@ -1174,7 +1292,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                 </div>
 
                 {/* Deep Carcass Joint Controls: Nóc/Đáy lọt-phủ & Hậu phủ trái/phủ phải/chành hèm */}
-                <div className="border-t border-slate-200 pt-4">
+                <div className="border-t border-white/[0.09] pt-4">
                   <CarcassJointControls
                     config={config}
                     onPatchConfig={patchConfig}
@@ -1182,7 +1300,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                 </div>
 
                 {/* Add/Edit Individual Functional Panels (Empty-frame & Deep Customization) */}
-                <div className="border-t border-slate-200 pt-4">
+                <div className="border-t border-white/[0.09] pt-4">
                   <CustomPanelsEditor
                     config={config}
                     projectMaterials={projectMaterials}
@@ -1195,44 +1313,18 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   />
                 </div>
 
-                <div className="border-t border-slate-200 pt-4 space-y-3">
-                  <h3 className="text-xs font-semibold text-slate-900">
-                    Chân đế & Mặt đá hoàn thiện (MelaminaPRO)
+                <div className="border-t border-white/[0.09] pt-4 space-y-3">
+                  <h3 className="text-xs font-semibold text-slate-100">
+                    Mặt đá hoàn thiện & Trục đồng tim
                   </h3>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-700">
-                      Kiểu chân đế thùng tủ
-                    </label>
-                    <select
-                      value={
-                        config.baseStyle ??
-                        (config.plinthHeight > 0 ? 'plinth' : 'none')
-                      }
-                      onChange={(e) => {
-                        const nextStyle = e.target.value as BaseSupportStyle;
-                        patchConfig({
-                          baseStyle: nextStyle,
-                          plinthHeight:
-                            nextStyle === 'none'
-                              ? 0
-                              : Math.max(80, config.plinthHeight || 100),
-                        });
-                      }}
-                      className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
-                    >
-                      <option value="plinth">Len chân kín (Plinth / Zócalo)</option>
-                      <option value="legs">Chân tăng chỉnh 3D (ABS Legs)</option>
-                      <option value="none">Không chân (Tủ treo tường)</option>
-                    </select>
-                  </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="flex cursor-pointer items-center justify-between rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-2">
+                    <label className="flex cursor-pointer items-center justify-between rounded-md border border-white/[0.09] bg-[#10141E] px-2.5 py-2">
                       <div>
-                        <div className="text-xs font-medium text-slate-900">
+                        <div className="text-xs font-medium text-slate-100">
                           Mặt đá bếp
                         </div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-[10px] text-slate-400">
                           Dày {config.countertopThickness ?? 20}mm
                         </div>
                       </div>
@@ -1242,16 +1334,16 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         onChange={(e) =>
                           patchConfig({hasCountertop: e.target.checked})
                         }
-                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                        className="h-4 w-4 rounded border-white/[0.14] text-blue-400"
                       />
                     </label>
 
-                    <label className="flex cursor-pointer items-center justify-between rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-2">
+                    <label className="flex cursor-pointer items-center justify-between rounded-md border border-white/[0.09] bg-[#10141E] px-2.5 py-2">
                       <div>
-                        <div className="text-xs font-medium text-slate-900">
+                        <div className="text-xs font-medium text-slate-100">
                           Len đá tường
                         </div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-[10px] text-slate-400">
                           Cao 110mm
                         </div>
                       </div>
@@ -1262,13 +1354,13 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         onChange={(e) =>
                           patchConfig({hasBacksplash: e.target.checked})
                         }
-                        className="h-4 w-4 rounded border-slate-300 text-blue-600 disabled:opacity-40"
+                        className="h-4 w-4 rounded border-white/[0.14] text-blue-400 disabled:opacity-40"
                       />
                     </label>
                   </div>
 
-                  <label className="flex cursor-pointer items-center justify-between rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2">
-                    <span className="text-xs font-medium text-slate-800">
+                  <label className="flex cursor-pointer items-center justify-between rounded-md border border-white/[0.09] bg-[#10141E] px-3 py-2">
+                    <span className="text-xs font-medium text-slate-200">
                       Hiển thị đường trục đồng tim (Bếp – Hút mùi)
                     </span>
                     <input
@@ -1277,14 +1369,14 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       onChange={(e) =>
                         patchConfig({showCenterline: e.target.checked})
                       }
-                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      className="h-4 w-4 rounded border-white/[0.14] text-blue-400"
                     />
                   </label>
                 </div>
 
                 {/* Quick Switch Module Template */}
-                <div className="border-t border-slate-200 pt-4">
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-900">
+                <div className="border-t border-white/[0.09] pt-4">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-100">
                     Đổi nhanh mẫu tủ MelaminaPRO cho {module.code}
                   </label>
                   <select
@@ -1300,10 +1392,11 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         manualEdgeOverrides: {},
                         panelMaterialOverrides: {},
                         panelContourOverrides: {},
+                        panelPositionOverrides: {},
                       });
                       setActiveBayIdx(0);
                     }}
-                    className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                    className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                   >
                     {(Object.keys(CABINET_PRESETS) as CabinetPresetId[]).map(
                       (pid) => {
@@ -1327,8 +1420,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
               <div className="space-y-5">
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                      <Columns3 className="h-3.5 w-3.5 text-blue-600" />
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                      <Columns3 className="h-3.5 w-3.5 text-blue-400" />
                       <span>
                         Chia khoang dọc ({columns.length} khoang)
                       </span>
@@ -1345,7 +1438,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   </div>
 
                   {/* Interactive 2D Bay Schematic */}
-                  <div className="flex gap-1.5 rounded-lg border border-slate-200 bg-slate-100 p-1.5">
+                  <div className="flex gap-1.5 rounded-lg border border-white/[0.09] bg-[#1B1F2B] p-1.5">
                     {columns.map((col, idx) => {
                       const isSel = idx === safeBayIdx;
                       const totalR = columns.reduce(
@@ -1365,18 +1458,18 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           style={{flexGrow: Math.max(0.4, col.widthRatio || 1)}}
                           className={`flex flex-col items-center justify-between rounded border p-2 text-center transition-colors ${
                             isSel
-                              ? 'border-blue-600 bg-white ring-2 ring-blue-100'
-                              : 'border-slate-200 bg-slate-50 hover:bg-white'
+                              ? 'border-blue-600 bg-[#151924] ring-2 ring-blue-500/30'
+                              : 'border-white/[0.09] bg-[#121620] hover:bg-[#151924]/[0.08]'
                           }`}
                         >
                           <div className="flex w-full items-center justify-between font-mono text-[10px]">
-                            <span className="font-bold text-blue-700">K{idx + 1}</span>
-                            <span className="text-slate-500">~{estW}</span>
+                            <span className="font-bold text-blue-400">K{idx + 1}</span>
+                            <span className="text-slate-400">~{estW}</span>
                           </div>
-                          <div className="my-1 text-[11px] font-semibold text-slate-900 truncate max-w-full">
+                          <div className="my-1 text-[11px] font-semibold text-slate-100 truncate max-w-full">
                             {col.label}
                           </div>
-                          <div className="text-[10px] text-slate-500">
+                          <div className="text-[10px] text-slate-400">
                             {col.shelfCount} đợt · {col.drawerCount} kéo
                           </div>
                         </button>
@@ -1385,7 +1478,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   </div>
 
                   {activeCol && (
-                    <div className="rounded-lg border border-blue-200 bg-blue-50/35 p-3 space-y-3">
+                    <div className="rounded-lg border border-blue-500/35 bg-blue-500/10 p-3 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
                           <span className="rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
@@ -1397,14 +1490,14 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             onChange={(e) =>
                               patchActiveColumn({label: e.target.value})
                             }
-                            className="h-7 w-36 rounded border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900"
+                            className="h-7 w-36 rounded border border-white/[0.09] bg-[#151924] px-2 text-xs font-semibold text-slate-100"
                           />
                         </div>
                         {columns.length > 1 && (
                           <button
                             type="button"
                             onClick={() => handleRemoveColumn(safeBayIdx)}
-                            className="flex items-center gap-1 rounded border border-red-200 bg-white px-2 py-1 text-[10px] font-medium text-red-600 hover:bg-red-50"
+                            className="flex items-center gap-1 rounded border border-red-400/35 bg-[#151924] px-2 py-1 text-[10px] font-medium text-red-400 hover:bg-red-500/20"
                           >
                             <Trash2 className="h-3 w-3" />
                             <span>Xóa khoang</span>
@@ -1423,7 +1516,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           onChange={(v) => patchActiveColumn({widthRatio: v})}
                         />
                         <div>
-                          <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                          <label className="mb-1 block text-[11px] font-medium text-slate-300">
                             Cánh của khoang
                           </label>
                           <select
@@ -1433,15 +1526,67 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                                 doorMode: e.target.value as DoorSwingType,
                               })
                             }
-                            className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                            className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                           >
-                            <option value="double">2 cánh đối xứng</option>
-                            <option value="left">1 cánh trái</option>
-                            <option value="right">1 cánh phải</option>
-                            <option value="flip_up">Cánh lật Piston</option>
-                            <option value="none">Không cánh</option>
+                            {(Object.keys(DOOR_SWING_META) as DoorSwingType[]).map(
+                              (dm) => (
+                                <option key={dm} value={dm}>
+                                  {DOOR_SWING_META[dm].label}
+                                </option>
+                              ),
+                            )}
                           </select>
                         </div>
+                        {activeCol.doorMode !== 'none' && (
+                          <>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                                Loại mặt cánh khoang
+                              </label>
+                              <select
+                                value={activeCol.doorStyle ?? ''}
+                                onChange={(e) =>
+                                  patchActiveColumn({
+                                    doorStyle:
+                                      (e.target.value as DoorFaceStyle) ||
+                                      undefined,
+                                  })
+                                }
+                                className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
+                              >
+                                <option value="">Theo mặc định tủ</option>
+                                {(
+                                  Object.keys(DOOR_STYLE_META) as DoorFaceStyle[]
+                                ).map((st) => (
+                                  <option key={st} value={st}>
+                                    {DOOR_STYLE_META[st].label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                                Kiểu phủ cánh khoang
+                              </label>
+                              <select
+                                value={activeCol.doorOverlay ?? ''}
+                                onChange={(e) =>
+                                  patchActiveColumn({
+                                    doorOverlay:
+                                      (e.target.value as DoorOverlayType) ||
+                                      undefined,
+                                  })
+                                }
+                                className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
+                              >
+                                <option value="">Theo mặc định tủ</option>
+                                <option value="full_overlay">Phủ ngoài</option>
+                                <option value="half_overlay">Nửa cạnh</option>
+                                <option value="inset">Lọt lòng</option>
+                              </select>
+                            </div>
+                          </>
+                        )}
                         <NumberField
                           label="Đợt ngang"
                           value={activeCol.shelfCount}
@@ -1477,7 +1622,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           }
                         />
                         <div>
-                          <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                          <label className="mb-1 block text-[11px] font-medium text-slate-300">
                             Vị trí ngăn kéo
                           </label>
                           <select
@@ -1487,7 +1632,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                                 drawersPosition: e.target.value as 'bottom' | 'top',
                               })
                             }
-                            className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                            className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                           >
                             <option value="bottom">Nằm dưới</option>
                             <option value="top">Nằm trên</option>
@@ -1506,8 +1651,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
-                        <label className="flex cursor-pointer items-center justify-between rounded border border-slate-200 bg-white px-2.5 py-1.5">
-                          <span className="text-[11px] font-medium text-slate-800">
+                        <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.09] bg-[#151924] px-2.5 py-1.5">
+                          <span className="text-[11px] font-medium text-slate-200">
                             Thanh treo Inox
                           </span>
                           <input
@@ -1516,11 +1661,11 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             onChange={(e) =>
                               patchActiveColumn({hasHangingRod: e.target.checked})
                             }
-                            className="h-3.5 w-3.5 rounded text-blue-600"
+                            className="h-3.5 w-3.5 rounded text-blue-400"
                           />
                         </label>
-                        <label className="flex cursor-pointer items-center justify-between rounded border border-slate-200 bg-white px-2.5 py-1.5">
-                          <span className="text-[11px] font-medium text-slate-800">
+                        <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.09] bg-[#151924] px-2.5 py-1.5">
+                          <span className="text-[11px] font-medium text-slate-200">
                             Đợt giày 18°
                           </span>
                           <input
@@ -1529,7 +1674,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             onChange={(e) =>
                               patchActiveColumn({slantedShelves: e.target.checked})
                             }
-                            className="h-3.5 w-3.5 rounded text-blue-600"
+                            className="h-3.5 w-3.5 rounded text-blue-400"
                           />
                         </label>
                       </div>
@@ -1537,12 +1682,23 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   )}
                 </div>
 
+                {/* Per-Subdivided-Space Doors & Drawers ("Thoại") Attachment Studio */}
+                <div className="border-t border-white/[0.09] pt-4">
+                  <CompartmentAttachmentsEditor
+                    config={config}
+                    projectMaterials={projectMaterials}
+                    onChangeAttachments={(spaceAttachments) =>
+                      patchConfig({spaceAttachments})
+                    }
+                  />
+                </div>
+
                 {/* Door Face Style & Handle / Gola */}
-                <div className="border-t border-slate-200 pt-4 space-y-3">
-                  <h3 className="text-xs font-semibold text-slate-900">
-                    Phong cách cánh & Tay nắm
+                <div className="border-t border-white/[0.09] pt-4 space-y-3">
+                  <h3 className="text-xs font-semibold text-slate-100">
+                    Phong cách cánh & Tay nắm toàn khối
                   </h3>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {(Object.keys(DOOR_STYLE_META) as DoorFaceStyle[]).map((st) => {
                       const meta = DOOR_STYLE_META[st];
                       const active = (config.doorStyle ?? 'flat') === st;
@@ -1553,12 +1709,15 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           onClick={() => patchConfig({doorStyle: st})}
                           className={`rounded-md border p-2 text-left transition-colors ${
                             active
-                              ? 'border-blue-600 bg-blue-50/70'
-                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                              ? 'border-blue-600 bg-blue-500/15'
+                              : 'border-white/[0.09] bg-[#151924] hover:bg-white/[0.06]'
                           }`}
                         >
-                          <div className="text-[11px] font-semibold text-slate-900">
+                          <div className="text-[11px] font-semibold text-slate-100">
                             {meta.label}
+                          </div>
+                          <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                            {meta.desc}
                           </div>
                         </button>
                       );
@@ -1576,14 +1735,14 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           onClick={() => patchConfig({handleStyle: hs})}
                           className={`rounded-md border p-2 text-left transition-colors ${
                             active
-                              ? 'border-blue-600 bg-blue-50/70'
-                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                              ? 'border-blue-600 bg-blue-500/15'
+                              : 'border-white/[0.09] bg-[#151924] hover:bg-white/[0.06]'
                           }`}
                         >
-                          <div className="text-[11px] font-semibold text-slate-900">
+                          <div className="text-[11px] font-semibold text-slate-100">
                             {meta.label}
                           </div>
-                          <div className="text-[10px] text-slate-500 truncate">
+                          <div className="text-[10px] text-slate-400 truncate">
                             {meta.desc}
                           </div>
                         </button>
@@ -1593,7 +1752,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
 
                   <div className="grid grid-cols-2 gap-2.5 pt-1">
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
                         Kiểu trùm cánh
                       </label>
                       <select
@@ -1603,7 +1762,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             doorOverlay: e.target.value as DoorOverlayType,
                           })
                         }
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                       >
                         <option value="full_overlay">Phủ ngoài (Thẳng)</option>
                         <option value="half_overlay">Nửa phủ (Cong vừa)</option>
@@ -1633,8 +1792,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         onClick={() => patchConfig({slideType: opt.id})}
                         className={`rounded-md border px-2.5 py-2 text-left text-xs font-medium ${
                           config.slideType === opt.id
-                            ? 'border-blue-600 bg-blue-50/70 text-blue-900'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            ? 'border-blue-600 bg-blue-500/15 text-blue-200'
+                            : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                         }`}
                       >
                         {opt.title}
@@ -1646,17 +1805,262 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
             )}
 
             {/* ============================================================ */}
-            {/* TAB 3: CHỈNH SỬA BIÊN DẠNG HÌNH HỌC TỪNG TẤM (2D CAD -> 3D)  */}
+            {/* TAB 3: DI CHUYỂN TẤM TRONG KHUNG & BIÊN DẠNG HÌNH HỌC 2D     */}
             {/* ============================================================ */}
             {activeTab === 'contour' && (
               <div className="space-y-4">
-                <div className="flex items-start justify-between gap-2">
+                {/* Clamped 3-Axis Panel Mover inside Cabinet Space W×H×D */}
+                {selectedPanel &&
+                  (() => {
+                    const W = config.width;
+                    const H = config.height;
+                    const D = config.depth;
+                    const home =
+                      selectedPanel.homeLocalPosition ??
+                      selectedPanel.localPosition;
+                    const cur = selectedPanel.localPosition;
+                    const sx = selectedPanel.size3D.x;
+                    const sy = selectedPanel.size3D.y;
+                    const sz = selectedPanel.size3D.z;
+
+                    const isFront =
+                      selectedPanel.role === 'door_left' ||
+                      selectedPanel.role === 'door_right' ||
+                      selectedPanel.role === 'door_flip_up' ||
+                      selectedPanel.role === 'drawer_front' ||
+                      selectedPanel.role === 'corner_filler';
+
+                    const xMin = -W / 2 + sx / 2;
+                    const xMax = Math.max(xMin, W / 2 - sx / 2);
+                    const yMin = sy / 2;
+                    const yMax = Math.max(yMin, H - sy / 2);
+                    const zMin = -D / 2 + sz / 2;
+                    const zMax = Math.max(
+                      zMin,
+                      isFront
+                        ? D / 2 + config.boardThickness + 4 - sz / 2
+                        : D / 2 - sz / 2,
+                    );
+
+                    // User-friendly coordinates measured from cabinet outer edges (0..W, 0..H, 0..D)
+                    const edgeX = Math.round((cur.x - sx / 2 + W / 2) * 10) / 10;
+                    const edgeY = Math.round((cur.y - sy / 2) * 10) / 10;
+                    const edgeZ = Math.round((cur.z - sz / 2 + D / 2) * 10) / 10;
+
+                    const edgeXMax = Math.max(
+                      0,
+                      Math.round((xMax - sx / 2 + W / 2) * 10) / 10,
+                    );
+                    const edgeYMax = Math.max(
+                      0,
+                      Math.round((yMax - sy / 2) * 10) / 10,
+                    );
+                    const edgeZMax = Math.max(
+                      0,
+                      Math.round((zMax - sz / 2 + D / 2) * 10) / 10,
+                    );
+
+                    const applyEdgePos = (
+                      axis: 'x' | 'y' | 'z',
+                      nextEdgeVal: number,
+                    ) => {
+                      const nextLocal: Vec3 = {x: cur.x, y: cur.y, z: cur.z};
+                      if (axis === 'x') {
+                        const clamped = Math.max(0, Math.min(edgeXMax, nextEdgeVal));
+                        nextLocal.x = clamped - W / 2 + sx / 2;
+                      } else if (axis === 'y') {
+                        const clamped = Math.max(0, Math.min(edgeYMax, nextEdgeVal));
+                        nextLocal.y = clamped + sy / 2;
+                      } else {
+                        const clamped = Math.max(0, Math.min(edgeZMax, nextEdgeVal));
+                        nextLocal.z = clamped - D / 2 + sz / 2;
+                      }
+                      const nextDelta: Vec3 = {
+                        x: nextLocal.x - home.x,
+                        y: nextLocal.y - home.y,
+                        z: nextLocal.z - home.z,
+                      };
+                      handleSetPanelPosition(selectedPanel.localId, nextDelta);
+                    };
+
+                    const axes: {
+                      axis: 'x' | 'y' | 'z';
+                      label: string;
+                      val: number;
+                      max: number;
+                      hint: string;
+                    }[] = [
+                      {
+                        axis: 'x',
+                        label: 'X · Cách mép trái',
+                        val: edgeX,
+                        max: edgeXMax,
+                        hint: `0 – ${Math.round(edgeXMax)}mm`,
+                      },
+                      {
+                        axis: 'y',
+                        label: 'Y · Cao độ từ sàn',
+                        val: edgeY,
+                        max: edgeYMax,
+                        hint: `0 – ${Math.round(edgeYMax)}mm`,
+                      },
+                      {
+                        axis: 'z',
+                        label: 'Z · Cách mép sau',
+                        val: edgeZ,
+                        max: edgeZMax,
+                        hint: `0 – ${Math.round(edgeZMax)}mm`,
+                      },
+                    ];
+
+                    return (
+                      <div className="rounded-lg border border-blue-500/35 bg-blue-500/10 p-3 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <Move3d className="h-3.5 w-3.5 text-blue-400 shrink-0" />
+                              <span className="truncate text-xs font-semibold text-slate-100">
+                                Di chuyển tấm: {selectedPanel.code} · {selectedPanel.name}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[10px] text-slate-400">
+                              Khóa an toàn trong không gian tủ ({W}×{H}×{D} mm). Đưa 2 tấm giao nhau để tự khấu ngàm CNC.
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {selectedPanel.hasManualPosition && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSetPanelPosition(
+                                    selectedPanel.localId,
+                                    null,
+                                  )
+                                }
+                                className="flex shrink-0 items-center gap-1 rounded border border-blue-500/35 bg-[#151924] px-2 py-1 text-[10px] font-semibold text-blue-400 hover:bg-blue-500/15"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>Về gốc</span>
+                              </button>
+                            )}
+                            {hasSinglePanelOverride(selectedPanel.localId) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  triggerResetSinglePanel(selectedPanel.localId)
+                                }
+                                title="Reset toàn bộ 1 tấm (vị trí, biên dạng 2D, ván, dán cạnh)"
+                                className="flex shrink-0 items-center gap-1 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>Reset tấm</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {selectedPanel.autoNotches &&
+                          selectedPanel.autoNotches.length > 0 && (
+                            <div className="rounded border border-red-400/35 bg-red-500/15 px-2.5 py-1.5 text-[10px] font-medium text-red-200">
+                              Đang tự động khấu giao nhau:{' '}
+                              <span className="font-mono font-bold">
+                                {selectedPanel.autoNotches.length} ngàm
+                              </span>{' '}
+                              · Khử góc dao{' '}
+                              <span className="font-semibold">
+                                {selectedPanel.autoNotches[0].cornerRelief === 'dogbone'
+                                  ? 'Tai chó (Dogbone)'
+                                  : selectedPanel.autoNotches[0].cornerRelief === 'tbone'
+                                    ? 'Chữ T (T-Bone)'
+                                    : 'Góc vuông'}
+                              </span>{' '}
+                              (Ø{selectedPanel.autoNotches[0].toolDiameterMm}mm)
+                            </div>
+                          )}
+
+                        <div className="space-y-2">
+                          {axes.map((ax) => (
+                            <div
+                              key={ax.axis}
+                              className="rounded-md border border-white/[0.08] bg-[#151924] px-2.5 py-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-medium text-slate-300">
+                                  {ax.label}
+                                </span>
+                                <span className="font-mono text-[10px] text-slate-400">
+                                  {ax.hint}
+                                </span>
+                              </div>
+                              <div className="mt-1 flex items-center gap-1.5">
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={Math.max(1, ax.max)}
+                                  step={1}
+                                  disabled={ax.max <= 0.5}
+                                  value={Math.min(ax.max, Math.max(0, ax.val))}
+                                  onChange={(e) =>
+                                    applyEdgePos(ax.axis, Number(e.target.value))
+                                  }
+                                  className="h-1.5 flex-1 accent-blue-600 disabled:opacity-40"
+                                />
+                                <NumericInput
+                                  value={ax.val}
+                                  min={0}
+                                  max={ax.max}
+                                  step={1}
+                                  onChange={(v) => applyEdgePos(ax.axis, v)}
+                                  className="h-6 w-16 rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-[11px] tabular-nums text-slate-100"
+                                />
+                                <div className="flex items-center gap-0.5">
+                                  {[-10, -1, 1, 10].map((d) => (
+                                    <button
+                                      key={d}
+                                      type="button"
+                                      disabled={ax.max <= 0.5}
+                                      onClick={() =>
+                                        applyEdgePos(ax.axis, ax.val + d)
+                                      }
+                                      className="h-6 rounded border border-white/[0.09] bg-[#121620] px-1 font-mono text-[9px] font-semibold text-slate-400 hover:bg-white/[0.08] disabled:opacity-40"
+                                    >
+                                      {d > 0 ? `+${d}` : d}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {movedPanelCount > 0 && (
+                          <div className="flex items-center justify-between pt-0.5 text-[10px] text-slate-400">
+                            <span>Đã dịch chuyển {movedPanelCount} tấm trong khung</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateModule({
+                                  ...module,
+                                  panelPositionOverrides: {},
+                                })
+                              }
+                              className="font-medium text-red-400 hover:underline"
+                            >
+                              Reset vị trí tất cả
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                <div className="flex items-start justify-between gap-2 border-t border-white/[0.09] pt-3">
                   <div>
-                    <h3 className="text-xs font-semibold text-slate-900">
+                    <h3 className="text-xs font-semibold text-slate-100">
                       Vẽ lại biên dạng hình học trực tiếp từng tấm
                     </h3>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      Chọn tấm bên dưới (hoặc nhấp trực tiếp trên 3D bên trái) để vát góc, khoét chữ L, vòm cung hoặc tự vẽ đa giác 2D.
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Chọn tấm bên dưới (hoặc nhấp trực tiếp trên 3D) để di chuyển, vát góc, khoét chữ L hoặc tự vẽ đa giác 2D.
                     </p>
                   </div>
                   {customContourCount > 0 && (
@@ -1665,10 +2069,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       onClick={() =>
                         onUpdateModule({...module, panelContourOverrides: {}})
                       }
-                      className="flex shrink-0 items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50"
+                      className="flex shrink-0 items-center gap-1 rounded border border-white/[0.09] px-2 py-1 text-[11px] text-slate-400 hover:bg-white/[0.06]"
                     >
                       <RotateCcw className="h-3 w-3" />
-                      <span>Reset tất cả</span>
+                      <span>Reset 2D</span>
                     </button>
                   )}
                 </div>
@@ -1679,8 +2083,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     onClick={() => setViewMode('split')}
                     className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${
                       viewMode === 'split'
-                        ? 'border-blue-600 bg-blue-50 text-blue-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-blue-600 bg-blue-500/15 text-blue-300'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                     }`}
                   >
                     Xem song song 3D + 2D
@@ -1690,19 +2094,20 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     onClick={() => setViewMode('2d')}
                     className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${
                       viewMode === '2d'
-                        ? 'border-blue-600 bg-blue-50 text-blue-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-blue-600 bg-blue-500/15 text-blue-300'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                     }`}
                   >
                     Phóng to bản vẽ 2D
                   </button>
                 </div>
 
-                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.09]">
                   {isolatedPanels.map((p) => {
                     const isSel = selectedPanel?.localId === p.localId;
                     const isHidden = studioHiddenLocalSet.has(p.localId);
                     const ov = module.panelContourOverrides?.[p.localId];
+                    const notchCount = p.autoNotches?.length ?? 0;
                     return (
                       <div
                         key={p.localId}
@@ -1712,10 +2117,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         }}
                         className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 transition-colors ${
                           isHidden
-                            ? 'bg-amber-50/40 opacity-65'
+                            ? 'bg-amber-500/10 opacity-65'
                             : isSel
-                              ? 'bg-blue-50/80'
-                              : 'hover:bg-slate-50'
+                              ? 'bg-blue-500/15'
+                              : 'hover:bg-white/[0.06]'
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
@@ -1728,8 +2133,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             }}
                             className={`rounded p-1 transition-colors shrink-0 ${
                               isHidden
-                                ? 'text-amber-600 hover:bg-amber-100'
-                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700'
+                                ? 'text-amber-400 hover:bg-amber-500/25'
+                                : 'text-slate-400 hover:bg-white/[0.12] hover:text-slate-100'
                             }`}
                           >
                             {isHidden ? (
@@ -1740,17 +2145,27 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           </button>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-[11px] font-bold text-slate-900">
+                              <span className="font-mono text-[11px] font-bold text-slate-100">
                                 {p.code}
                               </span>
-                              <span className="truncate text-xs font-medium text-slate-800">
+                              <span className="truncate text-xs font-medium text-slate-200">
                                 {p.name}
                               </span>
                             </div>
-                            <div className="font-mono text-[10px] text-slate-500 tabular-nums">
+                            <div className="font-mono text-[10px] text-slate-400 tabular-nums">
                               {p.cutLength} × {p.cutWidth} × {p.thickness} mm
+                              {p.hasManualPosition && (
+                                <span className="ml-1.5 font-sans font-semibold text-emerald-400">
+                                  · Đã dịch
+                                </span>
+                              )}
+                              {notchCount > 0 && (
+                                <span className="ml-1.5 font-sans font-semibold text-red-400">
+                                  · Khấu ×{notchCount}
+                                </span>
+                              )}
                               {ov && (
-                                <span className="ml-1.5 font-sans font-semibold text-blue-700">
+                                <span className="ml-1.5 font-sans font-semibold text-blue-400">
                                   · {ov.presetLabel ?? `${ov.points.length} đỉnh`}
                                 </span>
                               )}
@@ -1762,14 +2177,12 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           className="flex items-center gap-1 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {ov && (
+                          {hasSinglePanelOverride(p.localId) && (
                             <button
                               type="button"
-                              title="Khôi phục chữ nhật"
-                              onClick={() =>
-                                handleSetPanelContour(p.localId, null)
-                              }
-                              className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:text-red-600"
+                              title="Reset toàn bộ chỉnh sửa của tấm này"
+                              onClick={() => triggerResetSinglePanel(p.localId)}
+                              className="rounded border border-amber-400/35 bg-amber-500/15 p-1 text-amber-300 hover:bg-amber-500/25"
                             >
                               <RotateCcw className="h-3 w-3" />
                             </button>
@@ -1783,10 +2196,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             className={`rounded px-2 py-1 text-[11px] font-medium ${
                               isSel
                                 ? 'bg-blue-600 text-white'
-                                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                : 'border border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                             }`}
                           >
-                            Vẽ 2D
+                            Sửa
                           </button>
                         </div>
                       </div>
@@ -1802,13 +2215,13 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
             {activeTab === 'materials' && (
               <div className="space-y-5">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-slate-900">
+                  <h3 className="text-xs font-semibold text-slate-100">
                     Vật liệu mặc định & Quy tắc dán cạnh
                   </h3>
                   <button
                     type="button"
                     onClick={onOpenProjectCatalog}
-                    className="flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                    className="flex items-center gap-1 rounded border border-white/[0.09] px-2 py-1 text-[11px] font-medium text-blue-400 hover:bg-blue-500/15"
                   >
                     <SlidersHorizontal className="h-3 w-3" />
                     <span>Ván dự án</span>
@@ -1817,13 +2230,13 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
 
                 <div className="grid grid-cols-1 gap-2.5">
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
                       Vật liệu thùng tủ
                     </label>
                     <select
                       value={config.material}
                       onChange={(e) => patchConfig({material: e.target.value})}
-                      className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                      className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                     >
                       {projectMaterials.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -1833,7 +2246,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
                       Vật liệu mặt cánh & ngăn kéo
                     </label>
                     <select
@@ -1841,7 +2254,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       onChange={(e) =>
                         patchConfig({frontFinish: e.target.value})
                       }
-                      className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                      className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                     >
                       <option value="same">Đồng bộ với thùng tủ</option>
                       {projectMaterials.map((m) => (
@@ -1852,7 +2265,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
                       Quy tắc dán cạnh tự động
                     </label>
                     <select
@@ -1862,7 +2275,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           autoEdgeRule: e.target.value as AutoEdgeRuleId,
                         })
                       }
-                      className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                      className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                     >
                       {Object.values(AUTO_EDGE_RULES).map((r) => (
                         <option key={r.id} value={r.id}>
@@ -1875,18 +2288,18 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
 
                 {/* Selected Panel Material & 4-Edge Override */}
                 {selectedPanel && (
-                  <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 space-y-3">
+                  <div className="rounded-lg border border-blue-500/35 bg-blue-500/10 p-3 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-900">
+                      <span className="text-xs font-semibold text-slate-100">
                         {selectedPanel.code} · {selectedPanel.name}
                       </span>
-                      <span className="font-mono text-[10px] text-slate-500">
+                      <span className="font-mono text-[10px] text-slate-400">
                         {selectedPanel.cutLength}×{selectedPanel.cutWidth}
                       </span>
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
                         Vật liệu riêng cho tấm này
                       </label>
                       <select
@@ -1900,7 +2313,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             e.target.value,
                           )
                         }
-                        className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs text-slate-900"
+                        className="h-8 w-full rounded border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
                       >
                         <option value="__default__">
                           Mặc định ({selectedPanel.materialLabel})
@@ -1915,7 +2328,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
 
                     <div>
                       <div className="mb-1 flex items-center justify-between">
-                        <span className="text-[11px] font-medium text-slate-700">
+                        <span className="text-[11px] font-medium text-slate-300">
                           Dán cạnh 4 mép (mm)
                         </span>
                         {selectedPanel.hasManualEdge && (
@@ -1924,7 +2337,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                             onClick={() =>
                               handleResetPanelEdge(selectedPanel.localId)
                             }
-                            className="text-[10px] font-medium text-blue-700 hover:underline"
+                            className="text-[10px] font-medium text-blue-400 hover:underline"
                           >
                             Về tự động
                           </button>
@@ -1940,7 +2353,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           ] as {k: keyof EdgeBanding; l: string}[]
                         ).map((side) => (
                           <div key={side.k} className="flex items-center gap-1.5">
-                            <span className="w-8 text-[11px] text-slate-600">
+                            <span className="w-8 text-[11px] text-slate-400">
                               {side.l}
                             </span>
                             <select
@@ -1953,7 +2366,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                                   Number(ev.target.value),
                                 )
                               }
-                              className="h-7 flex-1 rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                              className="h-7 flex-1 rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-[11px]"
                             >
                               {EDGE_OPTIONS.map((v) => (
                                 <option key={v} value={v}>
@@ -1970,20 +2383,20 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
 
                 {/* Per-panel quick table */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
                     <span>
                       Chọn tấm ({customMaterialCount} đổi ván · {manualEdgeCount} dán tay)
                     </span>
                     <button
                       type="button"
                       onClick={() => setStudioShowEdge((v) => !v)}
-                      className="flex items-center gap-1 text-emerald-700 hover:underline"
+                      className="flex items-center gap-1 text-emerald-400 hover:underline"
                     >
                       <Paintbrush className="h-3 w-3" />
                       <span>{studioShowEdge ? 'Ẩn màu nẹp' : 'Hiện màu nẹp'}</span>
                     </button>
                   </div>
-                  <div className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">
+                  <div className="max-h-56 divide-y divide-white/[0.06] overflow-y-auto rounded border border-white/[0.09]">
                     {isolatedPanels.map((p) => {
                       const isSel = selectedPanel?.localId === p.localId;
                       const isHidden = studioHiddenLocalSet.has(p.localId);
@@ -1993,10 +2406,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           onClick={() => setSelectedLocalId(p.localId)}
                           className={`flex w-full cursor-pointer items-center justify-between gap-1.5 px-2 py-1.5 text-left text-xs ${
                             isHidden
-                              ? 'bg-amber-50/40 opacity-65'
+                              ? 'bg-amber-500/10 opacity-65'
                               : isSel
-                                ? 'bg-blue-50 font-semibold text-blue-900'
-                                : 'hover:bg-slate-50'
+                                ? 'bg-blue-500/15 font-semibold text-blue-200'
+                                : 'hover:bg-white/[0.06]'
                           }`}
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -2009,8 +2422,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                               }}
                               className={`rounded p-0.5 shrink-0 ${
                                 isHidden
-                                  ? 'text-amber-600 hover:bg-amber-100'
-                                  : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700'
+                                  ? 'text-amber-400 hover:bg-amber-500/25'
+                                  : 'text-slate-400 hover:bg-white/[0.12] hover:text-slate-100'
                               }`}
                             >
                               {isHidden ? (
@@ -2028,10 +2441,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                           </div>
                           <span className="flex items-center gap-1.5 shrink-0">
                             <span
-                              className="h-2.5 w-2.5 rounded-xs border border-slate-300"
+                              className="h-2.5 w-2.5 rounded-xs border border-white/[0.14]"
                               style={{backgroundColor: p.colorHex}}
                             />
-                            <span className="font-mono text-[10px] text-slate-500">
+                            <span className="font-mono text-[10px] text-slate-400">
                               {p.cutLength}×{p.cutWidth}
                             </span>
                           </span>
@@ -2049,10 +2462,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
             {activeTab === 'position' && (
               <div className="space-y-5">
                 <div>
-                  <h3 className="text-xs font-semibold text-slate-900">
+                  <h3 className="text-xs font-semibold text-slate-100">
                     Tọa độ lắp đặt khối {module.code} trong phòng
                   </h3>
-                  <p className="mt-0.5 text-[11px] text-slate-500">
+                  <p className="mt-0.5 text-[11px] text-slate-400">
                     Phòng hiện tại: {room.width} × {room.depth} × {room.ceilingHeight} mm
                   </p>
                   <div className="mt-3 grid grid-cols-3 gap-2.5">
@@ -2083,8 +2496,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   </div>
                 </div>
 
-                <div className="border-t border-slate-200 pt-4">
-                  <label className="mb-2 block text-xs font-semibold text-slate-900">
+                <div className="border-t border-white/[0.09] pt-4">
+                  <label className="mb-2 block text-xs font-semibold text-slate-100">
                     Góc xoay khối trong mặt bằng
                   </label>
                   <div className="grid grid-cols-4 gap-2">
@@ -2096,7 +2509,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         className={`rounded-md border py-2 font-mono text-xs font-semibold ${
                           module.rotationY === deg
                             ? 'border-blue-600 bg-blue-600 text-white'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                         }`}
                       >
                         {deg}°

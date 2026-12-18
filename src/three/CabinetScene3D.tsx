@@ -149,6 +149,7 @@ function isPanelVisible(role: PanelRole, vis: PartVisibility): boolean {
     role === 'door_left' ||
     role === 'door_right' ||
     role === 'door_flip_up' ||
+    role === 'door_sliding' ||
     role === 'drawer_front' ||
     role === 'corner_filler'
   ) {
@@ -416,10 +417,12 @@ function RoomEnvelope({
   room,
   showWalls,
   clipPlanes,
+  theme = 'dark',
 }: {
   room: RoomConfig;
   showWalls: boolean;
   clipPlanes: THREE.Plane[];
+  theme?: 'dark' | 'light';
 }) {
   const rw = room.width * MM;
   const rd = room.depth * MM;
@@ -434,26 +437,27 @@ function RoomEnvelope({
   const hasLeftWall = room.layout === 'l_wall' || room.layout === 'u_wall';
   const hasRightWall = room.layout === 'u_wall';
 
-  const rearWallHex = room.wallColor || '#B8C7D6';
+  const isLight = theme === 'light';
+  const rearWallHex = room.wallColor || (isLight ? '#CBD5E1' : '#272E3D');
   const sideWallHex = useMemo(() => {
     const c = new THREE.Color(rearWallHex);
-    c.offsetHSL(0, 0, -0.045);
+    c.offsetHSL(0, 0, isLight ? -0.04 : -0.035);
     return `#${c.getHexString()}`;
-  }, [rearWallHex]);
-  const floorHex = room.floorColor || '#C5CED9';
+  }, [rearWallHex, isLight]);
+  const floorHex = room.floorColor || (isLight ? '#E2E8F0' : '#1A1F2B');
 
   return (
     <group>
-      {/* Clean Matte Architectural Floor Slab (top flush at y = 0, no grid) */}
+      {/* Clean Matte Dark Studio Architectural Floor Slab (top flush at y = 0, no grid) */}
       <mesh position={[0, -0.01, 0]} receiveShadow={!IS_SOFTWARE_GL}>
         <boxGeometry args={[rw, 0.02, rd]} />
         <meshStandardMaterial
           color={floorHex}
-          roughness={0.92}
-          metalness={0}
+          roughness={0.88}
+          metalness={0.05}
           clippingPlanes={clipPlanes}
         />
-        <Edges color="#64748B" opacity={0.45} transparent />
+        <Edges color="#475569" opacity={0.45} transparent />
       </mesh>
 
       {/* SketchUp-style Subtle RGB Room Origin Axes at rear-left floor corner */}
@@ -601,9 +605,13 @@ function getExplodeOffset(panel: Panel, amount: number): [number, number, number
       return [s * 0.35, 0, s * 1.3];
     case 'door_flip_up':
       return [0, s * 0.45, s * 1.3];
+    case 'door_sliding':
+      return [0, 0, s * 1.35];
     case 'corner_filler':
     case 'scribe_filler':
       return [0, 0, s * 1.2];
+    case 'door_stopper':
+      return [0, 0, s * 0.75];
     case 'drawer_front':
       return [0, 0, s * 1.5];
     case 'drawer_side':
@@ -797,6 +805,7 @@ function ModulePanelMesh({
     panel.animation?.kind === 'door_right' ||
     panel.animation?.kind === 'door_flip_up';
   const isFlipUp = panel.animation?.kind === 'door_flip_up';
+  const isSlidingDoor = panel.animation?.kind === 'door_sliding';
   const isDrawer = panel.animation?.kind === 'drawer';
 
   const pivotX = (panel.animation?.pivot?.x ?? panel.localPosition.x) * MM;
@@ -835,6 +844,15 @@ function ModulePanelMesh({
       const maxAngle = 1.48;
       const dir = panel.animation?.kind === 'door_left' ? -1 : 1;
       g.rotation.set(0, dir * progressRef.current * maxAngle, 0);
+    } else if (isSlidingDoor) {
+      const slideX =
+        (panel.animation?.slideDistanceX ?? 0) * MM * progressRef.current;
+      g.position.set(
+        panel.localPosition.x * MM + ex + slideX,
+        panel.localPosition.y * MM + ey,
+        panel.localPosition.z * MM + ez,
+      );
+      g.rotation.set(0, 0, 0);
     } else if (isDrawer) {
       const pull =
         (panel.animation?.pullDistance ?? 260) * MM * progressRef.current;
@@ -870,6 +888,7 @@ function ModulePanelMesh({
     panel.role === 'door_left' ||
     panel.role === 'door_right' ||
     panel.role === 'door_flip_up' ||
+    panel.role === 'door_sliding' ||
     panel.role === 'drawer_front';
 
   const handleStyle = panel.handleStyle ?? 'bar';
@@ -880,6 +899,14 @@ function ModulePanelMesh({
     doorStyle === 'glass_alu' &&
     !xrayMode;
   const isShakerFront = isOperableFront && doorStyle === 'shaker' && !xrayMode;
+  const isFlutedFront = isOperableFront && doorStyle === 'fluted' && !xrayMode;
+  const isLouverFront =
+    isOperableFront &&
+    panel.role !== 'drawer_front' &&
+    doorStyle === 'louver' &&
+    !xrayMode;
+  const isBevel45Front =
+    isOperableFront && doorStyle === 'bevel_45' && !xrayMode;
 
   const sx = panel.size3D.x * MM;
   const sy = panel.size3D.y * MM;
@@ -889,7 +916,7 @@ function ModulePanelMesh({
     const zFront = (panel.size3D.z / 2 + 12) * MM;
     if (panel.role === 'door_left')
       return [(panel.size3D.x / 2 - 28) * MM, 0, zFront];
-    if (panel.role === 'door_right')
+    if (panel.role === 'door_right' || panel.role === 'door_sliding')
       return [(-panel.size3D.x / 2 + 28) * MM, 0, zFront];
     if (panel.role === 'door_flip_up')
       return [0, (-panel.size3D.y / 2 + 26) * MM, zFront];
@@ -1054,6 +1081,102 @@ function ModulePanelMesh({
             </mesh>
           ))}
         </group>
+      )}
+
+      {/* Fluted / Nan sóng CNC vertical slatted relief */}
+      {isFlutedFront && sx > 0.1 && sy > 0.08 && (() => {
+        const ribCount = Math.max(5, Math.min(18, Math.round(sx / 0.026)));
+        const stepX = (sx - 0.014) / ribCount;
+        const ribW = Math.max(0.006, stepX * 0.56);
+        return (
+          <group
+            position={[
+              baseOffset[0],
+              baseOffset[1],
+              baseOffset[2] + sz / 2 + 0.0025,
+            ]}
+          >
+            {Array.from({length: ribCount}).map((_, rIdx) => {
+              const rx = -sx / 2 + 0.007 + stepX * (rIdx + 0.5);
+              return (
+                <mesh key={rIdx} position={[rx, 0, 0]} material={activeMat}>
+                  <boxGeometry args={[ribW, Math.max(0.04, sy - 0.012), 0.0045]} />
+                  <Edges color="#334155" opacity={0.28} transparent />
+                </mesh>
+              );
+            })}
+          </group>
+        );
+      })()}
+
+      {/* Louver / Nan chớp thoáng khí frame + angled horizontal blades */}
+      {isLouverFront && sx > 0.14 && sy > 0.16 && (() => {
+        const innerW = Math.max(0.04, sx - shakerRailW * 2);
+        const innerH = Math.max(0.05, sy - shakerRailW * 2);
+        const bladeCount = Math.max(4, Math.min(14, Math.round(innerH / 0.036)));
+        const stepY = innerH / bladeCount;
+        return (
+          <group
+            position={[
+              baseOffset[0],
+              baseOffset[1],
+              baseOffset[2] + sz / 2 + 0.003,
+            ]}
+          >
+            {[
+              {pos: [0, sy / 2 - shakerRailW / 2, 0], size: [sx - 0.002, shakerRailW, 0.005]},
+              {pos: [0, -sy / 2 + shakerRailW / 2, 0], size: [sx - 0.002, shakerRailW, 0.005]},
+              {pos: [-sx / 2 + shakerRailW / 2, 0, 0], size: [shakerRailW, innerH, 0.005]},
+              {pos: [sx / 2 - shakerRailW / 2, 0, 0], size: [shakerRailW, innerH, 0.005]},
+            ].map((rail, idx) => (
+              <mesh
+                key={`lr_${idx}`}
+                position={rail.pos as [number, number, number]}
+                material={activeMat}
+              >
+                <boxGeometry args={rail.size as [number, number, number]} />
+                <Edges color="#475569" opacity={0.3} transparent />
+              </mesh>
+            ))}
+            {Array.from({length: bladeCount}).map((_, bIdx) => {
+              const by = -innerH / 2 + stepY * (bIdx + 0.5);
+              return (
+                <mesh
+                  key={`lb_${bIdx}`}
+                  position={[0, by, 0.001]}
+                  rotation={[0.45, 0, 0]}
+                  material={activeMat}
+                >
+                  <boxGeometry args={[innerW, Math.max(0.012, stepY * 0.65), 0.004]} />
+                  <Edges color="#334155" opacity={0.35} transparent />
+                </mesh>
+              );
+            })}
+          </group>
+        );
+      })()}
+
+      {/* Bevel 45° Chamfered Handleless Edge Strip */}
+      {isBevel45Front && (
+        <mesh
+          position={[
+            baseOffset[0],
+            baseOffset[1] +
+              (panel.role === 'door_flip_up'
+                ? -sy / 2 + 0.011
+                : sy / 2 - 0.011),
+            baseOffset[2] + sz / 2 + 0.0018,
+          ]}
+          rotation={[panel.role === 'door_flip_up' ? -0.55 : 0.55, 0, 0]}
+        >
+          <boxGeometry args={[Math.max(0.06, sx - 0.004), 0.018, 0.004]} />
+          <meshStandardMaterial
+            color="#334155"
+            roughness={0.48}
+            metalness={0.18}
+            clippingPlanes={clipPlanes}
+          />
+        </mesh>
       )}
 
       {showEdgeBanding3D && (
@@ -2168,6 +2291,7 @@ export interface CabinetScene3DProps {
   showDimensions3D: boolean;
   hideHtmlOverlays?: boolean;
   isolatedStudio?: boolean;
+  theme?: 'dark' | 'light';
   joineryVisibility: JoineryVisibility;
   selectedPanelId: string | null;
   hiddenPanelIds?: Set<string>;
@@ -2385,15 +2509,18 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
 
   if (contextLost) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-slate-100 p-6 text-center">
-        <div className="max-w-sm space-y-2">
-          <p className="text-sm font-semibold text-slate-900">
+      <div className="flex h-full w-full items-center justify-center bg-[#0E1117] p-6 text-center">
+        <div className="max-w-sm space-y-3 rounded-xl border border-white/10 bg-[#151821] p-6 shadow-2xl">
+          <p className="text-sm font-semibold text-slate-100">
             Ngữ cảnh WebGL tạm ngắt
+          </p>
+          <p className="text-xs text-slate-400">
+            Trình điều khiển đồ họa vừa đặt lại. Nhấn nút dưới để khôi phục khung nhìn 3D ngay lập tức.
           </p>
           <button
             type="button"
             onClick={() => setContextLost(false)}
-            className="mt-2 rounded-md bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800"
+            className="mt-1 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 transition-colors"
           >
             Khôi phục khung nhìn 3D
           </button>
@@ -2403,7 +2530,7 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
   }
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#DCE3EC]">
+    <div className="relative h-full w-full overflow-hidden bg-[#0E1117]">
       <Canvas
         shadows={!IS_SOFTWARE_GL}
         dpr={IS_SOFTWARE_GL ? 1 : [1, 2]}
@@ -2411,7 +2538,7 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
         gl={{
           antialias: !IS_SOFTWARE_GL,
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.06,
+          toneMappingExposure: 1.08,
           powerPreference: 'high-performance',
         }}
         onCreated={({gl}) => {
@@ -2427,16 +2554,29 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
           });
         }}
       >
-        <color attach="background" args={['#DCE3EC']} />
-        <fog attach="fog" args={['#DCE3EC', 11, 28]} />
+        <color
+          attach="background"
+          args={[props.theme === 'light' ? '#EEF2F7' : '#0E1117']}
+        />
+        <fog
+          attach="fog"
+          args={[props.theme === 'light' ? '#EEF2F7' : '#0E1117', 12, 30]}
+        />
 
         <StudioEnvironment />
 
-        <hemisphereLight args={['#F8FAFC', '#CBD5E1', 0.85]} />
+        {/* Calibrated 3-Point Studio Lighting (Dark & Light Studio) */}
+        <hemisphereLight
+          args={
+            props.theme === 'light'
+              ? ['#FFFFFF', '#CBD5E1', 0.9]
+              : ['#E2E8F0', '#1E293B', 0.65]
+          }
+        />
         <directionalLight
           position={[4.5, 6.2, 4.8]}
-          intensity={1.22}
-          color="#FFFBF5"
+          intensity={props.theme === 'light' ? 1.15 : 1.3}
+          color="#FFF9F0"
           castShadow={!IS_SOFTWARE_GL}
           shadow-mapSize-width={1024}
           shadow-mapSize-height={1024}
@@ -2448,9 +2588,14 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
           shadow-camera-bottom={-1.5}
         />
         <directionalLight
-          position={[-3.8, 3.0, -2.8]}
-          intensity={0.45}
-          color="#DBEAFE"
+          position={[-4.0, 3.2, -3.0]}
+          intensity={props.theme === 'light' ? 0.48 : 0.58}
+          color={props.theme === 'light' ? '#DBEAFE' : '#93C5FD'}
+        />
+        <directionalLight
+          position={[0, 2.6, -4.8]}
+          intensity={props.theme === 'light' ? 0.25 : 0.32}
+          color="#A5B4FC"
         />
 
         {!props.isolatedStudio && (
@@ -2458,6 +2603,7 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
             room={props.room}
             showWalls={props.partVisibility.walls}
             clipPlanes={clipPlanes}
+            theme={props.theme}
           />
         )}
 
@@ -2574,22 +2720,22 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
         <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden select-none">
           {overlayLabels.map((item) => {
             let badgeClass =
-              'rounded border border-blue-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700 shadow-xs whitespace-nowrap tabular-nums';
+              'rounded border border-blue-400/35 bg-[#0F131C]/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-300 shadow-lg backdrop-blur-xs whitespace-nowrap tabular-nums';
             if (item.variant === 'dim-sky') {
               badgeClass =
-                'rounded border border-sky-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 shadow-xs whitespace-nowrap tabular-nums';
+                'rounded border border-sky-400/35 bg-[#0F131C]/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 shadow-lg backdrop-blur-xs whitespace-nowrap tabular-nums';
             } else if (item.variant === 'snap-guide') {
               badgeClass =
-                'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white shadow-sm whitespace-nowrap';
+                'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white shadow-md whitespace-nowrap';
             } else if (item.variant === 'snap-source') {
               badgeClass =
-                'rounded bg-orange-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white shadow-sm whitespace-nowrap';
+                'rounded bg-orange-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white shadow-md whitespace-nowrap';
             } else if (item.variant === 'snap-hover') {
               badgeClass =
-                'rounded border border-blue-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-800 shadow-sm whitespace-nowrap';
+                'rounded border border-blue-400/40 bg-[#0F131C]/95 px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-200 shadow-md backdrop-blur-xs whitespace-nowrap';
             } else if (item.variant === 'snap-delta') {
               badgeClass =
-                'rounded bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-semibold text-white shadow-sm whitespace-nowrap tabular-nums';
+                'rounded bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-semibold text-white shadow-md whitespace-nowrap tabular-nums';
             }
 
             return (

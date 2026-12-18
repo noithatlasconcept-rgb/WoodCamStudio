@@ -191,20 +191,20 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
       onClick={onClose}
     >
       <div
-        className="flex h-[88vh] max-h-[840px] w-full max-w-[1120px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+        className="flex h-[88vh] max-h-[840px] w-full max-w-[1120px] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141822] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-white/[0.08] bg-[#10141E] px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">
+            <h2 className="text-sm font-bold text-slate-100">
               Cấu hình Xuất G-code: Post máy, Bảng Dao cắt & Thứ tự Layer CNC
             </h2>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-slate-400">
               {post.machineName} · {tools.length} dao trong thư viện ·{' '}
               {layers.filter((l) => l.enabled).length}/{layers.length} layer
               đang bật xuất máy
@@ -222,7 +222,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#141822] px-2.5 py-1.5 text-[11px] font-medium text-slate-500 hover:bg-[#141822]/[0.06]"
             >
               <Upload className="h-3.5 w-3.5" />
               <span>Nạp cấu hình</span>
@@ -230,7 +230,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
             <button
               type="button"
               onClick={handleExportProfile}
-              className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#141822] px-2.5 py-1.5 text-[11px] font-medium text-slate-500 hover:bg-[#141822]/[0.06]"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Lưu cấu hình JSON</span>
@@ -239,7 +239,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
               type="button"
               onClick={() => onChangeCamSetup(DEFAULT_CAM_MACHINE_SETUP)}
               title="Khôi phục bộ cấu hình mặc định"
-              className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+              className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#141822] px-2.5 py-1.5 text-[11px] font-medium text-slate-400 hover:bg-[#141822]/[0.06]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Mặc định</span>
@@ -247,7 +247,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="ml-1 flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+              className="ml-1 flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-[#141822]/[0.1] hover:text-slate-100"
               aria-label="Đóng"
             >
               <X className="h-4 w-4" />
@@ -256,13 +256,13 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
         </div>
 
         {importError && (
-          <div className="border-b border-red-200 bg-red-50 px-5 py-2 text-xs text-red-700">
+          <div className="border-b border-red-500/30 bg-red-500/12 px-5 py-2 text-xs text-red-300">
             {importError}
           </div>
         )}
 
         {/* Sub-navigation */}
-        <div className="flex shrink-0 items-center gap-6 border-b border-slate-200 bg-white px-5">
+        <div className="flex shrink-0 items-center gap-6 border-b border-white/[0.08] bg-[#141822] px-5">
           {(
             [
               {
@@ -290,8 +290,8 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                 onClick={() => setTab(t.id)}
                 className={`relative flex items-center gap-1.5 py-3 text-xs font-semibold transition-colors ${
                   active
-                    ? 'text-blue-700'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'text-blue-400'
+                    : 'text-slate-400 hover:text-slate-100'
                 }`}
               >
                 {t.icon}
@@ -342,14 +342,14 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                     onClick={() => applyPostPreset(p.id)}
                     className={`rounded-lg border p-3 text-left transition-colors ${
                       post.presetId === p.id
-                        ? 'border-blue-600 bg-blue-50/70'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                        ? 'border-blue-600 bg-blue-500/15'
+                        : 'border-white/[0.08] bg-[#141822] hover:bg-[#141822]/[0.06]'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-slate-900">
+                    <div className="text-xs font-semibold text-slate-100">
                       {p.title}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">
+                    <div className="mt-0.5 text-[11px] text-slate-400">
                       {p.desc}
                     </div>
                   </button>
@@ -357,9 +357,9 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
               </div>
 
               {/* Machine Settings Row */}
-              <div className="grid grid-cols-1 gap-4 rounded-lg border border-slate-200 bg-slate-50/60 p-4 md:grid-cols-4">
+              <div className="grid grid-cols-1 gap-4 rounded-lg border border-white/[0.08] bg-[#10141E] p-4 md:grid-cols-4">
                 <div className="md:col-span-2">
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
                     Tên Post máy CNC
                   </label>
                   <input
@@ -371,11 +371,11 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                         machineName: e.target.value,
                       })
                     }
-                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-900"
+                    className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-3 text-xs text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
                     Đuôi file xuất máy
                   </label>
                   <select
@@ -387,7 +387,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           .value as CamMachineSetup['post']['fileExtension'],
                       })
                     }
-                    className="h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-900"
+                    className="h-9 w-full rounded-md border border-white/[0.08] bg-[#141822] px-2.5 font-mono text-xs text-slate-100"
                   >
                     <option value=".nc">.nc (Chuẩn Syntec / NcStudio)</option>
                     <option value=".tap">.tap (Mach3 / DSP)</option>
@@ -396,25 +396,25 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                   </select>
                 </div>
                 <div className="flex flex-col justify-center gap-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-500">
                     <input
                       type="checkbox"
                       checked={post.includeToolNotesHeader}
                       onChange={(e) =>
                         updatePost({includeToolNotesHeader: e.target.checked})
                       }
-                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
                     />
                     <span>Xuất bảng Tool Notes đầu file</span>
                   </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-500">
                     <input
                       type="checkbox"
                       checked={post.includeLineNumbers}
                       onChange={(e) =>
                         updatePost({includeLineNumbers: e.target.checked})
                       }
-                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
                     />
                     <span>Đánh số dòng (N10, N20...)</span>
                   </label>
@@ -422,11 +422,11 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
               </div>
 
               {/* Token Reference Bar */}
-              <div className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2 text-[11px] text-slate-600">
-                <span className="font-semibold text-slate-800">
+              <div className="rounded-md border border-white/[0.08] bg-[#10141E] px-3.5 py-2 text-[11px] text-slate-400">
+                <span className="font-semibold text-slate-200">
                   Biến tự động hỗ trợ:{' '}
                 </span>
-                <span className="font-mono text-blue-700">
+                <span className="font-mono text-blue-400">
                   {'{MACHINE_NAME} {PROGRAM_NAME} {SHEET_INDEX} {MATERIAL} {THICKNESS} {SAFE_Z} {HOME_Z} {LAYER_ORDER} {LAYER_CODE} {TOOL_NUM} {TOOL_NAME} {TOOL_DIA} {TOOL_NOTE} {RPM} {FEED}'}
                 </span>
               </div>
@@ -434,7 +434,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
               {/* Header / Tool Change / Footer Code Editors */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-900">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-100">
                     Header (Đầu chương trình)
                   </label>
                   <textarea
@@ -447,12 +447,12 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                       })
                     }
                     spellCheck={false}
-                    className="w-full rounded-lg border border-slate-300 bg-[#0F172A] p-3 font-mono text-xs leading-relaxed text-emerald-300 focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded-lg border border-white/[0.12] bg-[#0F172A] gcode-terminal p-3 font-mono text-xs leading-relaxed text-emerald-300 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-900">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-100">
                     Lệnh gọi Dao & Tool Notes (Mỗi Layer)
                   </label>
                   <textarea
@@ -465,12 +465,12 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                       })
                     }
                     spellCheck={false}
-                    className="w-full rounded-lg border border-slate-300 bg-[#0F172A] p-3 font-mono text-xs leading-relaxed text-amber-300 focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded-lg border border-white/[0.12] bg-[#0F172A] gcode-terminal p-3 font-mono text-xs leading-relaxed text-amber-300 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-900">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-100">
                     Footer (Cuối chương trình)
                   </label>
                   <textarea
@@ -483,7 +483,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                       })
                     }
                     spellCheck={false}
-                    className="w-full rounded-lg border border-slate-300 bg-[#0F172A] p-3 font-mono text-xs leading-relaxed text-sky-300 focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded-lg border border-white/[0.12] bg-[#0F172A] gcode-terminal p-3 font-mono text-xs leading-relaxed text-sky-300 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -496,9 +496,9 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
           {tab === 'tools' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-slate-400">
                   Khai báo đầy đủ thông số từng mũi khoan / dao phay và{' '}
-                  <strong className="text-slate-900">Tool Notes</strong>. Ghi
+                  <strong className="text-slate-100">Tool Notes</strong>. Ghi
                   chú dao sẽ được chèn trực tiếp vào bảng đầu file và ngay trước
                   mỗi lệnh thay dao trong mã G-code.
                 </p>
@@ -516,15 +516,15 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                 {tools.map((t) => (
                   <div
                     key={t.id}
-                    className="rounded-lg border border-slate-200 bg-white p-3 hover:border-slate-300"
+                    className="rounded-lg border border-white/[0.08] bg-[#141822] p-3 hover:border-white/[0.18]"
                   >
                     <div className="grid grid-cols-12 gap-2.5 items-end">
                       <div className="col-span-2 sm:col-span-1">
-                        <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                        <label className="mb-1 block text-[10px] font-medium text-slate-400">
                           Mã T#
                         </label>
                         <div className="relative flex items-center">
-                          <span className="pointer-events-none absolute left-2 font-mono text-xs font-bold text-blue-700">
+                          <span className="pointer-events-none absolute left-2 font-mono text-xs font-bold text-blue-400">
                             T
                           </span>
                           <NumericInput
@@ -535,13 +535,13 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                             onChange={(v) =>
                               updateTool(t.id, {toolNumber: Math.round(v)})
                             }
-                            className="h-8 w-full rounded border border-slate-200 bg-slate-50 pl-5 pr-1 font-mono text-xs font-bold text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                            className="h-8 w-full rounded border border-white/[0.08] bg-[#10141E] pl-5 pr-1 font-mono text-xs font-bold text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
                           />
                         </div>
                       </div>
 
                       <div className="col-span-10 sm:col-span-4">
-                        <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                        <label className="mb-1 block text-[10px] font-medium text-slate-400">
                           Tên dao cắt / Mũi khoan
                         </label>
                         <input
@@ -550,12 +550,12 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           onChange={(e) =>
                             updateTool(t.id, {name: e.target.value})
                           }
-                          className="h-8 w-full rounded border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-900"
+                          className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2.5 text-xs font-medium text-slate-100"
                         />
                       </div>
 
                       <div className="col-span-4 sm:col-span-2">
-                        <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                        <label className="mb-1 block text-[10px] font-medium text-slate-400">
                           Loại dao
                         </label>
                         <select
@@ -565,7 +565,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                               type: e.target.value as CncToolType,
                             })
                           }
-                          className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs text-slate-800"
+                          className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 text-xs text-slate-200"
                         >
                           {(Object.keys(TOOL_TYPE_LABELS) as CncToolType[]).map(
                             (k) => (
@@ -578,7 +578,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                       </div>
 
                       <div className="col-span-2 sm:col-span-1">
-                        <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                        <label className="mb-1 block text-[10px] font-medium text-slate-400">
                           Ø (mm)
                         </label>
                         <NumericInput
@@ -588,12 +588,12 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           step={0.5}
                           decimals={1}
                           onChange={(v) => updateTool(t.id, {diameter: v})}
-                          className="h-8 w-full rounded border border-slate-200 bg-white px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                          className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
                         />
                       </div>
 
                       <div className="col-span-3 sm:col-span-1">
-                        <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                        <label className="mb-1 block text-[10px] font-medium text-slate-400">
                           RPM
                         </label>
                         <NumericInput
@@ -602,12 +602,12 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           max={24000}
                           step={500}
                           onChange={(v) => updateTool(t.id, {spindleRpm: v})}
-                          className="h-8 w-full rounded border border-slate-200 bg-white px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                          className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
                         />
                       </div>
 
                       <div className="col-span-3 sm:col-span-1">
-                        <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                        <label className="mb-1 block text-[10px] font-medium text-slate-400">
                           Feed
                         </label>
                         <NumericInput
@@ -616,12 +616,12 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           max={15000}
                           step={100}
                           onChange={(v) => updateTool(t.id, {feedRate: v})}
-                          className="h-8 w-full rounded border border-slate-200 bg-white px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                          className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
                         />
                       </div>
 
                       <div className="col-span-3 sm:col-span-1">
-                        <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                        <label className="mb-1 block text-[10px] font-medium text-slate-400">
                           Plunge
                         </label>
                         <NumericInput
@@ -630,7 +630,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           max={6000}
                           step={100}
                           onChange={(v) => updateTool(t.id, {plungeRate: v})}
-                          className="h-8 w-full rounded border border-slate-200 bg-white px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                          className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
                         />
                       </div>
 
@@ -640,7 +640,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           disabled={tools.length <= 1}
                           onClick={() => deleteTool(t.id)}
                           title="Xóa dao"
-                          className="flex h-8 w-8 items-center justify-center rounded border border-slate-200 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                          className="flex h-8 w-8 items-center justify-center rounded border border-white/[0.08] text-slate-400 hover:border-red-500/40 hover:bg-red-500/15 hover:text-red-400 disabled:opacity-30"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -649,7 +649,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
 
                     {/* Tool Notes Row */}
                     <div className="mt-2 flex items-center gap-2">
-                      <span className="shrink-0 text-[11px] font-semibold text-slate-500">
+                      <span className="shrink-0 text-[11px] font-semibold text-slate-400">
                         Tool Notes:
                       </span>
                       <input
@@ -659,7 +659,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           updateTool(t.id, {toolNotes: e.target.value})
                         }
                         placeholder="Nhập ghi chú dao cắt (vật liệu phù hợp, giới hạn tốc độ, tuổi thọ dao...)"
-                        className="h-7 flex-1 rounded border border-slate-200 bg-slate-50/70 px-2.5 text-[11px] text-slate-700 focus:border-blue-500 focus:bg-white focus:outline-none"
+                        className="h-7 flex-1 rounded border border-white/[0.08] bg-[#10141E] px-2.5 text-[11px] text-slate-500 focus:border-blue-500 focus:bg-[#0F131C] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -674,20 +674,20 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
           {tab === 'layers' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-slate-400">
                   Mỗi nguyên công CNC được quy định thành 1{' '}
-                  <strong className="text-slate-900">Layer cắt cụ thể</strong>.
-                  Dùng nút <strong className="text-slate-900">↑ / ↓</strong> để
+                  <strong className="text-slate-100">Layer cắt cụ thể</strong>.
+                  Dùng nút <strong className="text-slate-100">↑ / ↓</strong> để
                   chỉnh thứ tự chạy máy (mặc định khoan → phay rãnh → cắt phá
                   Onion Skin → cắt đứt chu vi), gán dao tương ứng và tắt/bật
                   từng layer khi xuất G-code & DXF.
                 </p>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <div className="overflow-x-auto rounded-lg border border-white/[0.08]">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-slate-50 text-[11px] text-slate-600">
-                    <tr className="border-b border-slate-200">
+                  <thead className="bg-[#10141E] text-[11px] text-slate-400">
+                    <tr className="border-b border-white/[0.08]">
                       <th className="px-2.5 py-2 text-center font-medium">
                         Thứ tự chạy
                       </th>
@@ -706,7 +706,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-white/[0.06]">
                     {sortedLayers.map((layer, idx) => {
                       const isDrill = layer.id.startsWith('drill_');
                       return (
@@ -714,14 +714,14 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           key={layer.id}
                           className={
                             layer.enabled
-                              ? 'bg-white hover:bg-slate-50/70'
-                              : 'bg-slate-50/60 opacity-55'
+                              ? 'bg-[#141822] hover:bg-[#141822]/[0.04]'
+                              : 'bg-[#10141E] opacity-55'
                           }
                         >
                           {/* Execution Order + Up/Down */}
                           <td className="px-2.5 py-2">
                             <div className="flex items-center justify-center gap-1">
-                              <span className="flex h-6 w-6 items-center justify-center rounded bg-slate-900 font-mono text-[11px] font-bold text-white tabular-nums">
+                              <span className="flex h-6 w-6 items-center justify-center rounded bg-blue-600 font-mono text-[11px] font-bold text-white tabular-nums">
                                 {idx + 1}
                               </span>
                               <div className="flex flex-col">
@@ -729,7 +729,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                                   type="button"
                                   disabled={idx === 0}
                                   onClick={() => moveLayerOrder(idx, -1)}
-                                  className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900 disabled:opacity-25"
+                                  className="rounded p-0.5 text-slate-400 hover:bg-[#141822]/[0.1] hover:text-slate-100 disabled:opacity-25"
                                   title="Chạy trước"
                                 >
                                   <ArrowUp className="h-3 w-3" />
@@ -738,7 +738,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                                   type="button"
                                   disabled={idx === sortedLayers.length - 1}
                                   onClick={() => moveLayerOrder(idx, 1)}
-                                  className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900 disabled:opacity-25"
+                                  className="rounded p-0.5 text-slate-400 hover:bg-[#141822]/[0.1] hover:text-slate-100 disabled:opacity-25"
                                   title="Chạy sau"
                                 >
                                   <ArrowDown className="h-3 w-3" />
@@ -757,7 +757,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                                   enabled: e.target.checked,
                                 })
                               }
-                              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                              className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
                             />
                           </td>
 
@@ -778,10 +778,10 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                                       .replace(/\s+/g, '_'),
                                   })
                                 }
-                                className="h-7 w-40 rounded border border-slate-200 bg-white px-2 font-mono text-[11px] font-bold text-slate-900"
+                                className="h-7 w-40 rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-[11px] font-bold text-slate-100"
                               />
                             </div>
-                            <div className="mt-0.5 text-[11px] font-medium text-slate-700">
+                            <div className="mt-0.5 text-[11px] font-medium text-slate-500">
                               {layer.label}
                             </div>
                           </td>
@@ -793,7 +793,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                               onChange={(e) =>
                                 updateLayer(layer.id, {toolId: e.target.value})
                               }
-                              className="h-8 w-52 rounded border border-slate-200 bg-white px-2 text-[11px] text-slate-900"
+                              className="h-8 w-52 rounded border border-white/[0.08] bg-[#141822] px-2 text-[11px] text-slate-100"
                             >
                               {tools.map((t) => (
                                 <option key={t.id} value={t.id}>
@@ -812,7 +812,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                                   strategy: e.target.value as CncLayerStrategy,
                                 })
                               }
-                              className="h-8 w-44 rounded border border-slate-200 bg-white px-2 text-[11px] text-slate-900"
+                              className="h-8 w-44 rounded border border-white/[0.08] bg-[#141822] px-2 text-[11px] text-slate-100"
                             >
                               {isDrill ? (
                                 <>
@@ -843,7 +843,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                           <td className="px-2 py-2 text-right">
                             {isDrill ? (
                               <div className="flex items-center justify-end gap-1">
-                                <span className="text-[10px] text-slate-500">
+                                <span className="text-[10px] text-slate-400">
                                   Peck
                                 </span>
                                 <NumericInput
@@ -856,7 +856,7 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                                   onChange={(v) =>
                                     updateLayer(layer.id, {peckDepthMm: v})
                                   }
-                                  className="h-7 w-14 rounded border border-slate-200 bg-white px-1.5 text-right font-mono text-[11px] tabular-nums disabled:opacity-40 focus:border-blue-600 focus:outline-none"
+                                  className="h-7 w-14 rounded border border-white/[0.08] bg-[#141822] px-1.5 text-right font-mono text-[11px] tabular-nums disabled:opacity-40 focus:border-blue-600 focus:outline-none"
                                 />
                                 <span className="text-[10px] text-slate-400">
                                   mm
@@ -874,9 +874,9 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
                                       zPasses: Math.round(v),
                                     })
                                   }
-                                  className="h-7 w-12 rounded border border-slate-200 bg-white px-1.5 text-right font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
+                                  className="h-7 w-12 rounded border border-white/[0.08] bg-[#141822] px-1.5 text-right font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
                                 />
-                                <span className="text-[10px] text-slate-500">
+                                <span className="text-[10px] text-slate-400">
                                   lớp Z
                                 </span>
                               </div>
@@ -893,15 +893,15 @@ export const CamConfigModal: React.FC<CamConfigModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3">
-          <span className="text-[11px] text-slate-500">
+        <div className="flex shrink-0 items-center justify-between border-t border-white/[0.08] bg-[#10141E] px-5 py-3">
+          <span className="text-[11px] text-slate-400">
             Cấu hình Post máy, Dao cắt (Tool Notes) và Thứ tự Layer được áp dụng
             ngay vào khung xem trước mã G-code & file xuất {post.fileExtension}.
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            className="rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
           >
             Áp dụng & Đóng
           </button>

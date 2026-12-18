@@ -9,6 +9,7 @@ import {
   EyeOff,
   Layers,
   Pencil,
+  Play,
   Plus,
   Printer,
   Trash2,
@@ -61,6 +62,18 @@ interface JoineryTabProps {
   onChangeVisibility: (next: JoineryVisibility) => void;
   selectedPanelId: string | null;
   onSelectPanel: (panelId: string | null, moduleId?: string) => void;
+  attachedJoineryByModule: Record<
+    string,
+    {
+      ops: MachiningOp[];
+      connectorLabel: string;
+      stale: boolean;
+    }
+  >;
+  joineryTargetModuleIds: string[];
+  onChangeJoineryTargetModuleIds: (ids: string[]) => void;
+  onRunJoineryForModules: (moduleIds: string[]) => void;
+  onClearJoineryForModules: (moduleIds: string[]) => void;
 }
 
 const CONNECTOR_COLOR_SWATCHES = [
@@ -139,16 +152,16 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
   }
 
   return (
-    <div className="rounded-md border border-slate-200 bg-slate-50 p-2">
-      <div className="mb-1 flex items-center justify-between text-[10px] text-slate-500">
-        <span className="font-semibold text-slate-700">
+    <div className="rounded-md border border-white/[0.08] bg-[#10141E] p-2">
+      <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
+        <span className="font-semibold text-slate-500">
           Sơ đồ mặt cắt liên kết (tỉ lệ trực quan)
         </span>
         <span className="font-mono">{def.code}</span>
       </div>
       <svg
         viewBox="0 0 280 96"
-        className="h-24 w-full rounded border border-slate-200 bg-white"
+        className="h-24 w-full rounded border border-white/[0.08] bg-[#141822]"
       >
         {/* Side / vertical receiving panel */}
         <rect
@@ -156,7 +169,7 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
           y={8}
           width={sidePanelW}
           height={80}
-          fill="#E2E8F0"
+          fill="#1E2638"
           stroke="#64748B"
           strokeWidth={1.2}
         />
@@ -165,7 +178,7 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
           y={20}
           textAnchor="middle"
           fontSize="8"
-          fill="#475569"
+          fill="#94A3B8"
           fontWeight="600"
         >
           Hồi
@@ -177,8 +190,8 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
           y={horizY}
           width={215}
           height={horizH}
-          fill="#F8FAFC"
-          stroke="#475569"
+          fill="#182030"
+          stroke="#64748B"
           strokeWidth={1.2}
         />
         <text
@@ -186,7 +199,7 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
           y={horizY + 17}
           textAnchor="end"
           fontSize="8"
-          fill="#475569"
+          fill="#94A3B8"
           fontWeight="600"
         >
           Nóc / Đáy / Đợt
@@ -259,7 +272,7 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
               x={sidePanelX + sidePanelW + 24}
               y={horizY - 6}
               fontSize="7.5"
-              fill="#1D4ED8"
+              fill="#60A5FA"
               fontWeight="600"
             >
               {def.dowelSymmetric ? '2×' : '1×'} Chốt Ø{def.dowelDia} (±
@@ -276,7 +289,7 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
               y1={horizY + horizH + 14}
               x2={boreCenters[0]}
               y2={horizY + horizH + 14}
-              stroke="#0F172A"
+              stroke="#CBD5E1"
               strokeWidth={1}
             />
             <line
@@ -284,7 +297,7 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
               y1={horizY + horizH + 10}
               x2={horizStartX}
               y2={horizY + horizH + 18}
-              stroke="#0F172A"
+              stroke="#CBD5E1"
               strokeWidth={1}
             />
             <line
@@ -292,7 +305,7 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
               y1={horizY + horizH + 10}
               x2={boreCenters[0]}
               y2={horizY + horizH + 18}
-              stroke="#0F172A"
+              stroke="#CBD5E1"
               strokeWidth={1}
             />
             <text
@@ -301,7 +314,7 @@ function CustomConnectorDiagram({def}: {def: CustomConnectorDef}) {
               textAnchor="middle"
               fontSize="8"
               fontFamily="monospace"
-              fill="#0F172A"
+              fill="#E2E8F0"
               fontWeight="600"
             >
               {def.faceBoreSetback}mm
@@ -337,7 +350,7 @@ function MiniBarcodeSvg({code}: {code: string}) {
       aria-hidden="true"
     >
       {bars.map((b, i) => (
-        <rect key={i} x={b.x} y={0} width={b.w} height={14} fill="#0F172A" />
+        <rect key={i} x={b.x} y={0} width={b.w} height={14} fill="#E2E8F0" />
       ))}
     </svg>
   );
@@ -362,7 +375,40 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
   onChangeVisibility,
   selectedPanelId,
   onSelectPanel,
+  attachedJoineryByModule,
+  joineryTargetModuleIds,
+  onChangeJoineryTargetModuleIds,
+  onRunJoineryForModules,
+  onClearJoineryForModules,
 }) => {
+  const validTargetModuleIds = useMemo(
+    () =>
+      joineryTargetModuleIds.filter((id) => modules.some((m) => m.id === id)),
+    [joineryTargetModuleIds, modules],
+  );
+  const selectedTargetsAttachedCount = useMemo(
+    () =>
+      validTargetModuleIds.filter(
+        (id) => Boolean(attachedJoineryByModule[id]?.ops.length),
+      ).length,
+    [validTargetModuleIds, attachedJoineryByModule],
+  );
+  const panelCountByModule = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of panels) {
+      map.set(p.moduleId, (map.get(p.moduleId) ?? 0) + 1);
+    }
+    return map;
+  }, [panels]);
+  const toggleTargetModule = (id: string) => {
+    if (validTargetModuleIds.includes(id)) {
+      onChangeJoineryTargetModuleIds(
+        validTargetModuleIds.filter((x) => x !== id),
+      );
+    } else {
+      onChangeJoineryTargetModuleIds([...validTargetModuleIds, id]);
+    }
+  };
   const [subTab, setSubTab] = useState<JoinerySubTab>('connectors');
   const [labelPrefix, setLabelPrefix] = useState('WC-');
   const [labelSize, setLabelSize] = useState<'70x40' | '60x40' | '50x30'>('70x40');
@@ -649,8 +695,8 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
   return (
     <div className="flex flex-col">
       {/* Compact Internal Segmented Switcher */}
-      <div className="sticky top-0 z-10 border-b border-slate-200 bg-white px-3 py-2.5">
-        <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1">
+      <div className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#141822] px-3 py-2.5">
+        <div className="grid grid-cols-3 gap-1 rounded-md bg-[#0F131C] p-1">
           {(
             [
               {id: 'connectors', label: 'Liên kết & Lỗi'},
@@ -664,8 +710,8 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
               onClick={() => setSubTab(t.id)}
               className={`rounded px-1.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
                 subTab === t.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#1E2536] text-slate-100 shadow-xs ring-1 ring-white/[0.08]'
+                  : 'text-slate-400 hover:text-slate-100'
               }`}
             >
               {t.label}
@@ -678,20 +724,146 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
       {/* SUB-TAB 1: CẤU HÌNH LIÊN KẾT ABF / ONECLICK & LIÊN KẾT TÙY CHỌN     */}
       {/* =================================================================== */}
       {subTab === 'connectors' && (
-        <div className="divide-y divide-slate-200">
+        <div className="divide-y divide-white/[0.08]">
+          {/* 0. MANUAL PER-MODULE JOINERY EXECUTION */}
+          <section className="space-y-2.5 bg-[#10141E] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold text-slate-100">
+                  Chọn hệ tủ gắn liên kết ({validTargetModuleIds.length}/
+                  {modules.length})
+                </h2>
+                <p className="text-[10px] text-slate-400">
+                  Không tự chạy — chọn từng hệ tủ rồi nhấn gắn liên kết bên dưới
+                </p>
+              </div>
+              {modules.length > 0 && (
+                <div className="flex items-center gap-1.5 shrink-0 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeJoineryTargetModuleIds(modules.map((m) => m.id))
+                    }
+                    className="font-medium text-blue-400 hover:underline"
+                  >
+                    Tất cả
+                  </button>
+                  <span className="text-slate-600">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onChangeJoineryTargetModuleIds([])}
+                    className="font-medium text-slate-400 hover:text-slate-200"
+                  >
+                    Bỏ chọn
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {modules.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-white/[0.12] bg-[#141822] p-3 text-center text-[11px] text-slate-400">
+                Chưa có hệ tủ nào trong bản vẽ 3D.
+              </div>
+            ) : (
+              <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                {modules.map((mod) => {
+                  const checked = validTargetModuleIds.includes(mod.id);
+                  const attached = attachedJoineryByModule[mod.id];
+                  const pCount = panelCountByModule.get(mod.id) ?? 0;
+                  return (
+                    <label
+                      key={mod.id}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                        checked
+                          ? 'border-blue-500/45 bg-blue-500/12'
+                          : 'border-white/[0.08] bg-[#141822] hover:border-white/[0.16]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleTargetModule(mod.id)}
+                          className="h-3.5 w-3.5 shrink-0 rounded border-white/[0.2] text-blue-600"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-blue-400">
+                              {mod.code}
+                            </span>
+                            <span className="truncate text-[11px] font-medium text-slate-200">
+                              {mod.label}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 tabular-nums">
+                            {pCount} tấm
+                            {attached && attached.ops.length > 0
+                              ? ` · ${attached.connectorLabel}`
+                              : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right font-mono text-[10px] tabular-nums">
+                        {attached && attached.ops.length > 0 ? (
+                          attached.stale ? (
+                            <span className="font-semibold text-amber-300">
+                              Cần gắn lại
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-emerald-400">
+                              ✓ {attached.ops.length} lỗ
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-slate-500">Chưa gắn</span>
+                        )}
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                disabled={validTargetModuleIds.length === 0}
+                onClick={() => onRunJoineryForModules(validTargetModuleIds)}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>
+                  Gắn liên kết ({validTargetModuleIds.length} hệ tủ)
+                </span>
+              </button>
+              {selectedTargetsAttachedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onClearJoineryForModules(validTargetModuleIds)}
+                  title="Gỡ liên kết CNC đã gắn của các hệ tủ đang chọn"
+                  className="flex items-center gap-1 rounded-lg border border-red-500/35 bg-red-500/12 px-2.5 py-2 text-[11px] font-semibold text-red-300 hover:bg-red-500/20 whitespace-nowrap"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Gỡ</span>
+                </button>
+              )}
+            </div>
+          </section>
+
           {/* ABF / OneClick Connector Selector */}
           <section className="space-y-3 p-4">
             <div className="flex items-baseline justify-between">
-              <h2 className="text-xs font-semibold text-slate-900">
-                Hệ liên kết chuẩn ABF / OneClick
+              <h2 className="text-xs font-semibold text-slate-100">
+                Cấu hình liên kết áp dụng
               </h2>
-              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                {ops.length} điểm CNC
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                {ops.length} điểm CNC đã gắn
               </span>
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+              <label className="mb-1 block text-[11px] font-medium text-slate-400">
                 Liên kết khung thùng (Nóc, Đáy, Giằng, Vách)
               </label>
               <select
@@ -702,7 +874,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     carcassConnector: e.target.value as JoineryConnectorType,
                   })
                 }
-                className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
               >
                 <optgroup label="Liên kết tiêu chuẩn (ABF / OneClick)">
                   {Object.values(JOINERY_CONNECTORS).map((c) => (
@@ -721,13 +893,13 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                   </optgroup>
                 )}
               </select>
-              <p className="mt-1 text-[11px] text-slate-500">
+              <p className="mt-1 text-[11px] text-slate-400">
                 {activeCarcassSpec}
               </p>
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+              <label className="mb-1 block text-[11px] font-medium text-slate-400">
                 Liên kết đợt ngang
               </label>
               <select
@@ -738,7 +910,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     shelfConnector: e.target.value as JoineryRules['shelfConnector'],
                   })
                 }
-                className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
               >
                 <option value="shelf_pin">
                   Chốt đỡ đợt di động Ø5 (Hệ 32mm · Chỉnh độ cao)
@@ -764,7 +936,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
                   Lùi mép đầu (mm)
                 </label>
                 <NumericInput
@@ -778,11 +950,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                       edgeSetback: v,
                     })
                   }
-                  className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                  className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
                   Bước chia tối đa (mm)
                 </label>
                 <NumericInput
@@ -796,13 +968,13 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                       maxSpacing: v,
                     })
                   }
-                  className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                  className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
                 />
               </div>
             </div>
 
             <label className="flex cursor-pointer items-center justify-between pt-0.5">
-              <span className="text-xs text-slate-700">
+              <span className="text-xs text-slate-500">
                 Đảo mặt khoan ốc cam (giấu ốc bên dưới/trên)
               </span>
               <input
@@ -814,7 +986,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     flipCamFace: e.target.checked,
                   })
                 }
-                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
               />
             </label>
           </section>
@@ -822,11 +994,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
           {/* =============================================================== */}
           {/* MỤC TẠO LIÊN KẾT TÙY CHỌN (CUSTOM CONNECTOR BUILDER)            */}
           {/* =============================================================== */}
-          <section className="space-y-3 bg-slate-50/50 p-4">
+          <section className="space-y-3 bg-[#10141E] p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <Wrench className="h-3.5 w-3.5 text-blue-600" />
-                <h2 className="text-xs font-semibold text-slate-900">
+                <Wrench className="h-3.5 w-3.5 text-blue-400" />
+                <h2 className="text-xs font-semibold text-slate-100">
                   Tạo liên kết tùy chọn ({customConnectors.length})
                 </h2>
               </div>
@@ -846,7 +1018,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
             {!editingConnector && (
               <div className="space-y-2">
                 {customConnectors.length === 0 ? (
-                  <div className="rounded-md border border-dashed border-slate-300 bg-white p-3 text-center text-[11px] text-slate-500">
+                  <div className="rounded-md border border-dashed border-white/[0.12] bg-[#141822] p-3 text-center text-[11px] text-slate-400">
                     Chưa có liên kết tự định nghĩa. Nhấn <strong>Tạo mới</strong>{' '}
                     để tự khai báo đường kính mũi khoan, độ sâu, lùi mép và chốt
                     đi kèm.
@@ -859,10 +1031,10 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     return (
                       <div
                         key={def.id}
-                        className={`rounded-lg border bg-white p-2.5 space-y-2 transition-colors ${
+                        className={`rounded-lg border bg-[#141822] p-2.5 space-y-2 transition-colors ${
                           isCarcassActive || isShelfActive
-                            ? 'border-blue-500 bg-blue-50/20'
-                            : 'border-slate-200'
+                            ? 'border-blue-500 bg-blue-500/10'
+                            : 'border-white/[0.08]'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -873,17 +1045,17 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-[10px] font-bold text-slate-600">
+                                <span className="font-mono text-[10px] font-bold text-slate-400">
                                   {def.code}
                                 </span>
-                                <span className="truncate text-xs font-semibold text-slate-900">
+                                <span className="truncate text-xs font-semibold text-slate-100">
                                   {def.label}
                                 </span>
                               </div>
-                              <div className="mt-0.5 text-[10px] leading-snug text-slate-500">
+                              <div className="mt-0.5 text-[10px] leading-snug text-slate-400">
                                 {describeCustomConnector(def)}
                               </div>
-                              <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-400">
                                 Đơn giá BOM: {formatVnd(def.unitPriceVnd)}/bộ
                               </div>
                             </div>
@@ -894,7 +1066,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               type="button"
                               title="Chỉnh sửa thông số liên kết"
                               onClick={() => handleOpenEditConnector(def)}
-                              className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-blue-700"
+                              className="rounded p-1 text-slate-400 hover:bg-[#141822]/[0.08] hover:text-blue-300"
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
@@ -902,7 +1074,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               type="button"
                               title="Nhân bản liên kết"
                               onClick={() => handleDuplicateConnector(def)}
-                              className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                              className="rounded p-1 text-slate-400 hover:bg-[#141822]/[0.08] hover:text-slate-100"
                             >
                               <Copy className="h-3.5 w-3.5" />
                             </button>
@@ -910,7 +1082,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               type="button"
                               title="Xóa liên kết tùy chọn"
                               onClick={() => handleDeleteConnector(def.id)}
-                              className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              className="rounded p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -918,7 +1090,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                         </div>
 
                         {/* Quick Apply Row */}
-                        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+                        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/[0.06]">
                           <button
                             type="button"
                             onClick={() => {
@@ -931,7 +1103,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                             className={`rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
                               isCarcassActive
                                 ? 'bg-blue-600 text-white'
-                                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                                : 'border border-white/[0.08] bg-[#10141E] text-slate-500 hover:border-blue-500/45 hover:text-blue-300'
                             }`}
                           >
                             {isCarcassActive
@@ -950,7 +1122,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                             className={`rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
                               isShelfActive
                                 ? 'bg-blue-600 text-white'
-                                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                                : 'border border-white/[0.08] bg-[#10141E] text-slate-500 hover:border-blue-500/45 hover:text-blue-300'
                             }`}
                           >
                             {isShelfActive
@@ -967,9 +1139,9 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
 
             {/* Inline Custom Connector Editor Form */}
             {editingConnector && (
-              <div className="space-y-3 rounded-lg border border-blue-300 bg-white p-3 shadow-xs">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <span className="text-xs font-bold text-slate-900">
+              <div className="space-y-3 rounded-lg border border-blue-500/45 bg-[#141822] p-3 shadow-xs">
+                <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
+                  <span className="text-xs font-bold text-slate-100">
                     {isNewConnector
                       ? 'Tạo mới liên kết CNC'
                       : `Chỉnh sửa: ${editingConnector.code}`}
@@ -977,7 +1149,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                   <button
                     type="button"
                     onClick={() => setEditingConnector(null)}
-                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="rounded p-1 text-slate-400 hover:bg-[#141822]/[0.08] hover:text-slate-200"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -989,7 +1161,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 {/* Identity & Color */}
                 <div className="grid grid-cols-3 gap-2">
                   <div>
-                    <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                    <label className="mb-1 block text-[10px] font-medium text-slate-400">
                       Mã hiệu
                     </label>
                     <input
@@ -1001,11 +1173,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                           code: e.target.value,
                         })
                       }
-                      className="h-7 w-full rounded border border-slate-200 px-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="h-7 w-full rounded border border-white/[0.08] px-2 font-mono text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                     />
                   </div>
                   <div className="col-span-2">
-                    <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                    <label className="mb-1 block text-[10px] font-medium text-slate-400">
                       Tên liên kết
                     </label>
                     <input
@@ -1017,14 +1189,14 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                           label: e.target.value,
                         })
                       }
-                      className="h-7 w-full rounded border border-slate-200 px-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="h-7 w-full rounded border border-white/[0.08] px-2 text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 items-end">
                   <div>
-                    <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                    <label className="mb-1 block text-[10px] font-medium text-slate-400">
                       Màu hiển thị 3D
                     </label>
                     <div className="flex items-center gap-1.5 h-7">
@@ -1040,7 +1212,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                           }
                           className={`h-5 w-5 rounded-full border-2 transition-transform ${
                             editingConnector.colorHex === hex
-                              ? 'scale-110 border-slate-900'
+                              ? 'scale-110 border-white'
                               : 'border-white shadow-xs'
                           }`}
                           style={{backgroundColor: hex}}
@@ -1049,7 +1221,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                    <label className="mb-1 block text-[10px] font-medium text-slate-400">
                       Đơn giá BOM (VNĐ/bộ)
                     </label>
                     <NumericInput
@@ -1063,15 +1235,15 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                           unitPriceVnd: v,
                         })
                       }
-                      className="h-7 w-full rounded border border-slate-200 px-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="h-7 w-full rounded border border-white/[0.08] px-2 font-mono text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 {/* 1. Face Bore (Horizontal Panel) */}
-                <div className="rounded border border-slate-200 bg-slate-50/70 p-2 space-y-2">
+                <div className="rounded border border-white/[0.08] bg-[#10141E] p-2 space-y-2">
                   <label className="flex cursor-pointer items-center justify-between">
-                    <span className="text-[11px] font-semibold text-slate-800">
+                    <span className="text-[11px] font-semibold text-slate-200">
                       1. Lỗ khoan mặt tấm ngang (Nóc / Đáy / Đợt)
                     </span>
                     <input
@@ -1083,14 +1255,14 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                           faceBoreEnabled: e.target.checked,
                         })
                       }
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                      className="h-3.5 w-3.5 rounded border-white/[0.12] text-blue-400"
                     />
                   </label>
 
                   {editingConnector.faceBoreEnabled && (
                     <div className="grid grid-cols-3 gap-1.5">
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Đ.kính Ø (mm)
                         </label>
                         <NumericInput
@@ -1105,11 +1277,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               faceBoreDia: v,
                             })
                           }
-                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Độ sâu Z (mm)
                         </label>
                         <NumericInput
@@ -1124,11 +1296,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               faceBoreDepth: v,
                             })
                           }
-                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Lùi mép (mm)
                         </label>
                         <NumericInput
@@ -1143,11 +1315,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               faceBoreSetback: v,
                             })
                           }
-                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Số lỗ (1–3)
                         </label>
                         <NumericInput
@@ -1161,12 +1333,12 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               faceBoreCount: Math.round(v),
                             })
                           }
-                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                         />
                       </div>
                       {editingConnector.faceBoreCount > 1 && (
                         <div className="col-span-2">
-                          <label className="mb-0.5 block text-[10px] text-slate-500">
+                          <label className="mb-0.5 block text-[10px] text-slate-400">
                             Bước giữa các lỗ (mm)
                           </label>
                           <NumericInput
@@ -1181,7 +1353,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                                 faceBorePitch: v,
                               })
                             }
-                            className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                            className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                           />
                         </div>
                       )}
@@ -1190,9 +1362,9 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 </div>
 
                 {/* 2. Side Bore (Vertical Panel) */}
-                <div className="rounded border border-slate-200 bg-slate-50/70 p-2 space-y-2">
+                <div className="rounded border border-white/[0.08] bg-[#10141E] p-2 space-y-2">
                   <label className="flex cursor-pointer items-center justify-between">
-                    <span className="text-[11px] font-semibold text-slate-800">
+                    <span className="text-[11px] font-semibold text-slate-200">
                       2. Lỗ khoan tấm hồi / vách đứng
                     </span>
                     <input
@@ -1204,14 +1376,14 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                           sideBoreEnabled: e.target.checked,
                         })
                       }
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                      className="h-3.5 w-3.5 rounded border-white/[0.12] text-blue-400"
                     />
                   </label>
 
                   {editingConnector.sideBoreEnabled && (
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Đường kính Ø (mm)
                         </label>
                         <NumericInput
@@ -1226,11 +1398,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               sideBoreDia: v,
                             })
                           }
-                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Độ sâu Z (mm)
                         </label>
                         <NumericInput
@@ -1245,7 +1417,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               sideBoreDepth: v,
                             })
                           }
-                          className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                          className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                         />
                       </div>
                     </div>
@@ -1253,9 +1425,9 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 </div>
 
                 {/* 3. Companion Wooden Dowels */}
-                <div className="rounded border border-slate-200 bg-slate-50/70 p-2 space-y-2">
+                <div className="rounded border border-white/[0.08] bg-[#10141E] p-2 space-y-2">
                   <label className="flex cursor-pointer items-center justify-between">
-                    <span className="text-[11px] font-semibold text-slate-800">
+                    <span className="text-[11px] font-semibold text-slate-200">
                       3. Chốt gỗ định vị đi kèm
                     </span>
                     <input
@@ -1267,7 +1439,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                           dowelEnabled: e.target.checked,
                         })
                       }
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                      className="h-3.5 w-3.5 rounded border-white/[0.12] text-blue-400"
                     />
                   </label>
 
@@ -1275,7 +1447,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     <div className="space-y-2">
                       <div className="grid grid-cols-3 gap-1.5">
                         <div>
-                          <label className="mb-0.5 block text-[10px] text-slate-500">
+                          <label className="mb-0.5 block text-[10px] text-slate-400">
                             Ø chốt (mm)
                           </label>
                           <NumericInput
@@ -1289,11 +1461,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                                 dowelDia: v,
                               })
                             }
-                            className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                            className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                           />
                         </div>
                         <div>
-                          <label className="mb-0.5 block text-[10px] text-slate-500">
+                          <label className="mb-0.5 block text-[10px] text-slate-400">
                             Sâu Z (mm)
                           </label>
                           <NumericInput
@@ -1308,11 +1480,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                                 dowelDepth: v,
                               })
                             }
-                            className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                            className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                           />
                         </div>
                         <div>
-                          <label className="mb-0.5 block text-[10px] text-slate-500">
+                          <label className="mb-0.5 block text-[10px] text-slate-400">
                             Cách tâm (mm)
                           </label>
                           <NumericInput
@@ -1326,11 +1498,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                                 dowelOffset: v,
                               })
                             }
-                            className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                            className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                           />
                         </div>
                       </div>
-                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-700">
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-500">
                         <input
                           type="checkbox"
                           checked={editingConnector.dowelSymmetric}
@@ -1340,7 +1512,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                               dowelSymmetric: e.target.checked,
                             })
                           }
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                          className="h-3.5 w-3.5 rounded border-white/[0.12] text-blue-400"
                         />
                         <span>Khoan 2 chốt đối xứng 2 bên (±{editingConnector.dowelOffset}mm)</span>
                       </label>
@@ -1353,7 +1525,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSaveConnector(false)}
-                    className="flex items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                    className="flex items-center justify-center gap-1 rounded-md border border-white/[0.12] bg-[#141822] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-[#141822]/[0.06]"
                   >
                     <Check className="h-3.5 w-3.5" />
                     <span>Lưu mẫu</span>
@@ -1380,7 +1552,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
                   showJoinery3D
                     ? 'border-blue-600 bg-blue-600 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    : 'border-white/[0.08] bg-[#141822] text-slate-500 hover:bg-[#141822]/[0.06]'
                 }`}
               >
                 {showJoinery3D ? (
@@ -1395,8 +1567,8 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 onClick={() => onToggleXray(!xrayMode)}
                 className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
                   xrayMode
-                    ? 'border-slate-900 bg-slate-900 text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    ? 'border-white bg-blue-600 text-white'
+                    : 'border-white/[0.08] bg-[#141822] text-slate-500 hover:bg-[#141822]/[0.06]'
                 }`}
               >
                 <Layers className="h-3.5 w-3.5" />
@@ -1408,16 +1580,16 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
               {layerRows.map((row) => (
                 <label
                   key={row.key}
-                  className="flex cursor-pointer items-center justify-between rounded border border-slate-200/80 bg-white px-2.5 py-1.5 hover:bg-slate-50"
+                  className="flex cursor-pointer items-center justify-between rounded border border-white/[0.08] bg-[#141822] px-2.5 py-1.5 hover:bg-[#141822]/[0.06]"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`h-2.5 w-2.5 shrink-0 rounded-xs ${row.swatch}`} />
-                    <span className="truncate text-xs text-slate-800">
+                    <span className="truncate text-xs text-slate-200">
                       {row.label}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-xs font-medium text-slate-600 tabular-nums">
+                    <span className="font-mono text-xs font-medium text-slate-400 tabular-nums">
                       {row.count}
                     </span>
                     <input
@@ -1430,7 +1602,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                           [row.key]: !visibility[row.key],
                         })
                       }
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 disabled:opacity-40"
+                      className="h-3.5 w-3.5 rounded border-white/[0.12] text-blue-400 disabled:opacity-40"
                     />
                   </div>
                 </label>
@@ -1441,19 +1613,19 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
           {/* Automated CNC & Room Audit */}
           <section className="space-y-2.5 p-4">
             <div className="flex items-baseline justify-between">
-              <h2 className="text-xs font-semibold text-slate-900">
+              <h2 className="text-xs font-semibold text-slate-100">
                 Kiểm tra lỗi toàn hệ
               </h2>
               <div className="text-[11px] tabular-nums">
                 {isComputing ? (
-                  <span className="text-slate-500">Đang kiểm tra...</span>
+                  <span className="text-slate-400">Đang kiểm tra...</span>
                 ) : (
                   <>
-                    <span className={errorCount > 0 ? 'font-semibold text-red-600' : 'text-slate-600'}>
+                    <span className={errorCount > 0 ? 'font-semibold text-red-400' : 'text-slate-400'}>
                       {errorCount} lỗi
                     </span>
-                    <span className="mx-1.5 text-slate-300">·</span>
-                    <span className={warnCount > 0 ? 'font-semibold text-amber-600' : 'text-slate-600'}>
+                    <span className="mx-1.5 text-slate-500">·</span>
+                    <span className={warnCount > 0 ? 'font-semibold text-amber-400' : 'text-slate-400'}>
                       {warnCount} cảnh báo
                     </span>
                   </>
@@ -1462,9 +1634,9 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
             </div>
 
             {auditIssues.length === 0 ? (
-              <div className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 p-2.5">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                <div className="text-[11px] leading-relaxed text-emerald-900">
+              <div className="flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/12 p-2.5">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <div className="text-[11px] leading-relaxed text-emerald-200">
                   Đạt chuẩn sản xuất CNC & lắp đặt — không vượt khổ ván, không
                   va chạm lỗ khoan hay chồng lấn module.
                 </div>
@@ -1485,26 +1657,26 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                       }}
                       className={`w-full rounded-md border p-2 text-left transition-colors ${
                         isErr
-                          ? 'border-red-200 bg-red-50/50 hover:bg-red-50'
-                          : 'border-amber-200 bg-amber-50/50 hover:bg-amber-50'
+                          ? 'border-red-500/30 bg-red-500/12/50 hover:bg-red-500/15'
+                          : 'border-amber-500/30 bg-amber-500/15/50 hover:bg-amber-500/15'
                       }`}
                     >
                       <div className="flex items-start gap-2">
                         {isErr ? (
-                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
                         ) : (
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-900">
+                            <span className="text-xs font-semibold text-slate-100">
                               {issue.title}
                             </span>
-                            <span className="font-mono text-[10px] text-slate-500">
+                            <span className="font-mono text-[10px] text-slate-400">
                               {issue.code}
                             </span>
                           </div>
-                          <p className="mt-0.5 text-[11px] text-slate-600">
+                          <p className="mt-0.5 text-[11px] text-slate-400">
                             {issue.detail}
                           </p>
                         </div>
@@ -1521,10 +1693,10 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
             <section className="space-y-2.5 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold text-slate-900">
+                  <div className="truncate text-xs font-semibold text-slate-100">
                     Tọa độ CNC: {selectedPanel.code} ({selectedPanel.name})
                   </div>
-                  <div className="font-mono text-[10px] text-slate-500">
+                  <div className="font-mono text-[10px] text-slate-400">
                     Phôi {selectedPanel.cutLength}×{selectedPanel.cutWidth}×
                     {selectedPanel.thickness} mm
                   </div>
@@ -1533,7 +1705,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAddManualHole((v) => !v)}
-                    className="flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-100"
+                    className="flex items-center gap-1 rounded border border-blue-500/30 bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold text-blue-400 hover:bg-blue-100"
                   >
                     <Plus className="h-3 w-3" />
                     <span>Thêm lỗ</span>
@@ -1541,7 +1713,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectPanel(null)}
-                    className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                    className="text-[11px] font-medium text-slate-400 hover:text-slate-200"
                   >
                     Đóng
                   </button>
@@ -1549,8 +1721,8 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
               </div>
 
               {showAddManualHole && (
-                <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50/40 p-2.5">
-                  <div className="text-[11px] font-semibold text-slate-800">
+                <div className="space-y-2 rounded-md border border-blue-500/30 bg-blue-500/15/40 p-2.5">
+                  <div className="text-[11px] font-semibold text-slate-200">
                     Thêm lỗ khoan thủ công lên tấm {selectedPanel.code}
                   </div>
                   <input
@@ -1558,33 +1730,33 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     value={manualLabel}
                     onChange={(e) => setManualLabel(e.target.value)}
                     placeholder="Tên lỗ khoan..."
-                    className="h-7 w-full rounded border border-slate-200 bg-white px-2 text-xs"
+                    className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-2 text-xs"
                   />
                   <div className="grid grid-cols-4 gap-1.5">
                     <div>
-                      <label className="block text-[9px] text-slate-500">X (mm)</label>
+                      <label className="block text-[9px] text-slate-400">X (mm)</label>
                       <NumericInput
                         value={manualX}
                         min={5}
                         max={Math.max(10, selectedPanel.cutLength - 5)}
                         step={5}
                         onChange={setManualX}
-                        className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[9px] text-slate-500">Y (mm)</label>
+                      <label className="block text-[9px] text-slate-400">Y (mm)</label>
                       <NumericInput
                         value={manualY}
                         min={5}
                         max={Math.max(10, selectedPanel.cutWidth - 5)}
                         step={5}
                         onChange={setManualY}
-                        className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[9px] text-slate-500">Ø (mm)</label>
+                      <label className="block text-[9px] text-slate-400">Ø (mm)</label>
                       <NumericInput
                         value={manualDia}
                         min={3}
@@ -1592,11 +1764,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                         step={1}
                         decimals={1}
                         onChange={setManualDia}
-                        className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[9px] text-slate-500">Sâu Z</label>
+                      <label className="block text-[9px] text-slate-400">Sâu Z</label>
                       <NumericInput
                         value={manualDepth}
                         min={2}
@@ -1604,7 +1776,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                         step={1}
                         decimals={1}
                         onChange={setManualDepth}
-                        className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px]"
+                        className="h-7 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px]"
                       />
                     </div>
                   </div>
@@ -1626,15 +1798,15 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                   {selectedPanelManualOps.map((m) => (
                     <div
                       key={m.id}
-                      className="flex items-center justify-between rounded border border-cyan-200 bg-cyan-50/50 px-2 py-1 text-[11px]"
+                      className="flex items-center justify-between rounded border border-cyan-500/30 bg-cyan-500/12/50 px-2 py-1 text-[11px]"
                     >
-                      <span className="truncate font-medium text-slate-800">
+                      <span className="truncate font-medium text-slate-200">
                         {m.label} ({m.x}, {m.y}) · Ø{m.diameter}×{m.depth}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleDeleteManualHole(m.id)}
-                        className="ml-2 text-slate-400 hover:text-red-600"
+                        className="ml-2 text-slate-400 hover:text-red-400"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -1643,10 +1815,10 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 </div>
               )}
 
-              <div className="max-h-44 overflow-y-auto rounded border border-slate-200">
+              <div className="max-h-44 overflow-y-auto rounded border border-white/[0.08]">
                 <table className="w-full border-collapse text-left text-[11px]">
-                  <thead className="sticky top-0 bg-slate-50 text-slate-600">
-                    <tr className="border-b border-slate-200">
+                  <thead className="sticky top-0 bg-[#10141E] text-slate-400">
+                    <tr className="border-b border-white/[0.08]">
                       <th className="px-2 py-1 font-medium">Loại</th>
                       <th className="px-2 py-1 text-right font-medium">X</th>
                       <th className="px-2 py-1 text-right font-medium">Y</th>
@@ -1654,10 +1826,10 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                       <th className="px-2 py-1 text-right font-medium">Z</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                  <tbody className="divide-y divide-white/[0.06] font-mono tabular-nums">
                     {selectedPanelOps.map((op) => (
                       <tr key={op.id}>
-                        <td className="px-2 py-1 font-sans text-slate-700">
+                        <td className="px-2 py-1 font-sans text-slate-500">
                           {op.label}
                         </td>
                         <td className="px-2 py-1 text-right">{op.x.toFixed(1)}</td>
@@ -1678,26 +1850,26 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
       {/* SUB-TAB 2: QUẢN LÝ TEM NHÃN CNC (BARCODE + SƠ ĐỒ DÁN CẠNH)          */}
       {/* =================================================================== */}
       {subTab === 'labels' && (
-        <div className="divide-y divide-slate-200">
+        <div className="divide-y divide-white/[0.08]">
           <section className="space-y-3 p-4">
-            <h2 className="text-xs font-semibold text-slate-900">
+            <h2 className="text-xs font-semibold text-slate-100">
               Cấu hình & In tem nhãn sản xuất
             </h2>
 
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
                   Tiền tố mã
                 </label>
                 <input
                   type="text"
                   value={labelPrefix}
                   onChange={(e) => setLabelPrefix(e.target.value)}
-                  className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900"
+                  className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-xs text-slate-100"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
                   Khổ tem
                 </label>
                 <select
@@ -1705,7 +1877,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                   onChange={(e) =>
                     setLabelSize(e.target.value as '70x40' | '60x40' | '50x30')
                   }
-                  className="h-8 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-xs text-slate-900"
+                  className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-xs text-slate-100"
                 >
                   <option value="70x40">70×40 mm</option>
                   <option value="60x40">60×40 mm</option>
@@ -1713,13 +1885,13 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
                   Lọc Module
                 </label>
                 <select
                   value={labelModuleFilter}
                   onChange={(e) => setLabelModuleFilter(e.target.value)}
-                  className="h-8 w-full rounded border border-slate-200 bg-white px-1.5 text-xs text-slate-900"
+                  className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-1.5 text-xs text-slate-100"
                 >
                   <option value="all">Tất cả ({panels.length})</option>
                   {modules.map((m) => (
@@ -1753,7 +1925,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     'text/csv',
                   )
                 }
-                className="flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="flex items-center justify-center gap-1.5 rounded-md border border-white/[0.08] bg-[#141822] px-3 py-2 text-xs font-medium text-slate-500 hover:bg-[#141822]/[0.06]"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Tải CSV máy in</span>
@@ -1763,7 +1935,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
 
           {/* Live Shop Label Preview Cards */}
           <section className="space-y-2 p-4">
-            <div className="flex items-baseline justify-between text-[11px] text-slate-500">
+            <div className="flex items-baseline justify-between text-[11px] text-slate-400">
               <span>Xem trước {filteredLabelPanels.length} tem dán phôi</span>
               <span className="font-mono">{labelSize} mm</span>
             </div>
@@ -1780,12 +1952,12 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     onClick={() => onSelectPanel(p.id, p.moduleId)}
                     className={`w-full rounded-md border p-2.5 text-left transition-colors ${
                       isSelected
-                        ? 'border-blue-600 bg-blue-50/60'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                        ? 'border-blue-600 bg-blue-500/15/60'
+                        : 'border-white/[0.08] bg-[#141822] hover:bg-[#141822]/[0.06]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
-                      <span className="font-mono text-xs font-bold text-slate-900">
+                    <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
+                      <span className="font-mono text-xs font-bold text-slate-100">
                         {labelPrefix}
                         {p.code}
                       </span>
@@ -1794,17 +1966,17 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
 
                     <div className="mt-1.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-slate-800">
+                        <div className="truncate text-xs font-semibold text-slate-200">
                           {p.name}
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-[11px] text-slate-400">
                           {p.materialLabel} · Sheet #{sheetNo}
                         </div>
                       </div>
 
                       {/* Mini 4-Edge Banding Diagram on Label */}
                       <div
-                        className="flex h-9 w-12 shrink-0 items-center justify-center rounded-xs bg-slate-50 font-mono text-[9px] text-slate-600"
+                        className="flex h-9 w-12 shrink-0 items-center justify-center rounded-xs bg-[#10141E] font-mono text-[9px] text-slate-400"
                         style={{
                           borderTop:
                             eb.top > 0
@@ -1829,11 +2001,11 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                       </div>
                     </div>
 
-                    <div className="mt-1.5 flex items-center justify-between border-t border-slate-100 pt-1 font-mono text-[11px] tabular-nums">
-                      <span className="text-slate-500">
+                    <div className="mt-1.5 flex items-center justify-between border-t border-white/[0.06] pt-1 font-mono text-[11px] tabular-nums">
+                      <span className="text-slate-400">
                         TP: {p.finishedLength}×{p.finishedWidth}
                       </span>
-                      <span className="font-semibold text-blue-700">
+                      <span className="font-semibold text-blue-400">
                         Cắt: {p.cutLength}×{p.cutWidth} mm
                       </span>
                     </div>
@@ -1849,15 +2021,15 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
       {/* SUB-TAB 3: THỐNG KÊ VẬT TƯ & PHỤ KIỆN TỔNG HỢP (BOM)                */}
       {/* =================================================================== */}
       {subTab === 'bom' && (
-        <div className="divide-y divide-slate-200">
+        <div className="divide-y divide-white/[0.08]">
           {/* Headline KPI Strip & Project Estimate */}
           <section className="space-y-3 p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <h2 className="truncate text-xs font-semibold text-slate-900">
+                <h2 className="truncate text-xs font-semibold text-slate-100">
                   Dự toán vật tư ({modules.length} khối)
                 </h2>
-                <p className="truncate text-[11px] text-slate-500">
+                <p className="truncate text-[11px] text-slate-400">
                   {project.orderCode} · {project.projectName}
                 </p>
               </div>
@@ -1865,7 +2037,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                 <button
                   type="button"
                   onClick={onOpenProjectCatalog}
-                  className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                  className="rounded border border-white/[0.08] bg-[#141822] px-2 py-1 text-[11px] font-medium text-blue-400 hover:bg-blue-500/15"
                 >
                   Đơn giá
                 </button>
@@ -1878,7 +2050,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                       'text/csv',
                     )
                   }
-                  className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  className="flex items-center gap-1 rounded border border-white/[0.08] bg-[#141822] px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-[#141822]/[0.06]"
                 >
                   <Download className="h-3 w-3" />
                   <span>CSV</span>
@@ -1886,31 +2058,31 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
               </div>
             </div>
 
-            <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2.5 flex items-baseline justify-between">
-              <span className="text-xs font-medium text-slate-700">
+            <div className="rounded-lg border border-blue-500/30 bg-blue-500/15/60 px-3 py-2.5 flex items-baseline justify-between">
+              <span className="text-xs font-medium text-slate-500">
                 Tổng ước tính vật tư + phụ kiện
               </span>
-              <span className="font-mono text-sm font-bold text-blue-800 tabular-nums">
+              <span className="font-mono text-sm font-bold text-blue-300 tabular-nums">
                 {formatVnd(bom.totalCostVnd)}
               </span>
             </div>
 
-            <div className="grid grid-cols-3 divide-x divide-slate-200 rounded-md border border-slate-200 bg-slate-50/70 py-2 text-center">
+            <div className="grid grid-cols-3 divide-x divide-white/[0.08] rounded-md border border-white/[0.08] bg-[#10141E] py-2 text-center">
               <div className="px-1">
-                <div className="text-[11px] text-slate-500">Ván 1220×2440</div>
-                <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                <div className="text-[11px] text-slate-400">Ván 1220×2440</div>
+                <div className="font-mono text-sm font-semibold text-slate-100 tabular-nums">
                   {bom.totalSheets} tấm
                 </div>
               </div>
               <div className="px-1">
-                <div className="text-[11px] text-slate-500">Diện tích ròng</div>
-                <div className="font-mono text-sm font-semibold text-blue-700 tabular-nums">
+                <div className="text-[11px] text-slate-400">Diện tích ròng</div>
+                <div className="font-mono text-sm font-semibold text-blue-400 tabular-nums">
                   {bom.totalNetAreaM2} m²
                 </div>
               </div>
               <div className="px-1">
-                <div className="text-[11px] text-slate-500">Chỉ dán cạnh</div>
-                <div className="font-mono text-sm font-semibold text-emerald-700 tabular-nums">
+                <div className="text-[11px] text-slate-400">Chỉ dán cạnh</div>
+                <div className="font-mono text-sm font-semibold text-emerald-400 tabular-nums">
                   {bom.totalEdgeMeters} m
                 </div>
               </div>
@@ -1919,13 +2091,13 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
 
           {/* 1. Ván công nghiệp */}
           <section className="space-y-2 p-4">
-            <h3 className="text-xs font-semibold text-slate-900">
+            <h3 className="text-xs font-semibold text-slate-100">
               1. Ván công nghiệp
             </h3>
-            <div className="rounded border border-slate-200">
+            <div className="rounded border border-white/[0.08]">
               <table className="w-full border-collapse text-left text-[11px]">
-                <thead className="bg-slate-50 text-slate-600">
-                  <tr className="border-b border-slate-200">
+                <thead className="bg-[#10141E] text-slate-400">
+                  <tr className="border-b border-white/[0.08]">
                     <th className="px-2.5 py-1.5 font-medium">Vật liệu</th>
                     <th className="px-2 py-1.5 text-right font-medium">SL</th>
                     <th className="px-2.5 py-1.5 text-right font-medium">
@@ -1933,22 +2105,22 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-white/[0.06]">
                   {bom.boards.map((b) => (
                     <tr key={b.materialKey}>
                       <td className="px-2.5 py-1.5">
-                        <div className="font-medium text-slate-800">
+                        <div className="font-medium text-slate-200">
                           {b.materialLabel}
                         </div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-[10px] text-slate-400">
                           {b.panelCount} tấm · {b.netAreaM2}m² · Hao hụt{' '}
                           {b.wastePct}%
                         </div>
                       </td>
-                      <td className="px-2 py-1.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                      <td className="px-2 py-1.5 text-right font-mono font-semibold tabular-nums text-slate-100 whitespace-nowrap">
                         {b.sheetCount} tấm
                       </td>
-                      <td className="px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      <td className="px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-500 whitespace-nowrap">
                         {formatVnd(b.subtotalVnd)}
                       </td>
                     </tr>
@@ -1960,13 +2132,13 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
 
           {/* 2. Chỉ dán cạnh */}
           <section className="space-y-2 p-4">
-            <h3 className="text-xs font-semibold text-slate-900">
+            <h3 className="text-xs font-semibold text-slate-100">
               2. Chỉ nẹp dán cạnh (+10% hao hụt máy)
             </h3>
-            <div className="rounded border border-slate-200">
+            <div className="rounded border border-white/[0.08]">
               <table className="w-full border-collapse text-left text-[11px]">
-                <thead className="bg-slate-50 text-slate-600">
-                  <tr className="border-b border-slate-200">
+                <thead className="bg-[#10141E] text-slate-400">
+                  <tr className="border-b border-white/[0.08]">
                     <th className="px-2.5 py-1.5 font-medium">Loại chỉ</th>
                     <th className="px-2 py-1.5 text-right font-medium">Dự trù</th>
                     <th className="px-2.5 py-1.5 text-right font-medium">
@@ -1974,16 +2146,16 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                <tbody className="divide-y divide-white/[0.06] font-mono tabular-nums">
                   {bom.edgeBands.map((e) => (
                     <tr key={e.thickness}>
-                      <td className="px-2.5 py-1.5 font-sans font-medium text-slate-800">
+                      <td className="px-2.5 py-1.5 font-sans font-medium text-slate-200">
                         Chỉ PVC/Acrylic {e.thickness} mm
                       </td>
-                      <td className="px-2 py-1.5 text-right font-semibold text-emerald-700 whitespace-nowrap">
+                      <td className="px-2 py-1.5 text-right font-semibold text-emerald-400 whitespace-nowrap">
                         {e.orderMeters} m
                       </td>
-                      <td className="px-2.5 py-1.5 text-right text-slate-700 whitespace-nowrap">
+                      <td className="px-2.5 py-1.5 text-right text-slate-500 whitespace-nowrap">
                         {formatVnd(e.subtotalVnd)}
                       </td>
                     </tr>
@@ -1995,13 +2167,13 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
 
           {/* 3. Phụ kiện & Kim khí */}
           <section className="space-y-2 p-4">
-            <h3 className="text-xs font-semibold text-slate-900">
+            <h3 className="text-xs font-semibold text-slate-100">
               3. Phụ kiện liên kết & Kim khí
             </h3>
-            <div className="rounded border border-slate-200">
+            <div className="rounded border border-white/[0.08]">
               <table className="w-full border-collapse text-left text-[11px]">
-                <thead className="bg-slate-50 text-slate-600">
-                  <tr className="border-b border-slate-200">
+                <thead className="bg-[#10141E] text-slate-400">
+                  <tr className="border-b border-white/[0.08]">
                     <th className="px-2.5 py-1.5 font-medium">Tên phụ kiện</th>
                     <th className="px-2 py-1.5 text-right font-medium">SL</th>
                     <th className="px-2.5 py-1.5 text-right font-medium">
@@ -2009,19 +2181,19 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-white/[0.06]">
                   {bom.hardware.map((h) => (
                     <tr key={h.code}>
                       <td className="px-2.5 py-1.5">
-                        <div className="font-medium text-slate-800">{h.name}</div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="font-medium text-slate-200">{h.name}</div>
+                        <div className="text-[10px] text-slate-400">
                           {h.brand} · {h.spec}
                         </div>
                       </td>
-                      <td className="px-2 py-1.5 text-right font-mono font-semibold whitespace-nowrap tabular-nums text-slate-900">
+                      <td className="px-2 py-1.5 text-right font-mono font-semibold whitespace-nowrap tabular-nums text-slate-100">
                         {h.quantity} {h.unit}
                       </td>
-                      <td className="px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      <td className="px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-500 whitespace-nowrap">
                         {formatVnd(h.subtotalVnd)}
                       </td>
                     </tr>

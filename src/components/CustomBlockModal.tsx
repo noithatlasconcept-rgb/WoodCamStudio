@@ -17,34 +17,42 @@ import {
   CarcassJointControls,
   CustomPanelsEditor,
 } from './CabinetJointControls';
+import {CompartmentAttachmentsEditor} from './CompartmentAttachmentsEditor';
 import {NumericInput} from './NumericInput';
 import {
   createDefaultColumn,
   DOOR_STYLE_META,
+  DOOR_SWING_META,
   HANDLE_STYLE_META,
 } from '../config/presets';
 import {generateSystemJoineryOps} from '../engine/joinery';
 import {
   BACK_PRESET_EDGES,
   computeSystemAccessories,
+  DEFAULT_BASE_FRAME,
   generateSystemPanels,
 } from '../engine/parametric';
 import {CabinetScene3D} from '../three/CabinetScene3D';
 import {
   BackEdgeConfig,
   BackMountPreset,
+  BaseFrameConfig,
   BaseSupportStyle,
   CabinetColumnConfig,
   CabinetConfig,
   CabinetModule,
   CameraViewId,
+  CompartmentSpaceAttachment,
   CustomFunctionalPanel,
   CustomShellOptions,
   DoorFaceStyle,
+  DoorOverlayType,
+  DoorStopperConfig,
   DoorSwingType,
   HandleStyle,
   HorizontalJointType,
   JoineryRules,
+  PanelNotchConfig,
   PartVisibility,
   ProjectMaterial,
   RoomConfig,
@@ -59,6 +67,7 @@ interface CustomBlockModalProps {
   projectMaterials: ProjectMaterial[];
   joineryRules: JoineryRules;
   activeModuleCode: string | null;
+  theme?: 'dark' | 'light';
   onInsertCustomModule: (payload: {
     label: string;
     elevationY: number;
@@ -344,6 +353,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   projectMaterials,
   joineryRules,
   activeModuleCode,
+  theme = 'dark',
   onInsertCustomModule,
 }) => {
   const defaultMatId = projectMaterials[0]?.id ?? 'mdf_oak_17';
@@ -377,6 +387,22 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     topHeight: 80,
     frontSetback: 0,
     matchFrontMaterial: true,
+    edgeCoverMode: 'full_overlay',
+  });
+  const [baseFrame, setBaseFrame] = useState<BaseFrameConfig>({
+    ...DEFAULT_BASE_FRAME,
+  });
+  const [doorStopper, setDoorStopper] = useState<DoorStopperConfig>({
+    enabled: false,
+    placement: 'top_bottom',
+    widthMm: 40,
+    setbackMm: 19,
+  });
+  const [panelNotchConfig, setPanelNotchConfig] = useState<PanelNotchConfig>({
+    enabled: true,
+    cornerRelief: 'dogbone',
+    toolDiameterMm: 6,
+    clearanceMm: 0.4,
   });
   const [backMountPreset, setBackMountPreset] =
     useState<BackMountPreset>('rabbet');
@@ -397,10 +423,15 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     plinth: false,
   });
   const [customPanels, setCustomPanels] = useState<CustomFunctionalPanel[]>([]);
+  const [spaceAttachments, setSpaceAttachments] = useState<
+    CompartmentSpaceAttachment[]
+  >([]);
   const [bayCount, setBayCount] = useState(1);
   const [shelfCount, setShelfCount] = useState(0);
   const [drawerCount, setDrawerCount] = useState(0);
   const [doorMode, setDoorMode] = useState<DoorSwingType>('none');
+  const [doorOverlay, setDoorOverlay] =
+    useState<DoorOverlayType>('full_overlay');
   const [doorStyle, setDoorStyle] = useState<DoorFaceStyle>('flat');
   const [handleStyle, setHandleStyle] = useState<HandleStyle>('bar');
   const [hasCountertop, setHasCountertop] = useState(false);
@@ -416,6 +447,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   const [presetTick, setPresetTick] = useState(0);
   const [openDoors, setOpenDoors] = useState(false);
   const [explodeAmount, setExplodeAmount] = useState(0);
+  const [xrayMode, setXrayMode] = useState(false);
   const [showDimensions, setShowDimensions] = useState(true);
   const [showJoinery, setShowJoinery] = useState(false);
   const [selectedPreviewLocalId, setSelectedPreviewLocalId] = useState<
@@ -447,6 +479,20 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       topHeight: 80,
       frontSetback: 0,
       matchFrontMaterial: true,
+      edgeCoverMode: 'full_overlay',
+    });
+    setBaseFrame({...DEFAULT_BASE_FRAME});
+    setDoorStopper({
+      enabled: false,
+      placement: 'top_bottom',
+      widthMm: 40,
+      setbackMm: 19,
+    });
+    setPanelNotchConfig({
+      enabled: true,
+      cornerRelief: 'dogbone',
+      toolDiameterMm: 6,
+      clearanceMm: 0.4,
     });
     setBackMountPreset(tpl.backMountPreset);
     if (tpl.backMountPreset !== 'custom') {
@@ -454,10 +500,12 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     }
     setShell({...tpl.shell});
     setCustomPanels([]);
+    setSpaceAttachments([]);
     setBayCount(tpl.bayCount);
     setShelfCount(tpl.shelfCount);
     setDrawerCount(tpl.drawerCount);
     setDoorMode(tpl.doorMode);
+    setDoorOverlay('full_overlay');
     setDoorStyle(tpl.doorStyle);
     setHandleStyle(tpl.handleStyle);
     setHasCountertop(tpl.hasCountertop);
@@ -497,6 +545,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     setShelfCount(0);
     setDrawerCount(0);
     setDoorMode('none');
+    setSpaceAttachments([]);
     setHasCountertop(false);
     setHasHangingRod(false);
   };
@@ -550,7 +599,10 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       plinthBarCount,
       plinthCrossBraces,
       plinthRecess,
+      baseFrame,
       scribeFillers,
+      doorStopper,
+      panelNotchConfig,
       doorGap: 3,
       backInset,
       grooveDepth,
@@ -560,7 +612,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       shelfSetback: 20,
       shelfCount,
       drawerCount,
-      doorOverlay: 'full_overlay',
+      doorOverlay,
       doorSwing: doorMode,
       slideType: 'undermount',
       material,
@@ -578,12 +630,14 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       columns: cols,
       customShell: {...shell},
       customPanels,
+      spaceAttachments,
     };
   }, [
     bayCount,
     shelfCount,
     drawerCount,
     doorMode,
+    doorOverlay,
     hasHangingRod,
     shell,
     baseStyle,
@@ -601,7 +655,10 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     plinthBarCount,
     plinthCrossBraces,
     plinthRecess,
+    baseFrame,
     scribeFillers,
+    doorStopper,
+    panelNotchConfig,
     backInset,
     grooveDepth,
     rabbetDepth,
@@ -614,6 +671,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     handleStyle,
     hasCountertop,
     customPanels,
+    spaceAttachments,
   ]);
 
   const handlePatchJointConfig = (patch: Partial<CabinetConfig>) => {
@@ -627,8 +685,12 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
     if (patch.plinthCrossBraces !== undefined)
       setPlinthCrossBraces(patch.plinthCrossBraces);
     if (patch.plinthRecess !== undefined) setPlinthRecess(patch.plinthRecess);
+    if (patch.baseFrame !== undefined) setBaseFrame(patch.baseFrame);
     if (patch.scribeFillers !== undefined)
       setScribeFillers(patch.scribeFillers);
+    if (patch.doorStopper !== undefined) setDoorStopper(patch.doorStopper);
+    if (patch.panelNotchConfig !== undefined)
+      setPanelNotchConfig(patch.panelNotchConfig);
     if (patch.backMountPreset !== undefined)
       setBackMountPreset(patch.backMountPreset);
     if (patch.backEdges !== undefined) setBackEdges(patch.backEdges);
@@ -653,6 +715,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       manualEdgeOverrides: {},
       panelMaterialOverrides: {},
       panelContourOverrides: {},
+      panelPositionOverrides: {},
     }),
     [builtConfig],
   );
@@ -672,10 +735,10 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
 
   const previewOps = useMemo(
     () =>
-      isOpen
+      isOpen && showJoinery
         ? generateSystemJoineryOps([previewModule], previewPanels, joineryRules)
         : [],
-    [isOpen, previewModule, previewPanels, joineryRules],
+    [isOpen, showJoinery, previewModule, previewPanels, joineryRules],
   );
 
   const selectedPreviewPanelId = useMemo(() => {
@@ -698,18 +761,18 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#F1F5F9]">
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#0B0D11]">
       {/* Header */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-5">
+      <header className="flex h-13 shrink-0 items-center justify-between gap-4 border-b border-white/[0.09] bg-[#151924] px-5">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-blue-600 text-white">
             <Sparkles className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <h2 className="truncate text-sm font-bold text-slate-900">
+            <h2 className="truncate text-sm font-bold text-slate-100">
               Dựng khối tùy chỉnh tham số 3D (Khung trống → Lắp từng tấm)
             </h2>
-            <p className="truncate text-[11px] text-slate-500">
+            <p className="truncate text-[11px] text-slate-400">
               Hỗ trợ khung trống, nóc/đáy lọt-phủ, hậu chành hèm/phủ trái-phải và chèn từng tấm chức năng chính xác mm
             </p>
           </div>
@@ -719,7 +782,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="rounded-md border border-white/[0.09] bg-[#151924] px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/[0.06]"
           >
             Hủy
           </button>
@@ -739,7 +802,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
             type="button"
             onClick={onClose}
             title="Đóng"
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -749,7 +812,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
       {/* Main Split Workspace: Left Live 3D Preview | Right Parameter Builder */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* LEFT: LIVE 3D PREVIEW */}
-        <div className="relative flex-1 min-w-0 bg-[#ECEFF4]">
+        <div className="relative flex-1 min-w-0 bg-[#0E1117]">
           <CabinetScene3D
             room={PREVIEW_ROOM}
             modules={[previewModule]}
@@ -765,7 +828,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
             moveMode={false}
             openDoors={openDoors}
             explodeAmount={explodeAmount}
-            xrayMode={false}
+            xrayMode={xrayMode}
             showJoinery={showJoinery}
             showEdgeBanding3D={false}
             showDimensions3D={showDimensions}
@@ -773,6 +836,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
             cameraView={cameraView}
             presetTick={presetTick}
             isolatedStudio
+            theme={theme}
             onClickPanel={(pid) => {
               const found = previewPanels.find((p) => p.id === pid);
               if (found) setSelectedPreviewLocalId(found.localId);
@@ -784,23 +848,23 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
 
           {/* Top-left live spec strip */}
           <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
-            <div className="pointer-events-auto flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
-              <Box className="h-3.5 w-3.5 text-blue-600" />
-              <span className="text-xs font-semibold text-slate-900">
+            <div className="pointer-events-auto flex items-center gap-2 rounded-md border border-white/[0.09] bg-[#151924] px-2.5 py-1.5 shadow-sm">
+              <Box className="h-3.5 w-3.5 text-blue-400" />
+              <span className="text-xs font-semibold text-slate-100">
                 {builtConfig.name}
               </span>
-              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                 {builtConfig.width} × {builtConfig.height} × {builtConfig.depth} mm
               </span>
-              <span className="h-3.5 w-px bg-slate-200" />
-              <span className="font-mono text-[11px] font-semibold text-blue-700 tabular-nums">
+              <span className="h-3.5 w-px bg-white/[0.1]" />
+              <span className="font-mono text-[11px] font-semibold text-blue-400 tabular-nums">
                 {previewPanels.length} tấm · {previewOps.length} CNC
               </span>
             </div>
           </div>
 
           {/* Top-right camera views (including Sau để soi hậu chành hèm / phủ trái-phải) */}
-          <div className="absolute top-3 right-3 z-10 flex items-center gap-0.5 rounded-md border border-slate-200 bg-white p-1 shadow-sm">
+          <div className="absolute top-3 right-3 z-10 flex items-center gap-0.5 rounded-md border border-white/[0.09] bg-[#151924] p-1 shadow-sm">
             {(
               [
                 {id: 'iso', label: '3D'},
@@ -821,7 +885,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                 className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                   cameraView === v.id
                     ? 'bg-blue-600 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
+                    : 'text-slate-400 hover:bg-white/[0.08]'
                 }`}
               >
                 {v.label}
@@ -831,11 +895,11 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
 
           {/* Empty Frame Helper Banner (non-blocking at bottom-left) */}
           {previewPanels.length === 0 && (
-            <div className="pointer-events-none absolute top-14 left-3 z-10 max-w-xs rounded-md border border-blue-200 bg-white px-3 py-2 shadow-sm">
-              <div className="text-[11px] font-semibold text-blue-800">
+            <div className="pointer-events-none absolute top-14 left-3 z-10 max-w-xs rounded-md border border-blue-500/35 bg-[#151924] px-3 py-2 shadow-sm">
+              <div className="text-[11px] font-semibold text-blue-300">
                 Khung trống {width} × {height} × {depth} mm đã sẵn sàng
               </div>
-              <div className="mt-0.5 text-[10px] text-slate-600">
+              <div className="mt-0.5 text-[10px] text-slate-400">
                 Bật các mặt vỏ (Hồi, Nóc, Đáy, Hậu) hoặc chuyển sang tab{' '}
                 <strong>Tấm chức năng</strong> để thêm từng đợt, vách đứng, thanh giằng.
               </div>
@@ -843,14 +907,14 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
           )}
 
           {/* Bottom inspection controls */}
-          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 shadow-sm">
+          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#151924] px-3 py-1.5 shadow-sm">
             <button
               type="button"
               onClick={() => setShowJoinery((v) => !v)}
               className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
                 showJoinery
                   ? 'bg-amber-600 text-white'
-                  : 'text-slate-700 hover:bg-slate-100'
+                  : 'text-slate-300 hover:bg-white/[0.08]'
               }`}
             >
               <Eye className="h-3.5 w-3.5" />
@@ -862,7 +926,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
               className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
                 openDoors
                   ? 'bg-blue-600 text-white'
-                  : 'text-slate-700 hover:bg-slate-100'
+                  : 'text-slate-300 hover:bg-white/[0.08]'
               }`}
             >
               <DoorOpen className="h-3.5 w-3.5" />
@@ -870,19 +934,32 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setXrayMode((v) => !v)}
+              title="Chế độ X-Ray xuyên thấu kiểm tra kết cấu bên trong"
+              className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
+                xrayMode
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-300 hover:bg-white/[0.08]'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>X-Ray</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowDimensions((v) => !v)}
               className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
                 showDimensions
                   ? 'bg-sky-600 text-white'
-                  : 'text-slate-700 hover:bg-slate-100'
+                  : 'text-slate-300 hover:bg-white/[0.08]'
               }`}
             >
               <Ruler className="h-3.5 w-3.5" />
               <span>KT</span>
             </button>
-            <span className="h-4 w-px bg-slate-200" />
+            <span className="h-4 w-px bg-white/[0.1]" />
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-slate-600">Tách khối</span>
+              <span className="text-[11px] text-slate-400">Tách khối</span>
               <input
                 type="range"
                 min={0}
@@ -897,25 +974,25 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
         </div>
 
         {/* RIGHT: CUSTOM BLOCK BUILDER PANEL (3 TABS) */}
-        <aside className="flex w-[460px] xl:w-[520px] shrink-0 flex-col border-l border-slate-200 bg-white">
+        <aside className="flex w-[460px] xl:w-[520px] shrink-0 flex-col border-l border-white/[0.09] bg-[#151924]">
           {/* Top Template Selector Strip */}
-          <div className="border-b border-slate-200 bg-slate-50/80 px-4 py-2.5 space-y-1.5">
+          <div className="border-b border-white/[0.09] bg-[#121620] px-4 py-2.5 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-800">
+              <span className="text-[11px] font-semibold text-slate-200">
                 Mẫu khởi tạo nhanh
               </span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleSetEmptyFrame}
-                  className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100"
+                  className="rounded border border-white/[0.09] bg-[#151924] px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-white/[0.08]"
                 >
                   Xóa trắng vỏ (Khung trống)
                 </button>
                 <button
                   type="button"
                   onClick={handleEnableFullShell}
-                  className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-100"
+                  className="rounded border border-blue-500/35 bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold text-blue-400 hover:bg-blue-500/25"
                 >
                   Bật đủ vỏ
                 </button>
@@ -933,7 +1010,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                     className={`rounded border px-2 py-1 text-left transition-colors ${
                       active
                         ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                     }`}
                   >
                     <div className="truncate text-[10px] font-semibold">
@@ -946,7 +1023,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
           </div>
 
           {/* 3-Tab Builder Switcher */}
-          <div className="grid grid-cols-3 gap-1 border-b border-slate-200 bg-slate-50 p-1.5">
+          <div className="grid grid-cols-3 gap-1 border-b border-white/[0.09] bg-[#121620] p-1.5">
             {(
               [
                 {
@@ -961,7 +1038,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                 },
                 {
                   id: 'compartments',
-                  label: '3. Khoang & Vật liệu',
+                  label: `3. Cánh & Thoại${spaceAttachments.length > 0 ? ` (${spaceAttachments.length})` : ''}`,
                   icon: <Columns3 className="h-3.5 w-3.5" />,
                 },
               ] as {id: BuilderTabId; label: string; icon: React.ReactNode}[]
@@ -973,7 +1050,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                 className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
                   builderTab === t.id
                     ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    : 'text-slate-400 hover:bg-[#151924]/[0.08] hover:text-white'
                 }`}
               >
                 {t.icon}
@@ -988,7 +1065,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
             {builderTab === 'shell' && (
               <>
                 <section className="space-y-2.5">
-                  <h3 className="text-xs font-semibold text-slate-900">
+                  <h3 className="text-xs font-semibold text-slate-100">
                     Tên khối & Kích thước khung bao (mm)
                   </h3>
                   <input
@@ -996,54 +1073,59 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
                     placeholder="VD: Khối tủ rượu tùy chỉnh"
-                    className="h-8 w-full rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2.5 text-xs font-medium text-slate-100 focus:border-blue-600 focus:outline-none"
                   />
 
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
                         Rộng (W)
                       </label>
                       <NumericInput
                         value={width}
                         min={250}
-                        max={2400}
+                        max={4800}
                         step={10}
                         onChange={setWidth}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs text-slate-100 tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
                         Cao (H)
                       </label>
                       <NumericInput
                         value={height}
                         min={250}
-                        max={2600}
+                        max={3600}
                         step={10}
                         onChange={setHeight}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs text-slate-100 tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
                         Sâu (D)
                       </label>
                       <NumericInput
                         value={depth}
                         min={220}
-                        max={900}
+                        max={1600}
                         step={10}
                         onChange={setDepth}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs text-slate-100 tabular-nums"
                       />
                     </div>
                   </div>
+                  {(width > 2440 || height > 2440 || depth > 1220) && (
+                    <div className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                      Kích thước vượt khổ ván chuẩn 1220×2440mm — khi bấm thêm vào 3D, phần mềm sẽ hỏi để tự tách không gian phù hợp.
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-4 gap-2">
                     <div>
-                      <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[10px] font-medium text-slate-400">
                         Cao độ Y
                       </label>
                       <NumericInput
@@ -1052,11 +1134,11 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         max={2200}
                         step={50}
                         onChange={setElevationY}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[10px] font-medium text-slate-400">
                         Chân đế
                       </label>
                       <NumericInput
@@ -1069,11 +1151,11 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                           setShell((prev) => ({...prev, plinth: v > 0}));
                           setBaseStyle(v > 0 ? 'plinth' : 'none');
                         }}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[10px] font-medium text-slate-400">
                         Ván thùng
                       </label>
                       <select
@@ -1081,7 +1163,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         onChange={(e) =>
                           setBoardThickness(Number(e.target.value))
                         }
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-1.5 font-mono text-xs"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-xs"
                       >
                         <option value={15}>15mm</option>
                         <option value={17}>17mm</option>
@@ -1090,7 +1172,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[10px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[10px] font-medium text-slate-400">
                         Ván hậu
                       </label>
                       <select
@@ -1098,7 +1180,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         onChange={(e) =>
                           setBackThickness(Number(e.target.value))
                         }
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-1.5 font-mono text-xs"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-xs"
                       >
                         <option value={6}>6mm</option>
                         <option value={9}>9mm</option>
@@ -1110,12 +1192,12 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                 </section>
 
                 {/* 6 Shell Faces Toggle */}
-                <section className="space-y-2 border-t border-slate-200 pt-4">
+                <section className="space-y-2 border-t border-white/[0.09] pt-4">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-slate-900">
+                    <h3 className="text-xs font-semibold text-slate-100">
                       Bật / Tắt từng mặt vỏ kết cấu
                     </h3>
-                    <span className="font-mono text-[10px] text-slate-500">
+                    <span className="font-mono text-[10px] text-slate-400">
                       {Object.values(shell).filter(Boolean).length}/6 mặt
                     </span>
                   </div>
@@ -1130,8 +1212,8 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                           onClick={() => toggleShellPanel(item.key)}
                           className={`flex items-start justify-between gap-1 rounded-md border px-2 py-1.5 text-left transition-colors ${
                             enabled
-                              ? 'border-blue-600 bg-blue-50/70 text-blue-900'
-                              : 'border-slate-200 bg-slate-50 text-slate-400 hover:bg-white hover:text-slate-700'
+                              ? 'border-blue-600 bg-blue-500/15 text-blue-200'
+                              : 'border-white/[0.09] bg-[#121620] text-slate-400 hover:bg-[#151924]/[0.08] hover:text-slate-100'
                           }`}
                         >
                           <div className="min-w-0">
@@ -1146,7 +1228,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                             className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                               enabled
                                 ? 'border-blue-600 bg-blue-600 text-white'
-                                : 'border-slate-300 bg-white'
+                                : 'border-white/[0.14] bg-[#151924]'
                             }`}
                           >
                             {enabled && <Check className="h-2.5 w-2.5" />}
@@ -1163,8 +1245,8 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         onClick={() => setTopStyle('full')}
                         className={`rounded border px-2 py-1 text-[11px] font-medium ${
                           topStyle === 'full'
-                            ? 'border-blue-600 bg-blue-50 text-blue-800'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            ? 'border-blue-600 bg-blue-500/15 text-blue-300'
+                            : 'border-white/[0.09] bg-[#151924] text-slate-400 hover:bg-white/[0.06]'
                         }`}
                       >
                         Nóc kín toàn phần
@@ -1174,8 +1256,8 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         onClick={() => setTopStyle('stretchers')}
                         className={`rounded border px-2 py-1 text-[11px] font-medium ${
                           topStyle === 'stretchers'
-                            ? 'border-blue-600 bg-blue-50 text-blue-800'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            ? 'border-blue-600 bg-blue-500/15 text-blue-300'
+                            : 'border-white/[0.09] bg-[#151924] text-slate-400 hover:bg-white/[0.06]'
                         }`}
                       >
                         2 thanh giằng nóc
@@ -1185,7 +1267,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                 </section>
 
                 {/* Deep Carcass Joints: Nóc lọt/phủ, Đáy lọt/phủ, Hậu chành hèm/phủ trái-phải */}
-                <section className="border-t border-slate-200 pt-4">
+                <section className="border-t border-white/[0.09] pt-4">
                   <CarcassJointControls
                     config={builtConfig}
                     onPatchConfig={handlePatchJointConfig}
@@ -1208,13 +1290,13 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
             {builderTab === 'compartments' && (
               <>
                 <section className="space-y-3">
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                    <Columns3 className="h-3.5 w-3.5 text-blue-600" />
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                    <Columns3 className="h-3.5 w-3.5 text-blue-400" />
                     <span>Chia khoang tự động, đợt, ngăn kéo & cánh</span>
                   </h3>
 
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
                       Số khoang đứng chia đều
                     </label>
                     <div className="grid grid-cols-4 gap-1.5">
@@ -1226,7 +1308,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                           className={`h-8 rounded-md border font-mono text-xs font-semibold transition-colors ${
                             bayCount === n
                               ? 'border-blue-600 bg-blue-600 text-white'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                              : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                           }`}
                         >
                           {n} khoang
@@ -1237,7 +1319,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
 
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
                         Đợt / khoang
                       </label>
                       <NumericInput
@@ -1246,11 +1328,11 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         max={8}
                         step={1}
                         onChange={setShelfCount}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
                         Ngăn kéo
                       </label>
                       <NumericInput
@@ -1259,11 +1341,11 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         max={6}
                         step={1}
                         onChange={setDrawerCount}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
                         Kiểu cánh
                       </label>
                       <select
@@ -1271,29 +1353,31 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         onChange={(e) =>
                           setDoorMode(e.target.value as DoorSwingType)
                         }
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-1.5 text-xs"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-1.5 text-xs"
                       >
-                        <option value="none">Không cánh</option>
-                        <option value="double">2 cánh mở</option>
-                        <option value="left">1 cánh trái</option>
-                        <option value="right">1 cánh phải</option>
-                        <option value="flip_up">Cánh lật</option>
+                        {(Object.keys(DOOR_SWING_META) as DoorSwingType[]).map(
+                          (dm) => (
+                            <option key={dm} value={dm}>
+                              {DOOR_SWING_META[dm].shortLabel}
+                            </option>
+                          ),
+                        )}
                       </select>
                     </div>
                   </div>
 
                   {doorMode !== 'none' && (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-500">
-                          Kiểu mặt cánh
+                        <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                          Loại mặt cánh
                         </label>
                         <select
                           value={doorStyle}
                           onChange={(e) =>
                             setDoorStyle(e.target.value as DoorFaceStyle)
                           }
-                          className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs"
+                          className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-1.5 text-xs"
                         >
                           {(Object.keys(DOOR_STYLE_META) as DoorFaceStyle[]).map(
                             (st) => (
@@ -1305,7 +1389,23 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         </select>
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                          Kiểu phủ cánh
+                        </label>
+                        <select
+                          value={doorOverlay}
+                          onChange={(e) =>
+                            setDoorOverlay(e.target.value as DoorOverlayType)
+                          }
+                          className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-1.5 text-xs"
+                        >
+                          <option value="full_overlay">Phủ ngoài</option>
+                          <option value="half_overlay">Nửa cạnh</option>
+                          <option value="inset">Lọt lòng</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-400">
                           Tay nắm
                         </label>
                         <select
@@ -1313,7 +1413,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                           onChange={(e) =>
                             setHandleStyle(e.target.value as HandleStyle)
                           }
-                          className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs"
+                          className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-1.5 text-xs"
                         >
                           {(Object.keys(HANDLE_STYLE_META) as HandleStyle[]).map(
                             (hs) => (
@@ -1327,46 +1427,55 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                     </div>
                   )}
 
+                  {/* Per-Subdivided-Space Doors & Drawers ("Thoại") Mount Section */}
+                  <div className="border-t border-white/[0.09] pt-4">
+                    <CompartmentAttachmentsEditor
+                      config={builtConfig}
+                      projectMaterials={projectMaterials}
+                      onChangeAttachments={setSpaceAttachments}
+                    />
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="flex cursor-pointer items-center justify-between rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-2">
-                      <span className="text-[11px] font-medium text-slate-800">
+                    <label className="flex cursor-pointer items-center justify-between rounded-md border border-white/[0.09] bg-[#10141E] px-2.5 py-2">
+                      <span className="text-[11px] font-medium text-slate-200">
                         Mặt đá hoàn thiện
                       </span>
                       <input
                         type="checkbox"
                         checked={hasCountertop}
                         onChange={(e) => setHasCountertop(e.target.checked)}
-                        className="h-4 w-4 rounded text-blue-600"
+                        className="h-4 w-4 rounded text-blue-400"
                       />
                     </label>
-                    <label className="flex cursor-pointer items-center justify-between rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-2">
-                      <span className="text-[11px] font-medium text-slate-800">
+                    <label className="flex cursor-pointer items-center justify-between rounded-md border border-white/[0.09] bg-[#10141E] px-2.5 py-2">
+                      <span className="text-[11px] font-medium text-slate-200">
                         Thanh treo Inox
                       </span>
                       <input
                         type="checkbox"
                         checked={hasHangingRod}
                         onChange={(e) => setHasHangingRod(e.target.checked)}
-                        className="h-4 w-4 rounded text-blue-600"
+                        className="h-4 w-4 rounded text-blue-400"
                       />
                     </label>
                   </div>
                 </section>
 
-                <section className="space-y-2.5 border-t border-slate-200 pt-4">
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-blue-600" />
+                <section className="space-y-2.5 border-t border-white/[0.09] pt-4">
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-blue-400" />
                     <span>Vật liệu & Vị trí đặt trong phòng</span>
                   </h3>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
                         Vật liệu thùng
                       </label>
                       <select
                         value={material}
                         onChange={(e) => setMaterial(e.target.value)}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs"
                       >
                         {projectMaterials.map((m) => (
                           <option key={m.id} value={m.id}>
@@ -1376,13 +1485,13 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-400">
                         Mặt cánh / Ngăn kéo
                       </label>
                       <select
                         value={frontFinish}
                         onChange={(e) => setFrontFinish(e.target.value)}
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs"
+                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs"
                       >
                         <option value="same">Đồng bộ thùng</option>
                         {projectMaterials.map((m) => (
@@ -1405,8 +1514,8 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                         onClick={() => setPlacement('next_to_active')}
                         className={`rounded-md border px-2.5 py-2 text-[11px] font-medium ${
                           placement === 'next_to_active'
-                            ? 'border-blue-600 bg-blue-50 text-blue-800'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            ? 'border-blue-600 bg-blue-500/15 text-blue-300'
+                            : 'border-white/[0.09] bg-[#151924] text-slate-400 hover:bg-white/[0.06]'
                         }`}
                       >
                         Đặt sát cạnh khối {activeModuleCode}
@@ -1417,8 +1526,8 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                       onClick={() => setPlacement('room_center')}
                       className={`rounded-md border px-2.5 py-2 text-[11px] font-medium ${
                         !activeModuleCode || placement === 'room_center'
-                          ? 'border-blue-600 bg-blue-50 text-blue-800'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          ? 'border-blue-600 bg-blue-500/15 text-blue-300'
+                          : 'border-white/[0.09] bg-[#151924] text-slate-400 hover:bg-white/[0.06]'
                       }`}
                     >
                       Đặt vào giữa phòng

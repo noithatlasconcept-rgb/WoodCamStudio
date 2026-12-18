@@ -1,4 +1,4 @@
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   Check,
   MousePointer2,
@@ -20,6 +20,7 @@ interface PanelContourEditorProps {
   panelOps: MachiningOp[];
   contourOverride?: PanelContourOverride;
   onChangeContour: (override: PanelContourOverride | null) => void;
+  theme?: 'dark' | 'light';
 }
 
 type CornerId = 'tl' | 'tr' | 'bl' | 'br';
@@ -65,16 +66,27 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
   panelOps,
   contourOverride,
   onChangeContour,
+  theme = 'dark',
 }) => {
+  const isLight = theme === 'light';
+  const gridStroke = isLight ? '#E2E8F0' : '#1E2638';
   const L = panel.cutLength;
   const W = panel.cutWidth;
+
+  // Bug #1 Fix: Display panel.customContour (including auto-notches) when manual contourOverride is absent
+  const hasAutoContour = Boolean(
+    !contourOverride && panel.customContour && panel.customContour.length >= 3,
+  );
 
   const activePoints: ContourPoint2D[] = useMemo(() => {
     if (contourOverride && contourOverride.points.length >= 3) {
       return contourOverride.points;
     }
+    if (panel.customContour && panel.customContour.length >= 3) {
+      return panel.customContour;
+    }
     return defaultRect(L, W);
-  }, [contourOverride, L, W]);
+  }, [contourOverride, panel.customContour, L, W]);
 
   const [mode, setMode] = useState<ToolMode>('edit');
   const [snapMm, setSnapMm] = useState<number>(10);
@@ -85,10 +97,37 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
 
   // Preset parameters
   const [presetCorner, setPresetCorner] = useState<CornerId>('tr');
-  const [cutSizeA, setCutSizeA] = useState<number>(Math.min(120, Math.round(L * 0.25)));
-  const [cutSizeB, setCutSizeB] = useState<number>(Math.min(120, Math.round(W * 0.25)));
+  const [cutSizeA, setCutSizeA] = useState<number>(
+    Math.min(120, Math.max(20, Math.round(L * 0.25))),
+  );
+  const [cutSizeB, setCutSizeB] = useState<number>(
+    Math.min(120, Math.max(20, Math.round(W * 0.25))),
+  );
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  // Bug #2 Fix: Reset stale transient CAD states whenever active panel changes
+  useEffect(() => {
+    setMode('edit');
+    setSelectedIdx(0);
+    setDraggingIdx(null);
+    setDrawDraft([]);
+    setHoverPt(null);
+    setCutSizeA(Math.min(120, Math.max(20, Math.round(L * 0.25))));
+    setCutSizeB(Math.min(120, Math.max(20, Math.round(W * 0.25))));
+  }, [panel.id, L, W]);
+
+  // Bug #2 Fix: Global pointerup safeguard so vertex dragging never gets stuck outside SVG
+  useEffect(() => {
+    if (draggingIdx === null) return;
+    const onWinUp = () => setDraggingIdx(null);
+    window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinUp);
+    return () => {
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinUp);
+    };
+  }, [draggingIdx]);
 
   const safeSelIdx = Math.min(selectedIdx, Math.max(0, activePoints.length - 1));
   const selectedVertex = activePoints[safeSelIdx] ?? {x: 0, y: 0};
@@ -157,7 +196,6 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
     const pt = clientToPanelPt(e.clientX, e.clientY);
     if (!pt) return;
 
-    // Close polygon if clicking close to first vertex
     if (drawDraft.length >= 3) {
       const first = drawDraft[0];
       const dist = Math.hypot(pt.x - first.x, pt.y - first.y);
@@ -308,11 +346,14 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
 
   const applyArchPreset = () => {
     const archH = Math.min(W * 0.45, Math.max(40, cutSizeB));
-    const pts: ContourPoint2D[] = [{x: 0, y: 0}, {x: L, y: 0}];
+    const pts: ContourPoint2D[] = [
+      {x: 0, y: 0},
+      {x: L, y: 0},
+    ];
     const steps = 14;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const angle = t * Math.PI; // 0 (right) -> PI (left)
+      const angle = t * Math.PI;
       const x = round1(L / 2 + (L / 2) * Math.cos(angle));
       const y = round1(W - archH + archH * Math.sin(angle));
       pts.push({x, y});
@@ -342,7 +383,6 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
     [activePoints],
   );
 
-  // Grid ticks
   const gridStep = Math.max(L, W) > 1200 ? 100 : 50;
   const xTicks: number[] = [];
   for (let x = 0; x <= L; x += gridStep) xTicks.push(x);
@@ -358,9 +398,9 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
     .join(' ');
 
   return (
-    <div className="flex h-full flex-col bg-[#F8FAFC]">
+    <div className="flex h-full flex-col bg-[#0B0E15] text-slate-200">
       {/* Top 2D CAD Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#121620] px-3.5 py-2">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -371,7 +411,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
               mode === 'edit'
                 ? 'bg-blue-600 text-white'
-                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                : 'border border-white/[0.1] bg-[#1B1F2B] text-slate-300 hover:bg-white/[0.08]'
             }`}
           >
             <MousePointer2 className="h-3.5 w-3.5" />
@@ -387,7 +427,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
               mode === 'draw'
                 ? 'bg-emerald-600 text-white'
-                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                : 'border border-white/[0.1] bg-[#1B1F2B] text-slate-300 hover:bg-white/[0.08]'
             }`}
           >
             <PenTool className="h-3.5 w-3.5" />
@@ -398,16 +438,22 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
             <button
               type="button"
               onClick={handleFinishDraw}
-              className="flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              className="flex items-center gap-1 rounded-md bg-blue-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-400"
             >
               <Check className="h-3.5 w-3.5" />
               <span>Đóng kín hình ({drawDraft.length} đỉnh)</span>
             </button>
           )}
+
+          {hasAutoContour && (
+            <span className="ml-1 text-[11px] font-medium text-amber-300">
+              Đang hiển thị biên dạng khấu tự động ({panel.autoNotches?.length ?? 1} ngàm)
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 text-[11px] text-slate-600">
+          <div className="flex items-center gap-1 text-[11px] text-slate-400">
             <span>Bắt lưới:</span>
             {[1, 5, 10, 20].map((s) => (
               <button
@@ -416,8 +462,8 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                 onClick={() => setSnapMm(s)}
                 className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
                   snapMm === s
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]'
                 }`}
               >
                 {s}mm
@@ -432,24 +478,24 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                 onChangeContour(null);
                 setSelectedIdx(0);
               }}
-              className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Về chữ nhật chuẩn</span>
+              <span>Reset biên dạng 2D</span>
             </button>
           )}
         </div>
       </div>
 
       {/* Quick Parametric Shape Strip */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/90 px-3.5 py-2 text-xs">
-        <span className="text-[11px] font-semibold text-slate-600">
+      <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] bg-[#161B27] px-3.5 py-2 text-xs">
+        <span className="text-[11px] font-semibold text-slate-400">
           Mẫu biên dạng nhanh:
         </span>
         <select
           value={presetCorner}
           onChange={(e) => setPresetCorner(e.target.value as CornerId)}
-          className="h-7 rounded border border-slate-200 bg-white px-2 text-[11px] text-slate-800"
+          className="h-7 rounded border border-white/[0.1] bg-[#1E2433] px-2 text-[11px] text-slate-100"
           title="Chọn góc áp dụng"
         >
           <option value="tr">Góc Trên-Phải</option>
@@ -458,67 +504,50 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
           <option value="bl">Góc Dưới-Trái</option>
         </select>
         <div className="flex items-center gap-1">
-          <span className="text-[11px] text-slate-500">A:</span>
+          <span className="text-[11px] text-slate-400">A:</span>
           <NumericInput
             value={cutSizeA}
             min={20}
             max={Math.max(40, L - 20)}
             step={10}
             onChange={setCutSizeA}
-            className="h-7 w-16 rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px] text-slate-900 tabular-nums"
+            className="h-7 w-16 rounded border border-white/[0.1] bg-[#1E2433] px-1.5 font-mono text-[11px] text-slate-100 tabular-nums"
           />
         </div>
         <div className="flex items-center gap-1">
-          <span className="text-[11px] text-slate-500">B:</span>
+          <span className="text-[11px] text-slate-400">B:</span>
           <NumericInput
             value={cutSizeB}
             min={20}
             max={Math.max(40, W - 20)}
             step={10}
             onChange={setCutSizeB}
-            className="h-7 w-16 rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px] text-slate-900 tabular-nums"
+            className="h-7 w-16 rounded border border-white/[0.1] bg-[#1E2433] px-1.5 font-mono text-[11px] text-slate-100 tabular-nums"
           />
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            onClick={applyChamferPreset}
-            className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700"
-          >
-            Vát góc 45°
-          </button>
-          <button
-            type="button"
-            onClick={applyLNotchPreset}
-            className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700"
-          >
-            Khoét góc L
-          </button>
-          <button
-            type="button"
-            onClick={applyUNotchPreset}
-            className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700"
-          >
-            Khoét rãnh U
-          </button>
-          <button
-            type="button"
-            onClick={applyArchPreset}
-            className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700"
-          >
-            Vòm cung
-          </button>
-          <button
-            type="button"
-            onClick={applySlopedPreset}
-            className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700"
-          >
-            Vát chéo mái
-          </button>
+          {(
+            [
+              {label: 'Vát góc 45°', fn: applyChamferPreset},
+              {label: 'Khoét góc L', fn: applyLNotchPreset},
+              {label: 'Khoét rãnh U', fn: applyUNotchPreset},
+              {label: 'Vòm cung', fn: applyArchPreset},
+              {label: 'Vát chéo mái', fn: applySlopedPreset},
+            ] as const
+          ).map((btn) => (
+            <button
+              key={btn.label}
+              type="button"
+              onClick={btn.fn}
+              className="rounded border border-white/[0.1] bg-[#1E2433] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-blue-400/60 hover:bg-blue-500/15 hover:text-blue-200"
+            >
+              {btn.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Main 2D Interactive SVG Canvas */}
+      {/* Main 2D Interactive Dark CAD SVG Canvas */}
       <div className="relative flex-1 min-h-[260px] overflow-hidden p-3">
         <svg
           ref={svgRef}
@@ -526,9 +555,10 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
           preserveAspectRatio="xMidYMid meet"
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           onPointerLeave={handlePointerUp}
           onClick={handleCanvasClick}
-          className={`h-full w-full select-none rounded-lg border border-slate-200 bg-white ${
+          className={`h-full w-full select-none rounded-xl border border-white/[0.08] bg-[#0F131D] ${
             mode === 'draw' ? 'cursor-crosshair' : 'cursor-default'
           }`}
         >
@@ -540,7 +570,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                 y1={0}
                 x2={x}
                 y2={W}
-                stroke="#E2E8F0"
+                stroke={gridStroke}
                 strokeWidth={strokeW * 0.5}
               />
               <text
@@ -562,7 +592,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                 y1={toSvgY(y)}
                 x2={L}
                 y2={toSvgY(y)}
-                stroke="#E2E8F0"
+                stroke={gridStroke}
                 strokeWidth={strokeW * 0.5}
               />
               <text
@@ -585,22 +615,22 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
             width={L}
             height={W}
             fill="none"
-            stroke="#94A3B8"
+            stroke="#475569"
             strokeWidth={strokeW * 0.7}
             strokeDasharray={`${strokeW * 4} ${strokeW * 3}`}
           />
 
-          {/* Active Panel Contour Fill & Outline */}
+          {/* Active Panel Contour Fill & Blueprint Outline */}
           <polygon
             points={polyPointsStr}
             fill={panel.colorHex}
-            fillOpacity={0.34}
-            stroke="#1D4ED8"
+            fillOpacity={0.32}
+            stroke={hasAutoContour ? '#F59E0B' : '#3B82F6'}
             strokeWidth={strokeW * 1.35}
             strokeLinejoin="round"
           />
 
-          {/* Existing CNC Machining Holes on this Panel (read-only safety reference) */}
+          {/* Existing CNC Machining Holes on this Panel */}
           {panelOps.map((op) => {
             if (
               op.kind === 'back_groove' &&
@@ -614,9 +644,9 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                   y1={toSvgY(op.y)}
                   x2={op.x2}
                   y2={toSvgY(op.y2)}
-                  stroke="#7C3AED"
+                  stroke="#A78BFA"
                   strokeWidth={Math.max(strokeW * 2, op.diameter * 0.5)}
-                  strokeOpacity={0.55}
+                  strokeOpacity={0.65}
                 />
               );
             }
@@ -626,9 +656,9 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                 cx={op.x}
                 cy={toSvgY(op.y)}
                 r={Math.max(strokeW * 1.6, op.diameter / 2)}
-                fill={op.customColorHex ?? '#EA580C'}
-                fillOpacity={0.65}
-                stroke="#FFFFFF"
+                fill={op.customColorHex ?? '#F97316'}
+                fillOpacity={0.78}
+                stroke="#0F131D"
                 strokeWidth={strokeW * 0.5}
               />
             );
@@ -643,21 +673,19 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
               const segLen = Math.round(Math.hypot(next.x - pt.x, next.y - pt.y));
               return (
                 <g key={`edge_${idx}`}>
-                  {/* Segment length label */}
                   {segLen >= 25 && (
                     <text
                       x={mx}
                       y={toSvgY(my) - handleR * 1.25}
                       textAnchor="middle"
                       fontSize={fontSize * 0.78}
-                      fill="#1E40AF"
+                      fill="#93C5FD"
                       fontFamily="monospace"
                       fontWeight="600"
                     >
                       {segLen}
                     </text>
                   )}
-                  {/* Midpoint (+) insert vertex handle */}
                   <g
                     className="cursor-pointer"
                     onClick={(e) => {
@@ -669,8 +697,8 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                       cx={mx}
                       cy={toSvgY(my)}
                       r={handleR * 0.72}
-                      fill="#FFFFFF"
-                      stroke="#0EA5E9"
+                      fill="#151924"
+                      stroke="#38BDF8"
                       strokeWidth={strokeW * 0.9}
                     />
                     <line
@@ -678,7 +706,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                       y1={toSvgY(my)}
                       x2={mx + handleR * 0.35}
                       y2={toSvgY(my)}
-                      stroke="#0EA5E9"
+                      stroke="#38BDF8"
                       strokeWidth={strokeW * 0.8}
                     />
                     <line
@@ -686,7 +714,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                       y1={toSvgY(my) - handleR * 0.35}
                       x2={mx}
                       y2={toSvgY(my) + handleR * 0.35}
-                      stroke="#0EA5E9"
+                      stroke="#38BDF8"
                       strokeWidth={strokeW * 0.8}
                     />
                   </g>
@@ -711,8 +739,8 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                     cx={pt.x}
                     cy={toSvgY(pt.y)}
                     r={isSel ? handleR * 1.28 : handleR}
-                    fill={isSel ? '#2563EB' : '#FFFFFF'}
-                    stroke={isSel ? '#1E3A8A' : '#2563EB'}
+                    fill={isSel ? '#3B82F6' : '#0F131D'}
+                    stroke={isSel ? '#EFF6FF' : '#60A5FA'}
                     strokeWidth={strokeW * 1.2}
                   />
                   <text
@@ -720,7 +748,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                     y={toSvgY(pt.y) - handleR * 1.6}
                     textAnchor="middle"
                     fontSize={fontSize * 0.82}
-                    fill={isSel ? '#1D4ED8' : '#334155'}
+                    fill={isSel ? '#60A5FA' : '#CBD5E1'}
                     fontFamily="monospace"
                     fontWeight="700"
                   >
@@ -736,7 +764,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
               <polyline
                 points={drawDraft.map((p) => `${p.x},${toSvgY(p.y)}`).join(' ')}
                 fill="none"
-                stroke="#059669"
+                stroke="#34D399"
                 strokeWidth={strokeW * 1.6}
               />
               {hoverPt && (
@@ -745,7 +773,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                   y1={toSvgY(drawDraft[drawDraft.length - 1].y)}
                   x2={hoverPt.x}
                   y2={toSvgY(hoverPt.y)}
-                  stroke="#059669"
+                  stroke="#34D399"
                   strokeWidth={strokeW}
                   strokeDasharray={`${strokeW * 3} ${strokeW * 2}`}
                 />
@@ -756,8 +784,8 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                   cx={p.x}
                   cy={toSvgY(p.y)}
                   r={i === 0 ? handleR * 1.25 : handleR * 0.9}
-                  fill={i === 0 ? '#059669' : '#FFFFFF'}
-                  stroke="#059669"
+                  fill={i === 0 ? '#10B981' : '#0F131D'}
+                  stroke="#34D399"
                   strokeWidth={strokeW * 1.1}
                 />
               ))}
@@ -766,12 +794,12 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
         </svg>
 
         {/* Bottom-left Live Cursor & Mode Guide */}
-        <div className="pointer-events-none absolute bottom-5 left-5 rounded border border-slate-200 bg-white/95 px-2.5 py-1 font-mono text-[11px] text-slate-700 shadow-xs tabular-nums">
+        <div className="pointer-events-none absolute bottom-5 left-5 rounded-md border border-white/[0.1] bg-[#141824]/92 px-2.5 py-1 font-mono text-[11px] text-slate-300 shadow-lg backdrop-blur-xs tabular-nums">
           {mode === 'draw'
             ? `Nhấp để đặt đỉnh (${drawDraft.length} điểm) · Nhấp lại điểm đầu để đóng kín`
             : `Tấm ${panel.code}: ${L} × ${W} mm · Kéo P1..P${activePoints.length} hoặc bấm (+) thêm đỉnh`}
           {hoverPt && (
-            <span className="ml-2 font-semibold text-blue-700">
+            <span className="ml-2 font-semibold text-blue-400">
               X={hoverPt.x} · Y={hoverPt.y}
             </span>
           )}
@@ -779,13 +807,13 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
       </div>
 
       {/* Bottom Exact Selected Vertex Coordinate Bar & Summary */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] bg-[#121620] px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-mono text-xs font-bold text-blue-700">
+          <span className="font-mono text-xs font-bold text-blue-400">
             Đỉnh P{safeSelIdx + 1}
           </span>
           <div className="flex items-center gap-1.5">
-            <label className="text-[11px] text-slate-500">X (mm)</label>
+            <label className="text-[11px] text-slate-400">X (mm)</label>
             <NumericInput
               value={selectedVertex.x}
               min={0}
@@ -797,11 +825,11 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                 );
                 commitPoints(next, 'Chỉnh tọa độ đỉnh');
               }}
-              className="h-7 w-20 rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+              className="h-7 w-20 rounded border border-white/[0.1] bg-[#1B1F2B] px-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
             />
           </div>
           <div className="flex items-center gap-1.5">
-            <label className="text-[11px] text-slate-500">Y (mm)</label>
+            <label className="text-[11px] text-slate-400">Y (mm)</label>
             <NumericInput
               value={selectedVertex.y}
               min={0}
@@ -813,14 +841,14 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
                 );
                 commitPoints(next, 'Chỉnh tọa độ đỉnh');
               }}
-              className="h-7 w-20 rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+              className="h-7 w-20 rounded border border-white/[0.1] bg-[#1B1F2B] px-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
             />
           </div>
 
           <button
             type="button"
             onClick={() => handleInsertVertex(safeSelIdx)}
-            className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            className="flex items-center gap-1 rounded border border-white/[0.1] bg-[#1B1F2B] px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/[0.1]"
           >
             <Plus className="h-3 w-3" />
             <span>Chèn đỉnh sau P{safeSelIdx + 1}</span>
@@ -830,14 +858,14 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
             type="button"
             disabled={activePoints.length <= 3}
             onClick={() => handleDeleteVertex(safeSelIdx)}
-            className="flex items-center gap-1 rounded border border-red-200 bg-white px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 disabled:opacity-40"
+            className="flex items-center gap-1 rounded border border-red-400/30 bg-red-500/10 px-2 py-1 text-[11px] font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-35"
           >
             <Trash2 className="h-3 w-3" />
             <span>Xóa đỉnh</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-[11px] text-slate-600 tabular-nums">
+        <div className="flex items-center gap-3 font-mono text-[11px] text-slate-400 tabular-nums">
           <span>{activePoints.length} đỉnh</span>
           <span aria-hidden="true">·</span>
           <span>DT: {areaM2} m²</span>

@@ -4,11 +4,14 @@ import {
   JoineryConnectorType,
   JoineryRules,
   MachiningOp,
+  ManualJoineryOp,
   Panel,
   Vec3,
 } from '../types/cabinet';
 import {
+  DEFAULT_BASE_FRAME,
   resolveBackPlane,
+  resolveCarcassEnvelope,
   rotateVectorY,
   transformLocalToRoomWorld,
 } from './parametric';
@@ -1056,7 +1059,217 @@ export function generateSystemJoineryOps(
         {...targetPanel.axisMap.nAxis},
       );
     }
+
+    // -------------------------------------------------------------------------
+    // 6. Liên kết khung chân tủ (khung chân gỗ & đế chân tăng nhựa) vào đáy tủ
+    // -------------------------------------------------------------------------
+    const baseFrame = {
+      ...DEFAULT_BASE_FRAME,
+      ...(config.baseFrame ?? {}),
+    };
+    const baseStyle =
+      config.baseStyle ?? (config.plinthHeight > 0 ? 'plinth' : 'none');
+
+    if (bottomPanel && baseFrame.attachToCarcass && config.plinthHeight > 0) {
+      const bottomUnderNormal: Vec3 = {x: 0, y: -1, z: 0};
+      const botMinX = bottomPanel.localPosition.x - bottomPanel.cutLength / 2;
+      const botMinZ = bottomPanel.localPosition.z - bottomPanel.cutWidth / 2;
+
+      if (baseStyle === 'legs') {
+        // Drill Ø5 mounting holes for each ABS plastic leg plate on underside of bottom panel
+        const env = resolveCarcassEnvelope(config);
+        const legDia = Math.max(24, Math.min(60, baseFrame.plasticLegDiameter || 38));
+        const legCols = Math.max(
+          2,
+          Math.min(4, Math.round(baseFrame.plasticLegCols || (env.carcassW > 950 ? 3 : 2))),
+        );
+        const edgeInsetX = Math.min(env.carcassW / 3, Math.max(45, legDia / 2 + 28));
+        const xStart = env.carcassXMin + edgeInsetX;
+        const xEnd = env.carcassXMax - edgeInsetX;
+        const frontSetback = Math.max(
+          30,
+          Math.min(env.D / 2 - 20, baseFrame.plasticLegFrontSetback || 65),
+        );
+        const backSetback = Math.max(
+          30,
+          Math.min(env.D / 2 - 20, baseFrame.plasticLegBackSetback || 60),
+        );
+        const legZs = [-env.D / 2 + backSetback, env.D / 2 - frontSetback];
+
+        for (let ci = 0; ci < legCols; ci++) {
+          const ratio = legCols === 1 ? 0.5 : ci / (legCols - 1);
+          const lx = xStart + ratio * (xEnd - xStart);
+          for (const lz of legZs) {
+            const u = round1(lx - botMinX);
+            const v = round1(lz - botMinZ);
+            if (
+              u >= 18 &&
+              u <= bottomPanel.cutLength - 18 &&
+              v >= 18 &&
+              v <= bottomPanel.cutWidth - 18
+            ) {
+              pushOp(
+                bottomPanel,
+                {
+                  kind: 'custom_hole',
+                  label: `Đế chân tăng nhựa Ø${legDia}`,
+                  face: 'front',
+                  x: u,
+                  y: v,
+                  diameter: 5,
+                  depth: 10,
+                  customColorHex: '#334155',
+                },
+                localPanelToModulePos(
+                  bottomPanel,
+                  u,
+                  v,
+                  T / 2 + 0.35,
+                  bottomUnderNormal,
+                ),
+                bottomUnderNormal,
+              );
+            }
+          }
+        }
+      } else if (baseStyle === 'plinth') {
+        // Drill cam/dowel mounting holes on underside of bottom panel along every wooden plinth rail
+        const plinthRails = modPanels.filter(
+          (p) =>
+            p.role === 'plinth' &&
+            (p.localId === 'plinth_front' ||
+              p.localId === 'plinth_back' ||
+              p.localId.startsWith('plinth_mid_')),
+        );
+        for (const rail of plinthRails) {
+          const v = round1(rail.localPosition.z - botMinZ);
+          if (v < 12 || v > bottomPanel.cutWidth - 12) continue;
+          const railLeft = rail.localPosition.x - rail.size3D.x / 2;
+          const railRight = rail.localPosition.x + rail.size3D.x / 2;
+          const mountXs =
+            rail.size3D.x > 650
+              ? [railLeft + 60, (railLeft + railRight) / 2, railRight - 60]
+              : [railLeft + 55, railRight - 55];
+          for (const mx of mountXs) {
+            const u = round1(mx - botMinX);
+            if (u >= 14 && u <= bottomPanel.cutLength - 14) {
+              pushOp(
+                bottomPanel,
+                {
+                  kind: 'dowel',
+                  label: 'Liên kết khung chân gỗ Ø8',
+                  face: 'front',
+                  x: u,
+                  y: v,
+                  diameter: DOWEL_DIA,
+                  depth: 11,
+                },
+                localPanelToModulePos(
+                  bottomPanel,
+                  u,
+                  v,
+                  T / 2 + 0.35,
+                  bottomUnderNormal,
+                ),
+                bottomUnderNormal,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Khấu ván giao nhau có khử góc dao (Dogbone / T-Bone Relief CNC Ops)
+    // -------------------------------------------------------------------------
+    for (const p of modPanels) {
+      if (!p.autoNotches || p.autoNotches.length === 0) continue;
+      for (const notch of p.autoNotches) {
+        if (notch.cornerRelief === 'none') continue;
+        for (const pt of notch.reliefCentersUV) {
+          const u = round1(Math.max(2, Math.min(p.cutLength - 2, pt.x)));
+          const v = round1(Math.max(2, Math.min(p.cutWidth - 2, pt.y)));
+          const lPos = localPanelToModulePos(p, u, v, p.thickness / 2 + 0.35);
+          pushOp(
+            p,
+            {
+              kind: 'custom_hole',
+              label:
+                notch.cornerRelief === 'dogbone'
+                  ? `Khử góc dao Dogbone Ø${notch.toolDiameterMm} (giao ${notch.withPanelCode})`
+                  : `Khử góc dao T-Bone Ø${notch.toolDiameterMm} (giao ${notch.withPanelCode})`,
+              face: 'front',
+              x: u,
+              y: v,
+              diameter: notch.toolDiameterMm,
+              depth: p.thickness,
+              customColorHex: '#DC2626',
+            },
+            lPos,
+            {...p.axisMap.nAxis},
+          );
+        }
+      }
+    }
   }
 
   return ops;
 }
+
+/**
+ * Converts user-placed manual drill holes into full 3D/2D MachiningOps
+ * without requiring system joinery to be attached to the module first.
+ */
+export function buildManualJoineryOps(
+  panels: Panel[],
+  manualOps: ManualJoineryOp[],
+): MachiningOp[] {
+  if (!manualOps || manualOps.length === 0) return [];
+  const panelsByKey = new Map<string, Panel>();
+  for (const p of panels) {
+    panelsByKey.set(`${p.moduleId}::${p.localId}`, p);
+  }
+  const result: MachiningOp[] = [];
+  for (const mo of manualOps) {
+    const targetPanel = panelsByKey.get(`${mo.moduleId}::${mo.panelLocalId}`);
+    if (!targetPanel) continue;
+    const ux = round1(Math.max(4, Math.min(targetPanel.cutLength - 4, mo.x)));
+    const vy = round1(Math.max(4, Math.min(targetPanel.cutWidth - 4, mo.y)));
+    const localPos = localPanelToModulePos(
+      targetPanel,
+      ux,
+      vy,
+      targetPanel.thickness / 2 + 0.35,
+    );
+    const localNormal = {...targetPanel.axisMap.nAxis};
+    const worldPos = transformLocalToRoomWorld(
+      localPos,
+      targetPanel.moduleOriginWorld,
+      targetPanel.moduleRotationYRad,
+    );
+    const worldNormal = rotateVectorY(
+      localNormal,
+      targetPanel.moduleRotationYRad,
+    );
+    result.push({
+      id: `manual_${mo.id}`,
+      panelId: targetPanel.id,
+      moduleId: targetPanel.moduleId,
+      panelCode: targetPanel.code,
+      kind: 'custom_hole',
+      label: mo.label || `Lỗ tùy chọn Ø${mo.diameter}`,
+      face: 'front',
+      x: ux,
+      y: vy,
+      diameter: mo.diameter,
+      depth: Math.min(targetPanel.thickness + 1, mo.depth),
+      localPos,
+      localNormal,
+      worldPos,
+      worldNormal,
+      customColorHex: mo.colorHex ?? '#0284C7',
+    });
+  }
+  return result;
+}
+

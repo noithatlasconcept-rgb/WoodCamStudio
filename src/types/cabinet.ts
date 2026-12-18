@@ -16,9 +16,24 @@ export type ModuleLibraryCategory = 'kitchen' | 'closet' | 'living';
 
 export type DoorOverlayType = 'full_overlay' | 'half_overlay' | 'inset';
 
-export type DoorSwingType = 'left' | 'right' | 'double' | 'flip_up' | 'none';
+export type DoorSwingType =
+  | 'left'
+  | 'right'
+  | 'double'
+  | 'flip_up'
+  | 'sliding_2'
+  | 'sliding_3'
+  | 'none';
 
-export type DoorFaceStyle = 'flat' | 'shaker' | 'glass_alu';
+export type DoorFaceStyle =
+  | 'flat'
+  | 'shaker'
+  | 'glass_alu'
+  | 'fluted'
+  | 'louver'
+  | 'bevel_45';
+
+export type DrawerFrontMountStyle = 'overlay' | 'inset' | 'inner_hidden';
 
 export type HandleStyle = 'bar' | 'gola' | 'j_pull' | 'push_open';
 
@@ -45,8 +60,36 @@ export interface CabinetColumnConfig {
   drawerCount: number; // Số ngăn kéo riêng của khoang
   drawersPosition: 'bottom' | 'top'; // Vị trí cụm ngăn kéo
   doorMode: DoorSwingType; // Kiểu cánh riêng của khoang
+  doorStyle?: DoorFaceStyle; // Kiểu mặt cánh riêng của khoang (nếu khác tủ)
+  doorOverlay?: DoorOverlayType; // Kiểu phủ cánh riêng của khoang
   applianceNicheHeight: number; // Khoang hở lắp lò nướng / vi sóng (mm)
   blindFillerWidth?: number; // Tấm che góc mù tủ góc chữ L (mm)
+}
+
+/**
+ * Gắn Cánh tủ & Thoại (Ngăn kéo / Hộc kéo) trực tiếp vào từng ô không gian chia
+ * (phát sinh từ vách đứng / đợt ngang / khoang chia bên trong thùng tủ).
+ */
+export interface CompartmentSpaceAttachment {
+  id: string;
+  spaceKey: string;
+  label: string;
+  xMinMm: number; // Mép lọt lòng trái tính từ mép trái tủ (mm)
+  xMaxMm: number; // Mép lọt lòng phải tính từ mép trái tủ (mm)
+  yMinMm: number; // Mép lọt lòng dưới tính từ sàn tủ (mm)
+  yMaxMm: number; // Mép lọt lòng trên tính từ sàn tủ (mm)
+  // Gắn thoại (ngăn kéo / hộc kéo) theo ô chia
+  drawerCount: number; // 0 = không gắn thoại
+  drawerFrontStyle?: DrawerFrontMountStyle; // Mặt phủ / Mặt lọt / Thoại âm trong cánh
+  drawerSlideType?: DrawerSlideType;
+  drawerDepthMm?: number; // 0 = tự động theo chiều sâu thùng
+  drawerHandleStyle?: HandleStyle;
+  // Gắn cánh tủ theo ô chia
+  doorMode: DoorSwingType;
+  doorStyle?: DoorFaceStyle;
+  doorOverlay?: DoorOverlayType;
+  doorHandleStyle?: HandleStyle;
+  frontMaterialId?: string; // Vật liệu riêng cho cánh / mặt thoại ô này
 }
 
 // -----------------------------------------------------------------------------
@@ -360,15 +403,65 @@ export interface CustomFunctionalPanel {
 
 export type SideToFloorMode = 'none' | 'both' | 'left' | 'right';
 
+export type ScribeEdgeCoverMode = 'full_overlay' | 'half_overlay' | 'none';
+
 export interface ScribeFillersConfig {
-  leftEnabled: boolean; // Nẹp gia giảm tường trái
-  leftWidth: number; // Rộng nẹp trái (mm, mặc định 50)
-  rightEnabled: boolean; // Nẹp gia giảm tường phải
-  rightWidth: number; // Rộng nẹp phải (mm, mặc định 50)
-  topEnabled: boolean; // Len nóc / Nẹp gia giảm trần
-  topHeight: number; // Cao len nóc (mm, mặc định 80)
-  frontSetback: number; // Lùi vào so với mép trước thùng (mm; 0 = bằng thùng, số âm = nhô bằng cánh)
+  leftEnabled: boolean; // Nẹp gia giảm tường trái (tích hợp trong W)
+  leftWidth: number; // Rộng phần nẹp gia giảm trái (mm, mặc định 50)
+  rightEnabled: boolean; // Nẹp gia giảm tường phải (tích hợp trong W)
+  rightWidth: number; // Rộng phần nẹp gia giảm phải (mm, mặc định 50)
+  topEnabled: boolean; // Len nóc / Nẹp gia giảm trần (tích hợp trong H)
+  topHeight: number; // Cao phần len nóc trần (mm, mặc định 80)
+  edgeCoverMode?: ScribeEdgeCoverMode; // Phủ cạnh / Nửa cạnh / Không phủ cạnh
+  frontSetback: number; // Lùi vào so với mép trước thùng (mm; 0 = bằng thùng)
   matchFrontMaterial: boolean; // true = dùng vật liệu cánh, false = dùng vật liệu thùng
+}
+
+export interface BaseFrameConfig {
+  woodFrameMode: 'integrated' | 'detachable_box'; // Khung liên kết trực tiếp / Hộp khung chân rời gắn vào đáy
+  woodSideRails: boolean; // Đóng 2 thanh hông khung chân gỗ trái/phải khép kín hộp
+  plasticFrontKickplate: boolean; // Tấm len che mặt trước kẹp chân tăng nhựa
+  plasticLegCols: number; // Số cột chân nhựa theo chiều rộng (2=4 chân, 3=6 chân, 4=8 chân)
+  plasticLegFrontSetback: number; // Thụt lùi chân nhựa từ mép trước (mm, mặc định 65)
+  plasticLegBackSetback: number; // Thụt lùi chân nhựa từ mép sau (mm, mặc định 60)
+  plasticLegDiameter: number; // Đường kính thân chân nhựa (mm, mặc định 38)
+  attachToCarcass: boolean; // Tự động tạo lỗ liên kết khung chân / đế chân nhựa vào đáy tủ
+}
+
+export type DoorStopperPlacement =
+  | 'top'
+  | 'bottom'
+  | 'top_bottom'
+  | 'center_vertical'
+  | 'sides';
+
+export interface DoorStopperConfig {
+  enabled: boolean;
+  placement: DoorStopperPlacement; // Vị trí thanh chặn cánh
+  widthMm: number; // Bản rộng thanh chặn cánh (20..100mm, mặc định 40)
+  setbackMm: number; // Lùi từ mặt trước thùng tủ (mm, mặc định 19mm cho cánh lọt 17mm)
+}
+
+export type NotchCornerRelief = 'dogbone' | 'tbone' | 'none';
+
+export interface PanelNotchConfig {
+  enabled: boolean; // Tự động khấu ván giao nhau (half-lap)
+  clearanceMm: number; // Khe hở lắp ráp khe khấu (mm, mặc định 0.4)
+  toolDiameterMm: number; // Đường kính dao CNC để khử góc (mm, mặc định 6)
+  cornerRelief: NotchCornerRelief; // Khử góc dao: Tai chó (Dogbone) / Chữ T (T-Bone) / Không
+}
+
+export interface PanelNotchSpec {
+  id: string;
+  withPanelLocalId: string;
+  withPanelCode: string;
+  edge: 'u_min' | 'u_max' | 'v_min' | 'v_max';
+  startAlongEdge: number; // mm along edge
+  endAlongEdge: number; // mm along edge
+  depth: number; // mm into panel
+  cornerRelief: NotchCornerRelief;
+  toolDiameterMm: number;
+  reliefCentersUV: ContourPoint2D[]; // Exact CNC relief drill centers in panel UV mm
 }
 
 export interface CabinetConfig {
@@ -390,7 +483,10 @@ export interface CabinetConfig {
   plinthBarCount?: number; // Số lượng thanh len chân gỗ ngang (1..4, mặc định 2)
   plinthCrossBraces?: number; // Số thanh đố chống sâu giữa các thanh len chân (0..4)
   plinthRecess?: number; // Khoảng thụt lùi mặt trước len chân (mm, mặc định 40)
-  scribeFillers?: ScribeFillersConfig; // Nẹp gia giảm 3 bên (trái, phải) & len nóc trần
+  baseFrame?: BaseFrameConfig; // Cấu trúc khung chân gỗ & chân tăng nhựa gắn vào tủ
+  scribeFillers?: ScribeFillersConfig; // Nẹp gia giảm 3 bên & len nóc trần tích hợp trong W×H
+  doorStopper?: DoorStopperConfig; // Chi tiết thanh chặn cánh
+  panelNotchConfig?: PanelNotchConfig; // Khấu ván giao nhau có khử góc dao
   doorGap: number; // Khe hở cánh (mm, mặc định 3)
   backInset: number; // Khoảng lùi rãnh hậu từ mép sau (mm, mặc định 16)
   grooveDepth: number; // Chiều sâu rãnh hậu (mm, mặc định 8)
@@ -420,6 +516,8 @@ export interface CabinetConfig {
   // Custom Block Builder: selective structural shell panels & functional panels
   customShell?: CustomShellOptions;
   customPanels?: CustomFunctionalPanel[];
+  // Mounted doors & drawers ("thoại") attached to specific subdivided interior spaces
+  spaceAttachments?: CompartmentSpaceAttachment[];
 }
 
 export interface ContourPoint2D {
@@ -444,6 +542,7 @@ export interface CabinetModule {
   manualEdgeOverrides: Record<string, EdgeBanding>;
   panelMaterialOverrides: Record<string, string>; // localId -> ProjectMaterial.id
   panelContourOverrides?: Record<string, PanelContourOverride>; // localId -> custom 2D polygon
+  panelPositionOverrides?: Record<string, Vec3>; // localId -> {x: dx, y: dy, z: dz} clamped inside cabinet W×H×D
 }
 
 export type PanelRole =
@@ -459,9 +558,11 @@ export type PanelRole =
   | 'slanted_shelf'
   | 'corner_filler'
   | 'scribe_filler'
+  | 'door_stopper'
   | 'door_left'
   | 'door_right'
   | 'door_flip_up'
+  | 'door_sliding'
   | 'drawer_front'
   | 'drawer_side'
   | 'drawer_back'
@@ -493,6 +594,8 @@ export interface Panel {
   hasGrain: boolean;
   hasManualEdge: boolean;
   hasCustomMaterial: boolean;
+  hasManualPosition?: boolean;
+  homeLocalPosition?: Vec3;
   thickness: number;
   finishedLength: number;
   finishedWidth: number;
@@ -512,10 +615,12 @@ export interface Panel {
   handleStyle?: HandleStyle;
   customContour?: ContourPoint2D[]; // Custom 2D geometric contour in panel UV mm coordinates
   customContourLabel?: string;
+  autoNotches?: PanelNotchSpec[]; // Auto-detected orthogonal intersection notches with dogbone/T-bone relief
   animation?: {
-    kind: 'door_left' | 'door_right' | 'door_flip_up' | 'drawer';
+    kind: 'door_left' | 'door_right' | 'door_flip_up' | 'door_sliding' | 'drawer';
     pivot?: Vec3;
     pullDistance?: number;
+    slideDistanceX?: number;
     drawerIndex?: number;
   };
   axisMap: {

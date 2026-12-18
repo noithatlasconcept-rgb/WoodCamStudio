@@ -15,6 +15,7 @@ import {
   Layers,
   LayoutGrid,
   Magnet,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -38,12 +39,14 @@ import {
   snapManualPosition,
 } from '../engine/manualNesting';
 import {
+  CabinetModule,
   CamMachineSetup,
   CncLayerConfig,
   NestedSheet,
   NestingAlgorithmId,
   NestingConfig,
   NestingResult,
+  Panel,
   PlacedPanel,
   StockOffcut,
 } from '../types/cabinet';
@@ -62,6 +65,14 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain'
 }
 
 interface NestingSidebarProps {
+  modules: CabinetModule[];
+  panels: Panel[];
+  attachedJoineryModuleIds: Set<string>;
+  nestingTargetModuleIds: string[];
+  onChangeNestingTargetModuleIds: (ids: string[]) => void;
+  nestingStale: boolean;
+  lastNestedModuleCodes: string[];
+  onClearNesting: () => void;
   nestingConfig: NestingConfig;
   onChangeConfig: (next: NestingConfig) => void;
   camSetup: CamMachineSetup;
@@ -79,6 +90,14 @@ interface NestingSidebarProps {
 }
 
 export const NestingSidebar: React.FC<NestingSidebarProps> = ({
+  modules,
+  panels,
+  attachedJoineryModuleIds,
+  nestingTargetModuleIds,
+  onChangeNestingTargetModuleIds,
+  nestingStale,
+  lastNestedModuleCodes,
+  onClearNesting,
   nestingConfig,
   onChangeConfig,
   camSetup,
@@ -94,6 +113,33 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
   onDownloadAllNC,
   onDownloadCurrentDXF,
 }) => {
+  const validTargetIds = useMemo(
+    () =>
+      nestingTargetModuleIds.filter((id) => modules.some((m) => m.id === id)),
+    [nestingTargetModuleIds, modules],
+  );
+  const panelCountByModule = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of panels) {
+      map.set(p.moduleId, (map.get(p.moduleId) ?? 0) + 1);
+    }
+    return map;
+  }, [panels]);
+  const selectedPanelCount = useMemo(
+    () =>
+      validTargetIds.reduce(
+        (sum, id) => sum + (panelCountByModule.get(id) ?? 0),
+        0,
+      ),
+    [validTargetIds, panelCountByModule],
+  );
+  const toggleNestModule = (id: string) => {
+    if (validTargetIds.includes(id)) {
+      onChangeNestingTargetModuleIds(validTargetIds.filter((x) => x !== id));
+    } else {
+      onChangeNestingTargetModuleIds([...validTargetIds, id]);
+    }
+  };
   const [offcutLen, setOffcutLen] = useState(1100);
   const [offcutWid, setOffcutWid] = useState(800);
   const [offcutThk, setOffcutThk] = useState(17);
@@ -157,15 +203,144 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
   };
 
   return (
-    <div className="divide-y divide-slate-200">
+    <div className="divide-y divide-white/[0.08]">
+      {/* 0. Chọn hệ tủ chạy xếp ván Nesting (Manual Trigger) */}
+      <section className="space-y-2.5 bg-[#10141E] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-semibold text-slate-100">
+              Chọn hệ tủ chạy Nesting ({validTargetIds.length}/{modules.length})
+            </h2>
+            <p className="text-[10px] text-slate-400">
+              Không tự chạy — chọn từng hệ tủ cần xếp ván rồi nhấn chạy
+            </p>
+          </div>
+          {modules.length > 0 && (
+            <div className="flex items-center gap-1.5 shrink-0 text-[10px]">
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeNestingTargetModuleIds(modules.map((m) => m.id))
+                }
+                className="font-medium text-blue-400 hover:underline"
+              >
+                Tất cả
+              </button>
+              <span className="text-slate-600">·</span>
+              <button
+                type="button"
+                onClick={() => onChangeNestingTargetModuleIds([])}
+                className="font-medium text-slate-400 hover:text-slate-200"
+              >
+                Bỏ chọn
+              </button>
+            </div>
+          )}
+        </div>
+
+        {modules.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-white/[0.12] bg-[#141822] p-3 text-center text-[11px] text-slate-400">
+            Chưa có hệ tủ nào trong đơn hàng.
+          </div>
+        ) : (
+          <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+            {modules.map((mod) => {
+              const checked = validTargetIds.includes(mod.id);
+              const pCount = panelCountByModule.get(mod.id) ?? 0;
+              const hasJoinery = attachedJoineryModuleIds.has(mod.id);
+              return (
+                <label
+                  key={mod.id}
+                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                    checked
+                      ? 'border-blue-500/45 bg-blue-500/12'
+                      : 'border-white/[0.08] bg-[#141822] hover:border-white/[0.16]'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleNestModule(mod.id)}
+                      className="h-3.5 w-3.5 shrink-0 rounded border-white/[0.2] text-blue-600"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10px] font-bold text-blue-400">
+                          {mod.code}
+                        </span>
+                        <span className="truncate text-[11px] font-medium text-slate-200">
+                          {mod.label}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 tabular-nums">
+                        {pCount} tấm
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 font-mono text-[10px] ${
+                      hasJoinery ? 'text-emerald-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {hasJoinery ? '+ CNC' : 'Chỉ cắt biên'}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        {nestingResult && nestingStale && (
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-amber-300">
+            Thiết kế, liên kết hoặc lựa chọn hệ tủ đã thay đổi — nhấn chạy lại để cập nhật sơ đồ.
+          </div>
+        )}
+
+        {nestingResult && lastNestedModuleCodes.length > 0 && !nestingStale && (
+          <div className="text-[10px] text-emerald-400 font-mono">
+            Đã xếp: {lastNestedModuleCodes.join(', ')}
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5 pt-0.5">
+          <button
+            type="button"
+            disabled={validTargetIds.length === 0 || isComputing}
+            onClick={onRecompute}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+          >
+            {isComputing ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+            <span>
+              Chạy Nesting ({validTargetIds.length} tủ · {selectedPanelCount}{' '}
+              tấm)
+            </span>
+          </button>
+          {nestingResult && (
+            <button
+              type="button"
+              onClick={onClearNesting}
+              title="Xóa kết quả sơ đồ cắt hiện tại"
+              className="flex items-center justify-center rounded-lg border border-white/[0.1] bg-[#141822] p-2 text-slate-400 hover:border-red-500/40 hover:bg-red-500/12 hover:text-red-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* 1. Cấu hình Post máy, Dao cắt (Tool Notes) & Layer CNC */}
       <section className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-xs font-semibold text-slate-900">
+            <h2 className="text-xs font-semibold text-slate-100">
               Post máy, Dao cắt & Layer CNC
             </h2>
-            <p className="truncate text-[11px] text-slate-500">
+            <p className="truncate text-[11px] text-slate-400">
               {camSetup.post.machineName} ({camSetup.post.fileExtension})
             </p>
           </div>
@@ -175,32 +350,32 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
           <button
             type="button"
             onClick={() => onOpenCamModal('post')}
-            className="flex flex-col items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-2 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:bg-blue-50/50 hover:text-blue-700"
+            className="flex flex-col items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-[#141822] px-1.5 py-2 text-[11px] font-medium text-slate-500 hover:border-blue-500/60 hover:bg-blue-500/12 hover:text-blue-300"
           >
-            <Cpu className="h-3.5 w-3.5 text-blue-600" />
+            <Cpu className="h-3.5 w-3.5 text-blue-400" />
             <span>Post H/F</span>
           </button>
           <button
             type="button"
             onClick={() => onOpenCamModal('tools')}
-            className="flex flex-col items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-2 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:bg-blue-50/50 hover:text-blue-700"
+            className="flex flex-col items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-[#141822] px-1.5 py-2 text-[11px] font-medium text-slate-500 hover:border-blue-500/60 hover:bg-blue-500/12 hover:text-blue-300"
           >
-            <Wrench className="h-3.5 w-3.5 text-amber-600" />
+            <Wrench className="h-3.5 w-3.5 text-amber-400" />
             <span>Dao ({camSetup.tools.length})</span>
           </button>
           <button
             type="button"
             onClick={() => onOpenCamModal('layers')}
-            className="flex flex-col items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-2 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:bg-blue-50/50 hover:text-blue-700"
+            className="flex flex-col items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-[#141822] px-1.5 py-2 text-[11px] font-medium text-slate-500 hover:border-blue-500/60 hover:bg-blue-500/12 hover:text-blue-300"
           >
-            <Layers className="h-3.5 w-3.5 text-emerald-600" />
+            <Layers className="h-3.5 w-3.5 text-emerald-400" />
             <span>Cấu hình Layer</span>
           </button>
         </div>
 
         {/* Live Layer Execution Order List */}
         <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span className="font-medium">Thứ tự chạy Layer xuất G-code</span>
             <span className="font-mono">
               {sortedLayers.filter((l) => l.enabled).length}/
@@ -208,14 +383,14 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
             </span>
           </div>
 
-          <div className="max-h-56 overflow-y-auto rounded-md border border-slate-200 divide-y divide-slate-100">
+          <div className="max-h-56 overflow-y-auto rounded-md border border-white/[0.08] divide-y divide-white/[0.06]">
             {sortedLayers.map((layer, idx) => {
               const tool = toolsById.get(layer.toolId);
               return (
                 <div
                   key={layer.id}
                   className={`flex items-center justify-between gap-1.5 px-2 py-1.5 ${
-                    layer.enabled ? 'bg-white' : 'bg-slate-50 opacity-50'
+                    layer.enabled ? 'bg-[#141822]' : 'bg-[#10141E] opacity-50'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -226,7 +401,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
                       type="checkbox"
                       checked={layer.enabled}
                       onChange={() => toggleLayerEnabled(layer.id)}
-                      className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 text-blue-600"
+                      className="h-3.5 w-3.5 shrink-0 rounded border-white/[0.12] text-blue-400"
                     />
                     <span
                       className="h-2.5 w-2.5 shrink-0 rounded-xs"
@@ -235,13 +410,13 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenCamModal('layers')}
-                      className="min-w-0 text-left hover:text-blue-700"
+                      className="min-w-0 text-left hover:text-blue-300"
                       title={layer.label}
                     >
-                      <div className="truncate font-mono text-[10px] font-semibold text-slate-800">
+                      <div className="truncate font-mono text-[10px] font-semibold text-slate-200">
                         {layer.layerCode}
                       </div>
-                      <div className="truncate text-[10px] text-slate-500">
+                      <div className="truncate text-[10px] text-slate-400">
                         {tool ? `T${tool.toolNumber} Ø${tool.diameter}mm` : '—'}
                       </div>
                     </button>
@@ -252,7 +427,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
                       type="button"
                       disabled={idx === 0}
                       onClick={() => reorderLayer(idx, -1)}
-                      className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-25"
+                      className="rounded p-0.5 text-slate-400 hover:bg-[#141822]/[0.08] hover:text-slate-100 disabled:opacity-25"
                       title="Đưa lên chạy trước"
                     >
                       <ArrowUp className="h-3 w-3" />
@@ -261,7 +436,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
                       type="button"
                       disabled={idx === sortedLayers.length - 1}
                       onClick={() => reorderLayer(idx, 1)}
-                      className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-25"
+                      className="rounded p-0.5 text-slate-400 hover:bg-[#141822]/[0.08] hover:text-slate-100 disabled:opacity-25"
                       title="Đưa xuống chạy sau"
                     >
                       <ArrowDown className="h-3 w-3" />
@@ -277,7 +452,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
       {/* 2. Thuật toán tối ưu KSU & Khổ ván */}
       <section className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-slate-900">
+          <h2 className="text-xs font-semibold text-slate-100">
             Xếp ván KSU tự động
           </h2>
           <div className="flex items-center gap-1">
@@ -286,7 +461,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
                 type="button"
                 onClick={onResetManualEdits}
                 title="Hủy bố trí thủ công, trả về kết quả tự động"
-                className="flex items-center gap-1 rounded border border-orange-200 bg-orange-50 px-2 py-1 text-[11px] font-medium text-orange-800 hover:bg-orange-100"
+                className="flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/25"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Về tự động</span>
@@ -296,7 +471,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
               type="button"
               onClick={onRecompute}
               disabled={isComputing}
-              className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="flex items-center gap-1 rounded border border-white/[0.08] bg-[#141822] px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-[#141822]/[0.06] disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${isComputing ? 'animate-spin' : ''}`} />
               <span>Tối ưu</span>
@@ -305,7 +480,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-slate-600">
+          <label className="mb-1 block text-[11px] font-medium text-slate-400">
             Chiến lược xếp ván
           </label>
           <select
@@ -313,7 +488,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
             onChange={(e) =>
               update('algorithm', e.target.value as NestingAlgorithmId)
             }
-            className="h-8 w-full rounded border border-slate-200 bg-white px-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 text-xs text-slate-100 focus:border-blue-600 focus:outline-none"
           >
             <option value="auto_best">
               KSU Auto Best (So sánh 4 thuật toán)
@@ -326,24 +501,24 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
         </div>
 
         {nestingResult && nestingResult.benchmarks.length > 0 && (
-          <div className="rounded border border-slate-200">
+          <div className="rounded border border-white/[0.08]">
             <table className="w-full border-collapse text-left text-[11px]">
-              <thead className="bg-slate-50 text-slate-600">
-                <tr className="border-b border-slate-200">
+              <thead className="bg-[#10141E] text-slate-400">
+                <tr className="border-b border-white/[0.08]">
                   <th className="px-2 py-1 font-medium">Thuật toán</th>
                   <th className="px-1.5 py-1 text-right font-medium">Ván</th>
                   <th className="px-1.5 py-1 text-right font-medium">Tận dụng</th>
                   <th className="px-2 py-1 text-right font-medium">Đề-xê</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+              <tbody className="divide-y divide-white/[0.06] font-mono tabular-nums">
                 {nestingResult.benchmarks.map((b) => (
                   <tr
                     key={b.algorithm}
                     className={
                       b.selected
-                        ? 'bg-blue-50/70 font-semibold text-blue-900'
-                        : 'text-slate-700'
+                        ? 'bg-blue-500/15 font-semibold text-blue-200'
+                        : 'text-slate-500'
                     }
                   >
                     <td className="px-2 py-1 font-sans text-[11px]">
@@ -365,7 +540,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
 
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-600">
+            <label className="mb-1 block text-[11px] font-medium text-slate-400">
               Dài ván X (mm)
             </label>
             <NumericInput
@@ -374,11 +549,11 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
               max={3600}
               step={10}
               onChange={(v) => update('sheetLength', v)}
-              className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+              className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-600">
+            <label className="mb-1 block text-[11px] font-medium text-slate-400">
               Rộng ván Y (mm)
             </label>
             <NumericInput
@@ -387,14 +562,14 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
               max={2440}
               step={10}
               onChange={(v) => update('sheetWidth', v)}
-              className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+              className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
             />
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-600">
+            <label className="mb-1 block text-[11px] font-medium text-slate-400">
               Lẹm biên (mm)
             </label>
             <NumericInput
@@ -403,11 +578,11 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
               max={50}
               step={1}
               onChange={(v) => update('trimMargin', v)}
-              className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+              className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-600">
+            <label className="mb-1 block text-[11px] font-medium text-slate-400">
               Mạch dao Kerf (mm)
             </label>
             <NumericInput
@@ -419,52 +594,52 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
               onChange={(v) =>
                 onChangeConfig({...nestingConfig, kerf: v, toolDiameter: v})
               }
-              className="h-8 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+              className="h-8 w-full rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-600 focus:outline-none"
             />
           </div>
         </div>
 
         <div className="space-y-2 pt-1">
           <label className="flex cursor-pointer items-center justify-between">
-            <span className="text-xs text-slate-700">Khóa xoay 90° vân gỗ</span>
+            <span className="text-xs text-slate-500">Khóa xoay 90° vân gỗ</span>
             <input
               type="checkbox"
               checked={nestingConfig.lockGrain}
               onChange={(e) => update('lockGrain', e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
             />
           </label>
           <label className="flex cursor-pointer items-center justify-between">
-            <span className="text-xs text-slate-700">
+            <span className="text-xs text-slate-500">
               Onion Skin (chừa {nestingConfig.onionSkinThickness}mm tấm nhỏ)
             </span>
             <input
               type="checkbox"
               checked={nestingConfig.enableOnionSkin}
               onChange={(e) => update('enableOnionSkin', e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
             />
           </label>
           <label className="flex cursor-pointer items-center justify-between">
-            <span className="text-xs text-slate-700">
+            <span className="text-xs text-slate-500">
               Cầu giữ tấm (Tabs) lượt cuối
             </span>
             <input
               type="checkbox"
               checked={nestingConfig.enableTabs}
               onChange={(e) => update('enableTabs', e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
             />
           </label>
           <label className="flex cursor-pointer items-center justify-between">
-            <span className="text-xs text-slate-700">
+            <span className="text-xs text-slate-500">
               Hiện thứ tự cắt TSP
             </span>
             <input
               type="checkbox"
               checked={nestingConfig.showToolpathOrder}
               onChange={(e) => update('showToolpathOrder', e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
             />
           </label>
         </div>
@@ -473,10 +648,10 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
       {/* 3. Kho ván dư tái sử dụng */}
       <section className="space-y-2 p-4">
         <div className="flex items-baseline justify-between">
-          <h2 className="text-xs font-semibold text-slate-900">
+          <h2 className="text-xs font-semibold text-slate-100">
             Kho ván dư (Đề-xê)
           </h2>
-          <span className="font-mono text-[11px] text-slate-500">
+          <span className="font-mono text-[11px] text-slate-400">
             {nestingConfig.stockOffcuts.length} tấm
           </span>
         </div>
@@ -489,7 +664,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
             step={10}
             onChange={setOffcutLen}
             placeholder="Dài"
-            className="h-7 rounded border border-slate-200 bg-white px-2 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
+            className="h-7 rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
           />
           <NumericInput
             value={offcutWid}
@@ -498,12 +673,12 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
             step={10}
             onChange={setOffcutWid}
             placeholder="Rộng"
-            className="h-7 rounded border border-slate-200 bg-white px-2 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
+            className="h-7 rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
           />
           <select
             value={offcutThk}
             onChange={(e) => setOffcutThk(Number(e.target.value))}
-            className="h-7 rounded border border-slate-200 bg-white px-1 font-mono text-[11px]"
+            className="h-7 rounded border border-white/[0.08] bg-[#141822] px-1 font-mono text-[11px]"
           >
             <option value={17}>17mm</option>
             <option value={18}>18mm</option>
@@ -514,7 +689,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
         <button
           type="button"
           onClick={addStockOffcut}
-          className="flex w-full items-center justify-center gap-1 rounded border border-dashed border-slate-300 bg-white py-1.5 text-[11px] font-medium text-slate-700 hover:border-blue-500 hover:text-blue-700"
+          className="flex w-full items-center justify-center gap-1 rounded border border-dashed border-white/[0.12] bg-[#141822] py-1.5 text-[11px] font-medium text-slate-500 hover:border-blue-500 hover:text-blue-300"
         >
           <Plus className="h-3 w-3" />
           <span>Thêm ván dư ưu tiên xếp trước</span>
@@ -525,15 +700,15 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
             {nestingConfig.stockOffcuts.map((off) => (
               <div
                 key={off.id}
-                className="flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]"
+                className="flex items-center justify-between rounded border border-white/[0.08] bg-[#10141E] px-2 py-1 text-[11px]"
               >
-                <span className="font-mono text-slate-700 tabular-nums">
+                <span className="font-mono text-slate-500 tabular-nums">
                   {off.length}×{off.width}×{off.thickness} mm
                 </span>
                 <button
                   type="button"
                   onClick={() => removeStockOffcut(off.id)}
-                  className="text-slate-400 hover:text-red-600"
+                  className="text-slate-400 hover:text-red-400"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -546,22 +721,22 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
       {/* 4. Xuất file CNC */}
       <section className="space-y-2.5 p-4">
         {nestingResult && (
-          <div className="grid grid-cols-3 divide-x divide-slate-200 rounded-md border border-slate-200 bg-slate-50/70 py-2 text-center">
+          <div className="grid grid-cols-3 divide-x divide-white/[0.08] rounded-md border border-white/[0.08] bg-[#10141E] py-2 text-center">
             <div className="px-1">
-              <div className="text-[10px] text-slate-500">Tổng ván</div>
-              <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+              <div className="text-[10px] text-slate-400">Tổng ván</div>
+              <div className="font-mono text-xs font-semibold text-slate-100 tabular-nums">
                 {nestingResult.sheets.length} tấm
               </div>
             </div>
             <div className="px-1">
-              <div className="text-[10px] text-slate-500">Đường cắt</div>
-              <div className="font-mono text-xs font-semibold text-blue-700 tabular-nums">
+              <div className="text-[10px] text-slate-400">Đường cắt</div>
+              <div className="font-mono text-xs font-semibold text-blue-400 tabular-nums">
                 {nestingResult.totalCutLengthM} m
               </div>
             </div>
             <div className="px-1">
-              <div className="text-[10px] text-slate-500">Ước tính CNC</div>
-              <div className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+              <div className="text-[10px] text-slate-400">Ước tính CNC</div>
+              <div className="font-mono text-xs font-semibold text-emerald-400 tabular-nums">
                 {nestingResult.totalEstimatedMinutes} phút
               </div>
             </div>
@@ -586,7 +761,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
             type="button"
             disabled={!nestingResult || nestingResult.sheets.length === 0}
             onClick={onDownloadAllNC}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            className="flex items-center justify-center gap-1.5 rounded-md border border-white/[0.08] bg-[#141822] px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-[#141822]/[0.06] disabled:opacity-40"
           >
             <FileCode2 className="h-3.5 w-3.5" />
             <span>Tất cả {camSetup.post.fileExtension}</span>
@@ -595,7 +770,7 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
             type="button"
             disabled={!activeSheet}
             onClick={onDownloadCurrentDXF}
-            className="flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            className="flex items-center justify-center gap-1.5 rounded-md border border-white/[0.08] bg-[#141822] px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-[#141822]/[0.06] disabled:opacity-40"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Xuất DXF 2D</span>
@@ -607,6 +782,12 @@ export const NestingSidebar: React.FC<NestingSidebarProps> = ({
 };
 
 interface NestingViewportProps {
+  theme?: 'dark' | 'light';
+  selectedModuleCount: number;
+  selectedPanelCount: number;
+  nestingStale: boolean;
+  lastNestedModuleCodes: string[];
+  onRunNesting: () => void;
   nestingResult: NestingResult | null;
   nestingConfig: NestingConfig;
   camSetup: CamMachineSetup;
@@ -620,6 +801,12 @@ interface NestingViewportProps {
 }
 
 export const NestingViewport: React.FC<NestingViewportProps> = ({
+  theme = 'dark',
+  selectedModuleCount,
+  selectedPanelCount,
+  nestingStale,
+  lastNestedModuleCodes,
+  onRunNesting,
   nestingResult,
   nestingConfig,
   camSetup,
@@ -631,6 +818,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
   onResetManualEdits,
   isComputing,
 }) => {
+  const isLight = theme === 'light';
   const [viewMode, setViewMode] = useState<'svg' | 'gcode'>('svg');
   const [manualMode, setManualMode] = useState(false);
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -904,7 +1092,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
   if (isComputing && !nestingResult) {
     return (
-      <div className="flex h-full items-center justify-center bg-slate-50 text-xs text-slate-500">
+      <div className="flex h-full items-center justify-center bg-[#10141E] text-xs text-slate-400">
         Đang chạy tối ưu hóa KSU trên Web Worker...
       </div>
     );
@@ -912,10 +1100,36 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
   if (!activeSheet) {
     return (
-      <div className="flex h-full flex-col items-center justify-center bg-slate-50 p-6 text-center">
-        <p className="text-sm font-semibold text-slate-900">
-          Chưa có sơ đồ cắt ván hợp lệ
-        </p>
+      <div className="flex h-full flex-col items-center justify-center bg-[#10141E] p-6 text-center">
+        <div className="max-w-md space-y-3 rounded-2xl border border-white/[0.08] bg-[#141822] p-6 shadow-xl">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/15 text-blue-400 ring-1 ring-blue-500/30">
+            <LayoutGrid className="h-5 w-5" />
+          </div>
+          <h3 className="text-sm font-semibold text-slate-100">
+            {selectedModuleCount > 0
+              ? 'Sẵn sàng xếp ván Nesting KSU'
+              : 'Chưa chọn hệ tủ để chạy Nesting'}
+          </h3>
+          <p className="text-xs leading-relaxed text-slate-400">
+            {selectedModuleCount > 0
+              ? `Phần mềm không tự động chạy Nesting. Đang chọn ${selectedModuleCount} hệ tủ (${selectedPanelCount} tấm ván) — nhấn nút bên dưới để chạy xếp ván tối ưu & tạo mã G-code.`
+              : 'Hãy tích chọn một hoặc nhiều hệ tủ ở cột bên trái rồi nhấn Chạy Nesting.'}
+          </p>
+          {selectedModuleCount > 0 && (
+            <button
+              type="button"
+              disabled={isComputing}
+              onClick={onRunNesting}
+              className="mt-1 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-500 disabled:opacity-40"
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span>
+                Chạy xếp ván Nesting ({selectedModuleCount} hệ tủ ·{' '}
+                {selectedPanelCount} tấm)
+              </span>
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -945,9 +1159,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
     );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-50">
+    <div className="flex h-full min-h-0 flex-col bg-[#10141E]">
       {/* Top Bar: Sheet Switcher + Manual Mode + View Mode */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#141822] px-4 py-2">
         <div className="flex items-center gap-1.5 overflow-x-auto">
           {sheets.map((s, idx) => {
             const active = idx === safeIdx;
@@ -961,16 +1175,16 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 }}
                 className={`rounded-md border px-2.5 py-1.5 text-left text-xs whitespace-nowrap transition-colors ${
                   active
-                    ? 'border-blue-600 bg-blue-50 font-semibold text-blue-950'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    ? 'border-blue-600 bg-blue-500/15 font-semibold text-blue-200'
+                    : 'border-white/[0.08] bg-[#141822] text-slate-400 hover:bg-[#141822]/[0.06]'
                 }`}
               >
                 <span>
                   {s.isStockOffcut ? `Kho #${s.sheetIndex}` : `Tấm #${s.sheetIndex}`}
                 </span>
-                <span className="mx-1.5 text-slate-300">·</span>
+                <span className="mx-1.5 text-slate-500">·</span>
                 <span>{s.materialLabel}</span>
-                <span className="mx-1.5 text-slate-300">·</span>
+                <span className="mx-1.5 text-slate-500">·</span>
                 <span className="font-mono tabular-nums">{s.utilizationPct}%</span>
               </button>
             );
@@ -985,7 +1199,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                 manualMode
                   ? 'border-orange-600 bg-orange-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'border-white/[0.08] bg-[#141822] text-slate-500 hover:bg-[#141822]/[0.06]'
               }`}
             >
               <Hand className="h-3.5 w-3.5" />
@@ -993,14 +1207,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             </button>
           )}
 
-          <div className="flex items-center rounded-md bg-slate-100 p-0.5">
+          <div className="flex items-center rounded-md bg-[#0F131C] p-0.5">
             <button
               type="button"
               onClick={() => setViewMode('svg')}
               className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
                 viewMode === 'svg'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#1E2536] text-slate-100 shadow-xs ring-1 ring-white/[0.08]'
+                  : 'text-slate-400 hover:text-slate-100'
               }`}
             >
               <LayoutGrid className="h-3.5 w-3.5" />
@@ -1011,8 +1225,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               onClick={() => setViewMode('gcode')}
               className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
                 viewMode === 'gcode'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#1E2536] text-slate-100 shadow-xs ring-1 ring-white/[0.08]'
+                  : 'text-slate-400 hover:text-slate-100'
               }`}
             >
               <Code2 className="h-3.5 w-3.5" />
@@ -1026,15 +1240,15 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
         <div className="relative flex flex-1 min-h-0 flex-col">
           {/* Manual Nesting Control Bar (appears when Manual Mode is active) */}
           {manualMode && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-200 bg-orange-50/70 px-4 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/12 px-4 py-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setSnapEnabled((v) => !v)}
                   className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium ${
                     snapEnabled
-                      ? 'border-orange-400 bg-white text-orange-800'
-                      : 'border-slate-200 bg-white text-slate-500'
+                      ? 'border-amber-500/60 bg-[#141822] text-amber-300'
+                      : 'border-white/[0.08] bg-[#141822] text-slate-400'
                   }`}
                 >
                   <Magnet className="h-3 w-3" />
@@ -1043,24 +1257,24 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
                 {selectedPart ? (
                   <>
-                    <span className="h-4 w-px bg-orange-200" />
-                    <span className="font-mono text-[11px] font-bold text-slate-900">
+                    <span className="h-4 w-px bg-amber-500/30" />
+                    <span className="font-mono text-[11px] font-bold text-slate-100">
                       {selectedPart.code}
                     </span>
 
                     <button
                       type="button"
                       onClick={handleManualRotateSelected}
-                      className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
+                      className="flex items-center gap-1 rounded border border-white/[0.08] bg-[#141822] px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-[#141822]/[0.06]"
                       title="Xoay tấm 90 độ (đồng bộ tọa độ lỗ khoan)"
                     >
-                      <RotateCw className="h-3 w-3 text-blue-600" />
+                      <RotateCw className="h-3 w-3 text-blue-400" />
                       <span>Xoay 90°</span>
                     </button>
 
                     {/* Direct X / Y numeric inputs */}
                     <div className="flex items-center gap-1">
-                      <span className="text-[11px] text-slate-500">X</span>
+                      <span className="text-[11px] text-slate-400">X</span>
                       <NumericInput
                         value={Math.round(selectedPart.x)}
                         min={0}
@@ -1069,9 +1283,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         onChange={(v) =>
                           handleManualMoveSelected(v, selectedPart.y)
                         }
-                        className="h-7 w-16 rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
+                        className="h-7 w-16 rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
                       />
-                      <span className="text-[11px] text-slate-500">Y</span>
+                      <span className="text-[11px] text-slate-400">Y</span>
                       <NumericInput
                         value={Math.round(selectedPart.y)}
                         min={0}
@@ -1080,7 +1294,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         onChange={(v) =>
                           handleManualMoveSelected(selectedPart.x, v)
                         }
-                        className="h-7 w-16 rounded border border-slate-200 bg-white px-1.5 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
+                        className="h-7 w-16 rounded border border-white/[0.08] bg-[#141822] px-1.5 font-mono text-[11px] tabular-nums focus:border-blue-600 focus:outline-none"
                       />
                     </div>
 
@@ -1094,7 +1308,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             selectedPart.y,
                           )
                         }
-                        className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+                        className="rounded border border-white/[0.08] bg-[#141822] p-1 text-slate-400 hover:bg-[#141822]/[0.08]"
                         title="Dịch trái 5mm"
                       >
                         <ArrowLeft className="h-3 w-3" />
@@ -1107,7 +1321,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             selectedPart.y,
                           )
                         }
-                        className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+                        className="rounded border border-white/[0.08] bg-[#141822] p-1 text-slate-400 hover:bg-[#141822]/[0.08]"
                         title="Dịch phải 5mm"
                       >
                         <ArrowRight className="h-3 w-3" />
@@ -1120,7 +1334,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             selectedPart.y + 5,
                           )
                         }
-                        className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+                        className="rounded border border-white/[0.08] bg-[#141822] p-1 text-slate-400 hover:bg-[#141822]/[0.08]"
                         title="Dịch lên 5mm"
                       >
                         <ArrowUp className="h-3 w-3" />
@@ -1133,7 +1347,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             selectedPart.y - 5,
                           )
                         }
-                        className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+                        className="rounded border border-white/[0.08] bg-[#141822] p-1 text-slate-400 hover:bg-[#141822]/[0.08]"
                         title="Dịch xuống 5mm"
                       >
                         <ArrowDown className="h-3 w-3" />
@@ -1142,13 +1356,13 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
 
                     {/* Cut Order shift */}
                     <div className="flex items-center gap-1">
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-slate-400">
                         Cắt #{selectedPart.cutOrder}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleShiftCutOrder(-1)}
-                        className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] hover:bg-slate-100"
+                        className="rounded border border-white/[0.08] bg-[#141822] px-1.5 py-0.5 text-[10px] hover:bg-[#141822]/[0.08]"
                         title="Cắt sớm hơn"
                       >
                         ↑
@@ -1156,7 +1370,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                       <button
                         type="button"
                         onClick={() => handleShiftCutOrder(1)}
-                        className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] hover:bg-slate-100"
+                        className="rounded border border-white/[0.08] bg-[#141822] px-1.5 py-0.5 text-[10px] hover:bg-[#141822]/[0.08]"
                         title="Cắt muộn hơn"
                       >
                         ↓
@@ -1172,7 +1386,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             handleMovePartToSheet(Number(e.target.value));
                           }
                         }}
-                        className="h-7 rounded border border-slate-200 bg-white px-2 text-[11px] text-slate-700"
+                        className="h-7 rounded border border-white/[0.08] bg-[#141822] px-2 text-[11px] text-slate-500"
                       >
                         <option value="">Chuyển sang tấm...</option>
                         {compatibleTargetSheets.map(({sheet, idx}) => (
@@ -1185,7 +1399,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     )}
                   </>
                 ) : (
-                  <span className="text-[11px] text-orange-900">
+                  <span className="text-[11px] text-amber-200">
                     Kéo thả trực tiếp bất kỳ tấm nào trên phôi ván để xếp thủ
                     công (tự đồng bộ tọa độ khoan CNC)
                   </span>
@@ -1196,7 +1410,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 <button
                   type="button"
                   onClick={handleAddBlankSheet}
-                  className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  className="flex items-center gap-1 rounded border border-white/[0.08] bg-[#141822] px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-[#141822]/[0.06]"
                 >
                   <Plus className="h-3 w-3" />
                   <span>Tấm trắng mới</span>
@@ -1205,7 +1419,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   <button
                     type="button"
                     onClick={onResetManualEdits}
-                    className="flex items-center gap-1 rounded border border-orange-300 bg-white px-2 py-1 text-[11px] font-medium text-orange-800 hover:bg-orange-100"
+                    className="flex items-center gap-1 rounded border border-amber-500/40 bg-[#141822] px-2 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/25"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>Khôi phục KSU</span>
@@ -1216,7 +1430,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           )}
 
           {/* Legend & Zoom */}
-          <div className="flex items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 py-1.5 text-[11px] text-slate-600">
+          <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] bg-[#141822]/95 px-4 py-1.5 text-[11px] text-slate-400">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {camSetup.layers
                 .filter((l) => l.enabled)
@@ -1226,7 +1440,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     key={l.id}
                     type="button"
                     onClick={() => onOpenCamModal('layers')}
-                    className="flex items-center gap-1 hover:text-slate-900"
+                    className="flex items-center gap-1 hover:text-slate-100"
                     title={`${l.label} (Nhấp để cấu hình dao & thứ tự layer)`}
                   >
                     <span
@@ -1248,14 +1462,14 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     Math.max(0.6, Math.round((z - 0.15) * 100) / 100),
                   )
                 }
-                className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.08] bg-[#141822] text-slate-400 hover:bg-[#141822]/[0.06]"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setZoom(1)}
-                className="h-6 rounded border border-slate-200 bg-white px-2 font-mono text-[11px] tabular-nums hover:bg-slate-50"
+                className="h-6 rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-[11px] tabular-nums hover:bg-[#141822]/[0.06]"
               >
                 {Math.round(zoom * 100)}%
               </button>
@@ -1266,7 +1480,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     Math.min(2.2, Math.round((z + 0.15) * 100) / 100),
                   )
                 }
-                className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                className="flex h-6 w-6 items-center justify-center rounded border border-white/[0.08] bg-[#141822] text-slate-400 hover:bg-[#141822]/[0.06]"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
@@ -1283,7 +1497,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               <svg
                 ref={svgRef}
                 viewBox={`${-pad} ${-pad} ${sheetW + pad * 2} ${sheetH + pad * 2}`}
-                className="h-auto w-full select-none rounded-md border border-slate-300 bg-white shadow-xs"
+                className="h-auto w-full select-none rounded-md border border-white/[0.12] bg-[#141822] shadow-xs"
                 onClick={() => setSelectedPartId(null)}
               >
                 {/* Raw Sheet */}
@@ -1292,8 +1506,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   y={0}
                   width={sheetW}
                   height={sheetH}
-                  fill="#F1F5F9"
-                  stroke="#334155"
+                  fill={isLight ? '#E2E8F0' : '#111622'}
+                  stroke={isLight ? '#475569' : '#475569'}
                   strokeWidth={3}
                 />
                 {/* Usable Margin */}
@@ -1302,8 +1516,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   y={margin}
                   width={sheetW - 2 * margin}
                   height={sheetH - 2 * margin}
-                  fill="#FFFFFF"
-                  stroke="#94A3B8"
+                  fill={isLight ? '#FFFFFF' : '#161D2C'}
+                  stroke={isLight ? '#94A3B8' : '#475569'}
                   strokeWidth={2}
                   strokeDasharray="16 10"
                 />
@@ -1318,9 +1532,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         y={oy}
                         width={off.width}
                         height={off.height}
-                        fill="#E0F2FE"
-                        fillOpacity={0.65}
-                        stroke="#0284C7"
+                        fill="#0C4A6E"
+                        fillOpacity={0.35}
+                        stroke="#38BDF8"
                         strokeWidth={2.5}
                         strokeDasharray="14 8"
                       />
@@ -1331,7 +1545,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         fontSize={24}
                         fontWeight={600}
                         fontFamily="Plus Jakarta Sans, sans-serif"
-                        fill="#0369A1"
+                        fill="#7DD3FC"
                       >
                         VÁN DƯ TÁI DÙNG
                       </text>
@@ -1341,7 +1555,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         textAnchor="middle"
                         fontSize={22}
                         fontFamily="JetBrains Mono, monospace"
-                        fill="#0284C7"
+                        fill="#38BDF8"
                       >
                         {off.width}×{off.height} mm ({off.areaM2} m²)
                       </text>
@@ -1356,7 +1570,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   textAnchor="middle"
                   fontSize={32}
                   fontFamily="JetBrains Mono, monospace"
-                  fill="#475569"
+                  fill="#94A3B8"
                 >
                   {sheetW} mm ({hasManualEdits ? 'XẾP THỦ CÔNG' : activeSheet.algorithmUsed.toUpperCase()} · Vân →)
                 </text>
@@ -1366,20 +1580,20 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                   textAnchor="middle"
                   fontSize={32}
                   fontFamily="JetBrains Mono, monospace"
-                  fill="#475569"
+                  fill="#94A3B8"
                   transform={`rotate(-90 -24 ${sheetH / 2})`}
                 >
                   {sheetH} mm
                 </text>
 
                 {/* CNC Origin */}
-                <circle cx={0} cy={sheetH} r={14} fill="#DC2626" />
+                <circle cx={0} cy={sheetH} r={14} fill="#F87171" />
                 <text
                   x={22}
                   y={sheetH + 40}
                   fontSize={26}
                   fontFamily="JetBrains Mono, monospace"
-                  fill="#DC2626"
+                  fill="#F87171"
                 >
                   Gốc CNC (0,0)
                 </text>
@@ -1418,7 +1632,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             width={part.width}
                             height={part.height}
                             fill="none"
-                            stroke="#CBD5E1"
+                            stroke="#334155"
                             strokeWidth={1.5}
                             strokeDasharray="8 6"
                           />
@@ -1429,18 +1643,28 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                               .join(' ')}
                             fill={
                               isColliding
-                                ? '#FEE2E2'
+                                ? isLight
+                                  ? '#FEE2E2'
+                                  : '#450A0A'
                                 : isSel
-                                  ? '#DBEAFE'
-                                  : '#EFF6FF'
+                                  ? isLight
+                                    ? '#DBEAFE'
+                                    : '#1E3A5F'
+                                  : isLight
+                                    ? '#EFF6FF'
+                                    : '#1D2B44'
                             }
                             stroke={
                               isColliding
                                 ? '#DC2626'
                                 : isSel
-                                  ? '#1D4ED8'
-                                  : profileEnabled
+                                  ? isLight
                                     ? '#1D4ED8'
+                                    : '#60A5FA'
+                                  : profileEnabled
+                                    ? isLight
+                                      ? '#1D4ED8'
+                                      : '#60A5FA'
                                     : '#94A3B8'
                             }
                             strokeDasharray={profileEnabled ? undefined : '10 8'}
@@ -1455,20 +1679,32 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                           height={part.height}
                           fill={
                             isColliding
-                              ? '#FEE2E2'
+                              ? isLight
+                                ? '#FEE2E2'
+                                : '#450A0A'
                               : isSel
-                                ? '#DBEAFE'
+                                ? isLight
+                                  ? '#DBEAFE'
+                                  : '#1E3A5F'
                                 : part.usesOnionSkin && onionLayerEnabled
-                                  ? '#FFF7ED'
-                                  : '#FEF9EE'
+                                  ? isLight
+                                    ? '#FFF7ED'
+                                    : '#3B2613'
+                                  : isLight
+                                    ? '#FEF9EE'
+                                    : '#222B3E'
                           }
                           stroke={
                             isColliding
                               ? '#DC2626'
                               : isSel
-                                ? '#1D4ED8'
+                                ? isLight
+                                  ? '#1D4ED8'
+                                  : '#60A5FA'
                                 : profileEnabled
-                                  ? '#334155'
+                                  ? isLight
+                                    ? '#334155'
+                                    : '#64748B'
                                   : '#94A3B8'
                           }
                           strokeDasharray={profileEnabled ? undefined : '10 8'}
@@ -1558,7 +1794,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             r={Math.max(6, op.diameter / 2)}
                             fill={color}
                             fillOpacity={0.85}
-                            stroke="#FFFFFF"
+                            stroke="#0B0D11"
                             strokeWidth={1.5}
                           />
                         );
@@ -1587,8 +1823,10 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             cx={svgX + 24}
                             cy={svgY + 24}
                             r={16}
-                            fill={isColliding ? '#DC2626' : '#0F172A'}
-                            fillOpacity={0.85}
+                            fill={isColliding ? '#DC2626' : '#0B0D11'}
+                            stroke={isColliding ? '#FCA5A5' : '#64748B'}
+                            strokeWidth={2}
+                            fillOpacity={0.92}
                           />
                           <text
                             x={svgX + 24}
@@ -1597,7 +1835,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                             fontSize={18}
                             fontWeight={700}
                             fontFamily="JetBrains Mono, monospace"
-                            fill="#FFFFFF"
+                            fill="#F8FAFC"
                           >
                             {part.cutOrder}
                           </text>
@@ -1612,7 +1850,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         fontSize={fontSize}
                         fontWeight={700}
                         fontFamily="Plus Jakarta Sans, sans-serif"
-                        fill="#0F172A"
+                        fill={isLight ? '#0F172A' : '#F1F5F9'}
                       >
                         {part.code}
                         {part.rotated ? ' ↻90°' : ''}
@@ -1623,7 +1861,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         textAnchor="middle"
                         fontSize={Math.max(14, fontSize * 0.75)}
                         fontFamily="JetBrains Mono, monospace"
-                        fill="#475569"
+                        fill={isLight ? '#475569' : '#94A3B8'}
                       >
                         {part.cutLength}×{part.cutWidth}
                         {part.usesOnionSkin && onionLayerEnabled ? ' · SKIN' : ''}
@@ -1650,9 +1888,9 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
           </div>
 
           {/* Bottom Inspector */}
-          <div className="flex items-center justify-between gap-4 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-600">
+          <div className="flex items-center justify-between gap-4 border-t border-white/[0.08] bg-[#141822] px-4 py-2 text-xs text-slate-400">
             {collidingIds.size > 0 ? (
-              <div className="flex items-center gap-1.5 font-semibold text-red-600">
+              <div className="flex items-center gap-1.5 font-semibold text-red-400">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   Cảnh báo: {collidingIds.size} tấm bị chồng lấn mạch dao hoặc
@@ -1661,15 +1899,15 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               </div>
             ) : selectedPart ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-100">
                   #{selectedPart.cutOrder} · {selectedPart.code} (
                   {selectedPart.name})
                 </span>
-                <span className="text-slate-300">|</span>
+                <span className="text-slate-500">|</span>
                 <span className="font-mono tabular-nums">
                   Cắt: {selectedPart.cutLength}×{selectedPart.cutWidth} mm
                 </span>
-                <span className="text-slate-300">|</span>
+                <span className="text-slate-500">|</span>
                 <span className="font-mono tabular-nums">
                   X={selectedPart.x}, Y={selectedPart.y}
                 </span>
@@ -1681,7 +1919,12 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                 {activeSheet.estimatedCncMinutes} phút CNC
               </span>
             )}
-            <span className="shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">
+            <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+              {nestingStale
+                ? '⚠ Cần chạy lại · '
+                : lastNestedModuleCodes.length > 0
+                  ? `${lastNestedModuleCodes.join(', ')} · `
+                  : ''}
               Post: {camSetup.post.machineName.split(' ')[0]} ·{' '}
               {camSetup.layers.filter((l) => l.enabled).length} layer
             </span>
@@ -1690,22 +1933,22 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
       ) : (
         /* Live G-code Preview with Post Header/Footer, Tool Notes & Layer Order */
         <div className="flex flex-1 min-h-0 flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2 text-xs">
-            <div className="text-slate-600 tabular-nums">
-              <span className="font-semibold text-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#141822] px-4 py-2 text-xs">
+            <div className="text-slate-400 tabular-nums">
+              <span className="font-semibold text-slate-100">
                 Sheet_{activeSheet.sheetIndex}_{activeSheet.materialKey}
                 {camSetup.post.fileExtension}
               </span>
-              <span className="mx-2 text-slate-300">·</span>
+              <span className="mx-2 text-slate-500">·</span>
               <span className="font-mono">{gcodeLines.length} dòng</span>
-              <span className="mx-2 text-slate-300">·</span>
+              <span className="mx-2 text-slate-500">·</span>
               <span>{camSetup.post.machineName}</span>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => onOpenCamModal('post')}
-                className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                className="flex items-center gap-1 rounded border border-white/[0.08] bg-[#141822] px-2.5 py-1 text-xs font-medium text-blue-400 hover:bg-blue-500/15"
               >
                 <Cpu className="h-3.5 w-3.5" />
                 <span>Sửa Post / Dao / Layer</span>
@@ -1713,11 +1956,11 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
               <button
                 type="button"
                 onClick={handleCopyGcode}
-                className="flex items-center gap-1.5 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="flex items-center gap-1.5 rounded border border-white/[0.08] bg-[#141822] px-2.5 py-1 text-xs font-medium text-slate-500 hover:bg-[#141822]/[0.06]"
               >
                 {copied ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
                     <span>Đã chép</span>
                   </>
                 ) : (
@@ -1743,7 +1986,7 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto bg-[#0F172A] p-4 font-mono text-xs leading-relaxed text-slate-200">
+          <div className="gcode-terminal flex-1 overflow-auto bg-[#0B0E15] p-4 font-mono text-xs leading-relaxed text-slate-200">
             <table className="w-full border-collapse">
               <tbody>
                 {gcodeLines.map((line, i) => {
@@ -1758,8 +2001,8 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                     trimmed.includes('Holding Tab') ||
                     trimmed.includes('ONION SKIN');
                   return (
-                    <tr key={i} className="hover:bg-slate-800/60">
-                      <td className="w-12 select-none pr-4 text-right text-slate-500 tabular-nums">
+                    <tr key={i} className="hover:bg-blue-500/60">
+                      <td className="w-12 select-none pr-4 text-right text-slate-400 tabular-nums">
                         {i + 1}
                       </td>
                       <td

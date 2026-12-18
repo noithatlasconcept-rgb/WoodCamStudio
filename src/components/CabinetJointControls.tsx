@@ -12,18 +12,27 @@ import {
 import {NumericInput} from './NumericInput';
 import {
   BACK_PRESET_EDGES,
+  DEFAULT_BASE_FRAME,
   detectBackMountPreset,
   resolveBackPlane,
+  resolveCarcassEnvelope,
 } from '../engine/parametric';
 import {
   BackEdgeConfig,
   BackEdgeMode,
   BackMountPreset,
+  BaseFrameConfig,
+  BaseSupportStyle,
   CabinetConfig,
   CustomFunctionalPanel,
   CustomPanelKind,
+  DoorStopperConfig,
+  DoorStopperPlacement,
   HorizontalJointType,
+  NotchCornerRelief,
+  PanelNotchConfig,
   ProjectMaterial,
+  ScribeEdgeCoverMode,
   ScribeFillersConfig,
   SideToFloorMode,
 } from '../types/cabinet';
@@ -71,6 +80,51 @@ const DEFAULT_SCRIBE_FILLERS: ScribeFillersConfig = {
   topHeight: 80,
   frontSetback: 0,
   matchFrontMaterial: true,
+  edgeCoverMode: 'full_overlay',
+};
+
+const SCRIBE_COVER_OPTIONS: {
+  value: ScribeEdgeCoverMode;
+  label: string;
+  desc: string;
+}[] = [
+  {
+    value: 'full_overlay',
+    label: 'Phủ cạnh',
+    desc: 'Trùm kín toàn bộ chiều dày cạnh hồi/nóc',
+  },
+  {
+    value: 'half_overlay',
+    label: 'Nửa cạnh',
+    desc: 'Phủ 1/2 chiều dày cạnh hồi/nóc',
+  },
+  {
+    value: 'none',
+    label: 'Không phủ',
+    desc: 'Lắp sát mép ngoài, không che cạnh hồi',
+  },
+];
+
+const DOOR_STOPPER_PLACEMENTS: {value: DoorStopperPlacement; label: string}[] = [
+  {value: 'top', label: 'Nóc trên'},
+  {value: 'bottom', label: 'Đáy dưới'},
+  {value: 'top_bottom', label: 'Trên & Dưới'},
+  {value: 'center_vertical', label: 'Đố giữa'},
+  {value: 'sides', label: '2 bên hồi'},
+];
+
+const DEFAULT_DOOR_STOPPER: DoorStopperConfig = {
+  enabled: false,
+  placement: 'top_bottom',
+  widthMm: 40,
+  setbackMm: 19,
+};
+
+const DEFAULT_NOTCH_CONFIG: PanelNotchConfig = {
+  enabled: true,
+  cornerRelief: 'dogbone',
+  toolDiameterMm: 6,
+  clearanceMm: 0.4,
 };
 
 interface CarcassJointControlsProps {
@@ -100,25 +154,88 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
   const backEdges = backPlane.edges;
   const activeBackPreset: BackMountPreset = detectBackMountPreset(backEdges);
 
-  const baseStyle =
+  const baseStyle: BaseSupportStyle =
     config.baseStyle ?? (config.plinthHeight > 0 ? 'plinth' : 'none');
   const hasWoodenPlinth =
     config.plinthHeight > 0 && baseStyle === 'plinth' && currentShell.plinth;
+  const hasPlasticLegs =
+    config.plinthHeight > 0 && baseStyle === 'legs' && currentShell.plinth;
   const plinthBarCount = config.plinthBarCount ?? 2;
   const plinthCrossBraces = config.plinthCrossBraces ?? 0;
   const plinthRecess = config.plinthRecess ?? 40;
 
+  const baseFrame: BaseFrameConfig = {
+    ...DEFAULT_BASE_FRAME,
+    ...(config.baseFrame ?? {}),
+  };
+
+  const patchBaseFrame = (partial: Partial<BaseFrameConfig>) => {
+    onPatchConfig({
+      baseFrame: {
+        ...baseFrame,
+        ...partial,
+      },
+    });
+  };
+
+  const handleSelectBaseStyle = (style: BaseSupportStyle) => {
+    if (style === 'none') {
+      onPatchConfig({
+        baseStyle: 'none',
+        plinthHeight: 0,
+        sideToFloor: 'none',
+        customShell: {...currentShell, plinth: false},
+      });
+      return;
+    }
+    onPatchConfig({
+      baseStyle: style,
+      plinthHeight: config.plinthHeight > 0 ? config.plinthHeight : 100,
+      plinthBarCount: config.plinthBarCount ?? 2,
+      baseFrame: {...baseFrame},
+      customShell: {...currentShell, plinth: true},
+    });
+  };
+
   const scribe: ScribeFillersConfig = {
     ...DEFAULT_SCRIBE_FILLERS,
     ...(config.scribeFillers ?? {}),
+    edgeCoverMode: config.scribeFillers?.edgeCoverMode ?? 'full_overlay',
   };
   const anyScribeEnabled =
     scribe.leftEnabled || scribe.rightEnabled || scribe.topEnabled;
+  const env = resolveCarcassEnvelope(config);
 
   const patchScribe = (partial: Partial<ScribeFillersConfig>) => {
     onPatchConfig({
       scribeFillers: {
         ...scribe,
+        ...partial,
+      },
+    });
+  };
+
+  const doorStopper: DoorStopperConfig = {
+    ...DEFAULT_DOOR_STOPPER,
+    ...(config.doorStopper ?? {}),
+  };
+  const patchDoorStopper = (partial: Partial<DoorStopperConfig>) => {
+    onPatchConfig({
+      doorStopper: {
+        ...doorStopper,
+        ...partial,
+      },
+    });
+  };
+
+  const notchCfg: PanelNotchConfig = {
+    ...DEFAULT_NOTCH_CONFIG,
+    ...(config.panelNotchConfig ?? {}),
+  };
+  const patchNotchCfg = (partial: Partial<PanelNotchConfig>) => {
+    onPatchConfig({
+      panelNotchConfig: {
+        ...notchCfg,
         ...partial,
       },
     });
@@ -132,15 +249,6 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
       patch.customShell = {...currentShell, plinth: true};
     }
     onPatchConfig(patch);
-  };
-
-  const handleEnableWoodenPlinth = () => {
-    onPatchConfig({
-      plinthHeight: config.plinthHeight > 0 ? config.plinthHeight : 100,
-      baseStyle: 'plinth',
-      plinthBarCount: config.plinthBarCount ?? 2,
-      customShell: {...currentShell, plinth: true},
-    });
   };
 
   const handleSelectBackPreset = (
@@ -189,13 +297,13 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
     <div className="space-y-4">
       {/* 1. Top & Bottom Joint Construction + Hông phủ xuống len chân */}
       <div className="space-y-2.5">
-        <h4 className="text-xs font-semibold text-slate-900">
+        <h4 className="text-xs font-semibold text-slate-100">
           Liên kết Nóc, Đáy & Hông phủ xuống len chân
         </h4>
         <div className="space-y-2">
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-slate-600">
+              <span className="text-[11px] font-medium text-slate-400">
                 Kiểu ghép Nóc tủ
               </span>
               <span className="text-[10px] text-slate-400">
@@ -217,7 +325,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   className={`rounded border px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
                     topJoint === opt.value
                       ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                   }`}
                 >
                   {opt.label}
@@ -228,7 +336,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
 
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-slate-600">
+              <span className="text-[11px] font-medium text-slate-400">
                 Kiểu ghép Đáy tủ
               </span>
               <span className="text-[10px] text-slate-400">
@@ -250,7 +358,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   className={`rounded border px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
                     bottomJoint === opt.value
                       ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                   }`}
                 >
                   {opt.label}
@@ -261,7 +369,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
 
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-slate-600">
+              <span className="text-[11px] font-medium text-slate-400">
                 Hông phủ xuống len chân (chạm sàn Y=0)
               </span>
               <span className="text-[10px] text-slate-400">
@@ -283,7 +391,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   className={`rounded border px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
                     sideToFloor === opt.value
                       ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                   }`}
                 >
                   {opt.label}
@@ -294,33 +402,93 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
         </div>
       </div>
 
-      {/* 2. Len chân gỗ có số lượng thanh & thanh chống sâu */}
-      <div className="space-y-2.5 border-t border-slate-200 pt-3.5">
+      {/* 2. Khung chân tủ: Khung chân gỗ & Chân tăng nhựa kết cấu gắn thùng */}
+      <div className="space-y-2.5 border-t border-white/[0.09] pt-3.5">
         <div className="flex items-center justify-between">
-          <h4 className="text-xs font-semibold text-slate-900">
-            Len chân gỗ & Số lượng thanh đỡ
+          <h4 className="text-xs font-semibold text-slate-100">
+            Khung chân tủ (Chân gỗ / Chân tăng nhựa gắn đáy)
           </h4>
-          {hasWoodenPlinth ? (
-            <span className="font-mono text-[10px] text-slate-500">
-              Cao {config.plinthHeight}mm · {plinthBarCount} thanh ngang
-              {plinthCrossBraces > 0 ? ` + ${plinthCrossBraces} đố sâu` : ''}
+          {config.plinthHeight > 0 && currentShell.plinth && (
+            <span className="font-mono text-[10px] text-slate-400">
+              Cao {config.plinthHeight}mm
             </span>
-          ) : (
-            <button
-              type="button"
-              onClick={handleEnableWoodenPlinth}
-              className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-100"
-            >
-              + Bật len chân gỗ (100mm)
-            </button>
           )}
         </div>
 
-        {hasWoodenPlinth ? (
-          <div className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 space-y-2.5">
+        {/* 3-mode selector: Wood Frame / Plastic Legs / None */}
+        <div className="grid grid-cols-3 gap-1">
+          {(
+            [
+              {id: 'plinth', label: 'Khung chân gỗ'},
+              {id: 'legs', label: 'Chân tăng nhựa'},
+              {id: 'none', label: 'Không chân'},
+            ] as {id: BaseSupportStyle; label: string}[]
+          ).map((opt) => {
+            const active =
+              opt.id === 'none'
+                ? !hasWoodenPlinth && !hasPlasticLegs
+                : opt.id === 'plinth'
+                  ? hasWoodenPlinth
+                  : hasPlasticLegs;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleSelectBaseStyle(opt.id)}
+                className={`rounded border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {hasWoodenPlinth && (
+          <div className="rounded-md border border-white/[0.09] bg-[#10141E] p-2.5 space-y-2.5">
+            <div>
+              <span className="mb-1 block text-[10px] font-medium text-slate-400">
+                Kết cấu liên kết khung chân gỗ vào thùng
+              </span>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchBaseFrame({
+                      woodFrameMode: 'detachable_box',
+                      woodSideRails: true,
+                    })
+                  }
+                  className={`rounded border px-2 py-1 text-[10px] font-medium transition-colors ${
+                    baseFrame.woodFrameMode === 'detachable_box'
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  Hộp khung rời gắn đáy
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchBaseFrame({woodFrameMode: 'integrated'})
+                  }
+                  className={`rounded border px-2 py-1 text-[10px] font-medium transition-colors ${
+                    baseFrame.woodFrameMode !== 'detachable_box'
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  Thanh len ghép trực tiếp
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <span className="mb-1 block text-[10px] font-medium text-slate-600">
+                <span className="mb-1 block text-[10px] font-medium text-slate-400">
                   Số thanh len gỗ ngang
                 </span>
                 <div className="grid grid-cols-4 gap-1">
@@ -332,7 +500,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                       className={`h-7 rounded border font-mono text-[11px] font-semibold transition-colors ${
                         plinthBarCount === count
                           ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
                       }`}
                     >
                       {count}
@@ -342,7 +510,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
               </div>
 
               <div>
-                <span className="mb-1 block text-[10px] font-medium text-slate-600">
+                <span className="mb-1 block text-[10px] font-medium text-slate-400">
                   Thanh đố chống sâu
                 </span>
                 <div className="grid grid-cols-4 gap-1">
@@ -354,7 +522,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                       className={`h-7 rounded border font-mono text-[11px] font-semibold transition-colors ${
                         plinthCrossBraces === count
                           ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
                       }`}
                     >
                       {count}
@@ -366,8 +534,8 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="mb-1 block text-[10px] font-medium text-slate-600">
-                  Chiều cao len chân (mm)
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Chiều cao khung chân (mm)
                 </label>
                 <NumericInput
                   value={config.plinthHeight}
@@ -375,12 +543,12 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   max={250}
                   step={10}
                   onChange={(v) => onPatchConfig({plinthHeight: v})}
-                  className="h-7 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900"
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[10px] font-medium text-slate-600">
-                  Thụt lùi mặt trước len (mm)
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Thụt lùi mặt trước (mm)
                 </label>
                 <NumericInput
                   value={plinthRecess}
@@ -388,26 +556,168 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   max={150}
                   step={5}
                   onChange={(v) => onPatchConfig({plinthRecess: v})}
-                  className="h-7 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900"
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
                 />
               </div>
             </div>
+
+            <div className="grid grid-cols-1 gap-1.5 pt-0.5">
+              <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.09] bg-[#151924] px-2 py-1.5">
+                <span className="text-[11px] text-slate-300">
+                  Đóng 2 thanh hông khung chân trái / phải (hộp kín)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={
+                    baseFrame.woodFrameMode === 'detachable_box' ||
+                    baseFrame.woodSideRails
+                  }
+                  onChange={(e) =>
+                    patchBaseFrame({woodSideRails: e.target.checked})
+                  }
+                  className="h-3.5 w-3.5 rounded border-white/[0.14] text-blue-400"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.09] bg-[#151924] px-2 py-1.5">
+                <span className="text-[11px] text-slate-300">
+                  Tạo lỗ định vị CNC gắn khung chân vào đáy tủ
+                </span>
+                <input
+                  type="checkbox"
+                  checked={baseFrame.attachToCarcass}
+                  onChange={(e) =>
+                    patchBaseFrame({attachToCarcass: e.target.checked})
+                  }
+                  className="h-3.5 w-3.5 rounded border-white/[0.14] text-blue-400"
+                />
+              </label>
+            </div>
           </div>
-        ) : (
-          <p className="text-[11px] text-slate-500">
-            Tủ đang dùng kiểu không len hoặc chân tăng chỉnh. Bấm nút trên để chuyển sang khung len chân gỗ nhiều thanh.
-          </p>
+        )}
+
+        {hasPlasticLegs && (
+          <div className="rounded-md border border-white/[0.09] bg-[#10141E] p-2.5 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <span className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Số hàng chân theo chiều rộng
+                </span>
+                <div className="grid grid-cols-3 gap-1">
+                  {([2, 3, 4] as const).map((cols) => (
+                    <button
+                      key={cols}
+                      type="button"
+                      onClick={() => patchBaseFrame({plasticLegCols: cols})}
+                      className={`h-7 rounded border font-mono text-[10px] font-semibold transition-colors ${
+                        baseFrame.plasticLegCols === cols
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      {cols * 2} chân
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Chiều cao chân tăng (mm)
+                </label>
+                <NumericInput
+                  value={config.plinthHeight}
+                  min={60}
+                  max={220}
+                  step={10}
+                  onChange={(v) => onPatchConfig({plinthHeight: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Thụt trước (mm)
+                </label>
+                <NumericInput
+                  value={baseFrame.plasticLegFrontSetback}
+                  min={35}
+                  max={160}
+                  step={5}
+                  onChange={(v) =>
+                    patchBaseFrame({plasticLegFrontSetback: v})
+                  }
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-xs tabular-nums text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Thụt sau (mm)
+                </label>
+                <NumericInput
+                  value={baseFrame.plasticLegBackSetback}
+                  min={35}
+                  max={160}
+                  step={5}
+                  onChange={(v) => patchBaseFrame({plasticLegBackSetback: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-xs tabular-nums text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Ø Trụ chân (mm)
+                </label>
+                <NumericInput
+                  value={baseFrame.plasticLegDiameter}
+                  min={28}
+                  max={56}
+                  step={2}
+                  onChange={(v) => patchBaseFrame({plasticLegDiameter: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-xs tabular-nums text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-1.5 pt-0.5">
+              <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.09] bg-[#151924] px-2 py-1.5">
+                <span className="text-[11px] text-slate-300">
+                  Kẹp tấm len che mặt trước chân nhựa (ngàm cài)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={baseFrame.plasticFrontKickplate}
+                  onChange={(e) =>
+                    patchBaseFrame({plasticFrontKickplate: e.target.checked})
+                  }
+                  className="h-3.5 w-3.5 rounded border-white/[0.14] text-blue-400"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.09] bg-[#151924] px-2 py-1.5">
+                <span className="text-[11px] text-slate-300">
+                  Tạo lỗ bắt đế chân nhựa (4 lỗ Ø4 / chân) vào đáy tủ
+                </span>
+                <input
+                  type="checkbox"
+                  checked={baseFrame.attachToCarcass}
+                  onChange={(e) =>
+                    patchBaseFrame({attachToCarcass: e.target.checked})
+                  }
+                  className="h-3.5 w-3.5 rounded border-white/[0.14] text-blue-400"
+                />
+              </label>
+            </div>
+          </div>
         )}
       </div>
 
       {/* 3. Back Panel Construction (Lùa rãnh / Chành hèm / Phủ trái / Phủ phải / 4 cạnh độc lập) */}
-      <div className="space-y-2.5 border-t border-slate-200 pt-3.5">
+      <div className="space-y-2.5 border-t border-white/[0.09] pt-3.5">
         <div className="flex items-center justify-between">
-          <h4 className="text-xs font-semibold text-slate-900">
+          <h4 className="text-xs font-semibold text-slate-100">
             Kỹ thuật lắp Hậu (Chành hèm / Phủ trái – phải / Rãnh)
           </h4>
           {!hasBack && (
-            <span className="text-[10px] font-medium text-amber-600">
+            <span className="text-[10px] font-medium text-amber-400">
               Đang tắt hậu (chọn kiểu để tự bật)
             </span>
           )}
@@ -424,14 +734,14 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   onClick={() => handleSelectBackPreset(p.id)}
                   className={`rounded-md border px-2 py-1.5 text-left transition-colors ${
                     active
-                      ? 'border-blue-600 bg-blue-50/80 text-blue-900'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'border-blue-600 bg-blue-500/15 text-blue-200'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
                   }`}
                 >
                   <div className="text-[11px] font-semibold truncate">
                     {p.label}
                   </div>
-                  <div className="text-[9px] text-slate-500 truncate">
+                  <div className="text-[9px] text-slate-400 truncate">
                     {p.desc}
                   </div>
                 </button>
@@ -440,9 +750,9 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
           </div>
 
           {/* 4-Edge Individual Back Mount Overrides */}
-          <div className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+          <div className="rounded-md border border-white/[0.09] bg-[#10141E] p-2.5 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-800">
+              <span className="text-[11px] font-semibold text-slate-200">
                 Can thiệp độc lập từng cạnh hậu
               </span>
               {activeBackPreset === 'custom' && hasBack && (
@@ -461,7 +771,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 ] as {key: keyof BackEdgeConfig; label: string}[]
               ).map((edge) => (
                 <div key={edge.key} className="flex items-center gap-1.5">
-                  <span className="w-16 shrink-0 text-[11px] text-slate-600">
+                  <span className="w-16 shrink-0 text-[11px] text-slate-400">
                     {edge.label}
                   </span>
                   <select
@@ -472,7 +782,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                         e.target.value as BackEdgeMode,
                       )
                     }
-                    className="h-7 flex-1 rounded border border-slate-200 bg-white px-1.5 text-[11px] font-medium text-slate-900"
+                    className="h-7 flex-1 rounded border border-white/[0.09] bg-[#151924] px-1.5 text-[11px] font-medium text-slate-100"
                   >
                     {BACK_EDGE_MODES.map((m) => (
                       <option key={m.value} value={m.value}>
@@ -484,9 +794,9 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
               ))}
             </div>
             {hasBack && (
-              <div className="border-t border-slate-200/80 pt-1.5 text-[10px] text-slate-600">
+              <div className="border-t border-white/[0.08] pt-1.5 text-[10px] text-slate-400">
                 Mặt phẳng hậu:{' '}
-                <span className="font-mono font-semibold text-slate-800">
+                <span className="font-mono font-semibold text-slate-200">
                   {backPlane.backRearOffset > 0
                     ? `Lùi ${backPlane.backRearOffset}mm từ mép sau`
                     : 'Sát mép sau thùng (0mm)'}
@@ -507,7 +817,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
           {/* Groove & Rabbet Technical Mill Depths */}
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="mb-1 block text-[10px] font-medium text-slate-600">
+              <label className="mb-1 block text-[10px] font-medium text-slate-400">
                 Sâu chành hèm (mm)
               </label>
               <NumericInput
@@ -518,13 +828,13 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 onChange={(v) => onPatchConfig({rabbetDepth: v})}
                 className={`h-7 w-full rounded border px-2 font-mono text-xs tabular-nums ${
                   usesRabbet
-                    ? 'border-blue-300 bg-white text-slate-900'
-                    : 'border-slate-200 bg-slate-50 text-slate-500'
+                    ? 'border-blue-400/60/50 bg-[#151924] text-slate-100'
+                    : 'border-white/[0.09] bg-[#121620] text-slate-400'
                 }`}
               />
             </div>
             <div>
-              <label className="mb-1 block text-[10px] font-medium text-slate-600">
+              <label className="mb-1 block text-[10px] font-medium text-slate-400">
                 Lùi rãnh hậu (mm)
               </label>
               <NumericInput
@@ -535,13 +845,13 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 onChange={(v) => onPatchConfig({backInset: v})}
                 className={`h-7 w-full rounded border px-2 font-mono text-xs tabular-nums ${
                   usesBackInset
-                    ? 'border-blue-300 bg-white text-slate-900'
-                    : 'border-slate-200 bg-slate-50 text-slate-500'
+                    ? 'border-blue-400/60/50 bg-[#151924] text-slate-100'
+                    : 'border-white/[0.09] bg-[#121620] text-slate-400'
                 }`}
               />
             </div>
             <div>
-              <label className="mb-1 block text-[10px] font-medium text-slate-600">
+              <label className="mb-1 block text-[10px] font-medium text-slate-400">
                 Sâu phay rãnh (mm)
               </label>
               <NumericInput
@@ -552,8 +862,8 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 onChange={(v) => onPatchConfig({grooveDepth: v})}
                 className={`h-7 w-full rounded border px-2 font-mono text-xs tabular-nums ${
                   usesGroove
-                    ? 'border-blue-300 bg-white text-slate-900'
-                    : 'border-slate-200 bg-slate-50 text-slate-500'
+                    ? 'border-blue-400/60/50 bg-[#151924] text-slate-100'
+                    : 'border-white/[0.09] bg-[#121620] text-slate-400'
                 }`}
               />
             </div>
@@ -561,12 +871,19 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
         </div>
       </div>
 
-      {/* 4. Nẹp gia giảm 3 bên (Trái / Phải) & Len nóc gia giảm trần */}
-      <div className="space-y-2.5 border-t border-slate-200 pt-3.5">
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-semibold text-slate-900">
-            Nẹp gia giảm 3 bên & Len nóc (tường – trần)
-          </h4>
+      {/* 4. Nẹp gia giảm 3 bên & Len nóc trần tích hợp TRONG không gian tủ */}
+      <div className="space-y-2.5 border-t border-white/[0.09] pt-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-semibold text-slate-100">
+              Nẹp gia giảm 3 bên & Len nóc (tích hợp trong W×H)
+            </h4>
+            {anyScribeEnabled && (
+              <div className="mt-0.5 font-mono text-[10px] text-blue-400">
+                Thùng lọt: {Math.round(env.carcassW)} × {Math.round(env.carcassH)} mm · Nằm gọn trong {config.width} × {config.height} mm
+              </div>
+            )}
+          </div>
           {anyScribeEnabled && (
             <button
               type="button"
@@ -577,7 +894,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   topEnabled: false,
                 })
               }
-              className="text-[10px] font-medium text-slate-500 hover:text-red-600"
+              className="shrink-0 text-[10px] font-medium text-slate-400 hover:text-red-400"
             >
               Tắt tất cả
             </button>
@@ -589,8 +906,8 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
           <div
             className={`rounded-md border p-2 transition-colors ${
               scribe.leftEnabled
-                ? 'border-blue-400 bg-blue-50/50'
-                : 'border-slate-200 bg-white'
+                ? 'border-blue-400/60 bg-blue-500/12'
+                : 'border-white/[0.09] bg-[#151924]'
             }`}
           >
             <label className="flex cursor-pointer items-center gap-1.5">
@@ -598,9 +915,9 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 type="checkbox"
                 checked={scribe.leftEnabled}
                 onChange={(e) => patchScribe({leftEnabled: e.target.checked})}
-                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                className="h-3.5 w-3.5 rounded border-white/[0.14] text-blue-400"
               />
-              <span className="text-[11px] font-semibold text-slate-800">
+              <span className="text-[11px] font-semibold text-slate-200">
                 Nẹp trái
               </span>
             </label>
@@ -613,7 +930,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 onChange={(v) =>
                   patchScribe({leftWidth: v, leftEnabled: true})
                 }
-                className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-xs tabular-nums text-slate-900"
+                className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-xs tabular-nums text-slate-100"
               />
               <span className="text-[10px] text-slate-400">mm</span>
             </div>
@@ -623,8 +940,8 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
           <div
             className={`rounded-md border p-2 transition-colors ${
               scribe.rightEnabled
-                ? 'border-blue-400 bg-blue-50/50'
-                : 'border-slate-200 bg-white'
+                ? 'border-blue-400/60 bg-blue-500/12'
+                : 'border-white/[0.09] bg-[#151924]'
             }`}
           >
             <label className="flex cursor-pointer items-center gap-1.5">
@@ -632,9 +949,9 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 type="checkbox"
                 checked={scribe.rightEnabled}
                 onChange={(e) => patchScribe({rightEnabled: e.target.checked})}
-                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                className="h-3.5 w-3.5 rounded border-white/[0.14] text-blue-400"
               />
-              <span className="text-[11px] font-semibold text-slate-800">
+              <span className="text-[11px] font-semibold text-slate-200">
                 Nẹp phải
               </span>
             </label>
@@ -647,7 +964,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 onChange={(v) =>
                   patchScribe({rightWidth: v, rightEnabled: true})
                 }
-                className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-xs tabular-nums text-slate-900"
+                className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-xs tabular-nums text-slate-100"
               />
               <span className="text-[10px] text-slate-400">mm</span>
             </div>
@@ -657,8 +974,8 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
           <div
             className={`rounded-md border p-2 transition-colors ${
               scribe.topEnabled
-                ? 'border-blue-400 bg-blue-50/50'
-                : 'border-slate-200 bg-white'
+                ? 'border-blue-400/60 bg-blue-500/12'
+                : 'border-white/[0.09] bg-[#151924]'
             }`}
           >
             <label className="flex cursor-pointer items-center gap-1.5">
@@ -666,9 +983,9 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 type="checkbox"
                 checked={scribe.topEnabled}
                 onChange={(e) => patchScribe({topEnabled: e.target.checked})}
-                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                className="h-3.5 w-3.5 rounded border-white/[0.14] text-blue-400"
               />
-              <span className="text-[11px] font-semibold text-slate-800">
+              <span className="text-[11px] font-semibold text-slate-200">
                 Len nóc
               </span>
             </label>
@@ -679,7 +996,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                 max={400}
                 step={10}
                 onChange={(v) => patchScribe({topHeight: v, topEnabled: true})}
-                className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 font-mono text-xs tabular-nums text-slate-900"
+                className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1.5 font-mono text-xs tabular-nums text-slate-100"
               />
               <span className="text-[10px] text-slate-400">mm</span>
             </div>
@@ -687,9 +1004,41 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
         </div>
 
         {anyScribeEnabled && (
-          <div className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+          <div className="rounded-md border border-white/[0.09] bg-[#10141E] p-2.5 space-y-2.5">
+            {/* Edge Cover Mode: Full Overlay / Half Overlay / None */}
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[10px] font-medium text-slate-400">
+                  Chế độ phủ cạnh hồi / nóc
+                </span>
+                <span className="text-[9px] text-slate-400">
+                  {
+                    SCRIBE_COVER_OPTIONS.find(
+                      (o) => o.value === scribe.edgeCoverMode,
+                    )?.desc
+                  }
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {SCRIBE_COVER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => patchScribe({edgeCoverMode: opt.value})}
+                    className={`h-7 rounded border px-1.5 text-[11px] font-medium transition-colors ${
+                      scribe.edgeCoverMode === opt.value
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[10px] font-medium text-slate-600">
+              <span className="text-[10px] font-medium text-slate-400">
                 Vị trí mặt trước nẹp & len nóc
               </span>
               <div className="flex items-center gap-1">
@@ -699,7 +1048,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                     scribe.frontSetback === 0
                       ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
                   }`}
                 >
                   Bằng thùng
@@ -710,7 +1059,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                     scribe.frontSetback === doorFlushSetback
                       ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
                   }`}
                 >
                   Bằng cánh
@@ -720,7 +1069,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
                   Lùi mặt trước (mm, âm = nhô ra)
                 </label>
                 <NumericInput
@@ -729,11 +1078,11 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                   max={150}
                   step={1}
                   onChange={(v) => patchScribe({frontSetback: v})}
-                  className="h-7 w-full rounded border border-slate-200 bg-white px-2 font-mono text-xs tabular-nums text-slate-900"
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[10px] font-medium text-slate-600">
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
                   Vật liệu nẹp & len nóc
                 </label>
                 <div className="grid grid-cols-2 gap-1">
@@ -743,7 +1092,7 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                     className={`h-7 rounded border text-[10px] font-medium ${
                       scribe.matchFrontMaterial
                         ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
                     }`}
                   >
                     Màu cánh
@@ -754,12 +1103,176 @@ export const CarcassJointControls: React.FC<CarcassJointControlsProps> = ({
                     className={`h-7 rounded border text-[10px] font-medium ${
                       !scribe.matchFrontMaterial
                         ? 'border-blue-600 bg-blue-600 text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
                     }`}
                   >
                     Màu thùng
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 5. Chi tiết chặn cánh (Door Stopper Strips) */}
+      <div className="space-y-2.5 border-t border-white/[0.09] pt-3.5">
+        <label className="flex cursor-pointer items-center justify-between">
+          <div>
+            <h4 className="text-xs font-semibold text-slate-100">
+              Chi tiết chặn cánh (Thanh hãm cánh lọt / chống đập)
+            </h4>
+            <p className="text-[10px] text-slate-400">
+              Tự sinh thanh gỗ chặn cánh bên trong thùng và đồng bộ Nesting/CNC
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={doorStopper.enabled}
+            onChange={(e) => patchDoorStopper({enabled: e.target.checked})}
+            className="h-4 w-4 rounded border-white/[0.14] text-blue-400"
+          />
+        </label>
+
+        {doorStopper.enabled && (
+          <div className="rounded-md border border-white/[0.09] bg-[#10141E] p-2.5 space-y-2.5">
+            <div>
+              <span className="mb-1 block text-[10px] font-medium text-slate-400">
+                Vị trí lắp thanh chặn cánh
+              </span>
+              <div className="grid grid-cols-3 gap-1">
+                {DOOR_STOPPER_PLACEMENTS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => patchDoorStopper({placement: opt.value})}
+                    className={`rounded border px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                      doorStopper.placement === opt.value
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Bản rộng thanh chặn (mm)
+                </label>
+                <NumericInput
+                  value={doorStopper.widthMm}
+                  min={20}
+                  max={100}
+                  step={2}
+                  onChange={(v) => patchDoorStopper({widthMm: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Lùi từ mép trước (mm)
+                </label>
+                <NumericInput
+                  value={doorStopper.setbackMm}
+                  min={0}
+                  max={45}
+                  step={1}
+                  onChange={(v) => patchDoorStopper({setbackMm: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 6. Khấu ván giao nhau & Khử góc dao CNC (Dogbone / T-Bone) */}
+      <div className="space-y-2.5 border-t border-white/[0.09] pt-3.5">
+        <label className="flex cursor-pointer items-center justify-between">
+          <div>
+            <h4 className="text-xs font-semibold text-slate-100">
+              Khấu ván giao nhau & Khử góc dao CNC
+            </h4>
+            <p className="text-[10px] text-slate-400">
+              Tự phát hiện các tấm giao cắt trực giao, khấu ngàm nửa chiều dày & khử bán kính dao
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={notchCfg.enabled}
+            onChange={(e) => patchNotchCfg({enabled: e.target.checked})}
+            className="h-4 w-4 rounded border-white/[0.14] text-blue-400"
+          />
+        </label>
+
+        {notchCfg.enabled && (
+          <div className="rounded-md border border-white/[0.09] bg-[#10141E] p-2.5 space-y-2.5">
+            <div>
+              <span className="mb-1 block text-[10px] font-medium text-slate-400">
+                Kiểu khử góc trong (Corner Relief)
+              </span>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    {id: 'dogbone', label: 'Tai chó (Dogbone)'},
+                    {id: 'tbone', label: 'Chữ T (T-Bone)'},
+                    {id: 'none', label: 'Góc vuông'},
+                  ] as {id: NotchCornerRelief; label: string}[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => patchNotchCfg({cornerRelief: opt.id})}
+                    className={`rounded border px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                      notchCfg.cornerRelief === opt.id
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Đường kính dao phay Ø (mm)
+                </label>
+                <div className="grid grid-cols-4 gap-1">
+                  {[4, 6, 8, 10].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => patchNotchCfg({toolDiameterMm: d})}
+                      className={`h-7 rounded border font-mono text-[11px] font-semibold transition-colors ${
+                        notchCfg.toolDiameterMm === d
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      Ø{d}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-slate-400">
+                  Khe hở lắp ghép (mm)
+                </label>
+                <NumericInput
+                  value={notchCfg.clearanceMm}
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  onChange={(v) => patchNotchCfg({clearanceMm: v})}
+                  className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-2 font-mono text-xs tabular-nums text-slate-100"
+                />
               </div>
             </div>
           </div>
@@ -941,20 +1454,20 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
     <div className="space-y-3">
       <div>
         <div className="flex items-center justify-between">
-          <h4 className="text-xs font-semibold text-slate-900">
+          <h4 className="text-xs font-semibold text-slate-100">
             Thêm từng tấm chức năng ({list.length})
           </h4>
           {list.length > 0 && (
             <button
               type="button"
               onClick={() => onChangeCustomPanels([])}
-              className="text-[10px] font-medium text-red-600 hover:underline"
+              className="text-[10px] font-medium text-red-400 hover:underline"
             >
               Xóa hết tấm phụ
             </button>
           )}
         </div>
-        <p className="mt-0.5 text-[11px] text-slate-500">
+        <p className="mt-0.5 text-[11px] text-slate-400">
           Chèn từng tấm với tọa độ chính xác (mm) vào khung trống hoặc bổ sung vào bất kỳ thùng tủ nào.
         </p>
       </div>
@@ -968,7 +1481,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
               key={kind}
               type="button"
               onClick={() => handleAdd(kind)}
-              className="flex items-center justify-center gap-1 rounded-md border border-blue-200 bg-blue-50/70 px-2 py-1.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-100/80 transition-colors"
+              className="flex items-center justify-center gap-1 rounded-md border border-blue-500/35 bg-blue-500/15 px-2 py-1.5 text-[11px] font-semibold text-blue-300 hover:bg-blue-500/25 transition-colors"
             >
               <Plus className="h-3 w-3 shrink-0" />
               <span className="truncate">{meta.label}</span>
@@ -979,11 +1492,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
 
       {/* Added Functional Panels List */}
       {list.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/60 px-3 py-4 text-center">
-          <div className="text-xs font-medium text-slate-700">
+        <div className="rounded-lg border border-dashed border-white/[0.14] bg-[#10141E] px-3 py-4 text-center">
+          <div className="text-xs font-medium text-slate-300">
             Chưa có tấm chức năng tùy chỉnh nào
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
+          <div className="mt-0.5 text-[11px] text-slate-400">
             Bấm các nút phía trên để chèn đợt ngang, vách đứng, thanh giằng, đố mặt hoặc tấm ốp hồi.
           </div>
         </div>
@@ -995,11 +1508,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
               <div
                 key={cp.id}
                 onClick={() => onSelectLocalPanel?.(`custom_panel_${cp.id}`)}
-                className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2 hover:border-blue-300 transition-colors"
+                className="rounded-lg border border-white/[0.09] bg-[#151924] p-2.5 space-y-2 hover:border-blue-400/60/50 transition-colors"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                    <span className="flex h-6 px-1.5 shrink-0 items-center gap-1 rounded bg-slate-100 text-[10px] font-semibold text-slate-700">
+                    <span className="flex h-6 px-1.5 shrink-0 items-center gap-1 rounded bg-[#1B1F2B] text-[10px] font-semibold text-slate-300">
                       {meta.icon}
                       <span>{meta.short}</span>
                     </span>
@@ -1009,7 +1522,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                       onChange={(e) =>
                         handleUpdate(cp.id, {name: e.target.value})
                       }
-                      className="h-6 min-w-0 flex-1 rounded border border-transparent px-1.5 text-xs font-semibold text-slate-900 hover:border-slate-200 focus:border-blue-600 focus:outline-none"
+                      className="h-6 min-w-0 flex-1 rounded border border-transparent px-1.5 text-xs font-semibold text-slate-100 hover:border-white/[0.09] focus:border-blue-600 focus:outline-none"
                     />
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -1020,7 +1533,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                         e.stopPropagation();
                         handleDuplicate(cp);
                       }}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
                     >
                       <Copy className="h-3.5 w-3.5" />
                     </button>
@@ -1031,7 +1544,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                         e.stopPropagation();
                         handleDelete(cp.id);
                       }}
-                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                      className="rounded p-1 text-slate-400 hover:bg-red-500/20 hover:text-red-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1043,7 +1556,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                   {cp.kind === 'horizontal_shelf' && (
                     <>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Cao độ Y (mm)
                         </label>
                         <NumericInput
@@ -1052,11 +1565,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={H - 20}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {yStartMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           X bắt đầu (mm)
                         </label>
                         <NumericInput
@@ -1065,11 +1578,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={W - 40}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {xStartMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Rộng (0=auto)
                         </label>
                         <NumericInput
@@ -1078,11 +1591,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={W}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {spanWidthMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Sâu (0=auto)
                         </label>
                         <NumericInput
@@ -1091,11 +1604,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={D}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {depthMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Lùi mặt trước
                         </label>
                         <NumericInput
@@ -1106,7 +1619,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           onChange={(v) =>
                             handleUpdate(cp.id, {frontSetbackMm: v})
                           }
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                     </>
@@ -1115,7 +1628,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                   {cp.kind === 'vertical_divider' && (
                     <>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Vị trí X (mm)
                         </label>
                         <NumericInput
@@ -1124,11 +1637,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={W - 20}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {xStartMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Y bắt đầu (mm)
                         </label>
                         <NumericInput
@@ -1137,11 +1650,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={H - 40}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {yStartMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Cao (0=auto)
                         </label>
                         <NumericInput
@@ -1152,11 +1665,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           onChange={(v) =>
                             handleUpdate(cp.id, {spanHeightMm: v})
                           }
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Sâu (0=auto)
                         </label>
                         <NumericInput
@@ -1165,11 +1678,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={D}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {depthMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Lùi mặt trước
                         </label>
                         <NumericInput
@@ -1180,7 +1693,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           onChange={(v) =>
                             handleUpdate(cp.id, {frontSetbackMm: v})
                           }
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                     </>
@@ -1189,7 +1702,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                   {cp.kind === 'stretcher_rail' && (
                     <>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Cao độ Y (mm)
                         </label>
                         <NumericInput
@@ -1198,11 +1711,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={H - 40}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {yStartMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Bản cao (mm)
                         </label>
                         <NumericInput
@@ -1213,11 +1726,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           onChange={(v) =>
                             handleUpdate(cp.id, {spanHeightMm: v})
                           }
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Vị trí Z
                         </label>
                         <select
@@ -1227,7 +1740,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                               anchor: e.target.value as 'front' | 'back' | 'center',
                             })
                           }
-                          className="h-7 w-full rounded border border-slate-200 bg-white px-1 text-[11px]"
+                          className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1 text-[11px]"
                         >
                           <option value="front">Mặt trước</option>
                           <option value="back">Sát hậu</option>
@@ -1235,7 +1748,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                         </select>
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           X bắt đầu
                         </label>
                         <NumericInput
@@ -1244,11 +1757,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={W - 40}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {xStartMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Rộng (0=auto)
                         </label>
                         <NumericInput
@@ -1257,7 +1770,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={W}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {spanWidthMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                     </>
@@ -1266,7 +1779,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                   {cp.kind === 'front_filler' && (
                     <>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           X bắt đầu
                         </label>
                         <NumericInput
@@ -1275,11 +1788,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={W - 30}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {xStartMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Rộng (mm)
                         </label>
                         <NumericInput
@@ -1288,11 +1801,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={W}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {spanWidthMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Y bắt đầu
                         </label>
                         <NumericInput
@@ -1301,11 +1814,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={H - 40}
                           step={10}
                           onChange={(v) => handleUpdate(cp.id, {yStartMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Cao (0=auto)
                         </label>
                         <NumericInput
@@ -1316,11 +1829,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           onChange={(v) =>
                             handleUpdate(cp.id, {spanHeightMm: v})
                           }
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Lùi trước
                         </label>
                         <NumericInput
@@ -1331,7 +1844,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           onChange={(v) =>
                             handleUpdate(cp.id, {frontSetbackMm: v})
                           }
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                     </>
@@ -1340,7 +1853,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                   {cp.kind === 'side_cladding' && (
                     <>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Bên ốp
                         </label>
                         <select
@@ -1350,14 +1863,14 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                               anchor: e.target.value as 'left' | 'right',
                             })
                           }
-                          className="h-7 w-full rounded border border-slate-200 bg-white px-1 text-[11px]"
+                          className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1 text-[11px]"
                         >
                           <option value="left">Ốp hồi trái</option>
                           <option value="right">Ốp hồi phải</option>
                         </select>
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Cao (0=H)
                         </label>
                         <NumericInput
@@ -1368,11 +1881,11 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           onChange={(v) =>
                             handleUpdate(cp.id, {spanHeightMm: v})
                           }
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="mb-0.5 block text-[10px] text-slate-500">
+                        <label className="mb-0.5 block text-[10px] text-slate-400">
                           Sâu (0=D+18)
                         </label>
                         <NumericInput
@@ -1381,7 +1894,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           max={D + 120}
                           step={5}
                           onChange={(v) => handleUpdate(cp.id, {depthMm: v})}
-                          className="h-7 w-full rounded border border-slate-200 px-1.5 font-mono text-xs tabular-nums"
+                          className="h-7 w-full rounded border border-white/[0.09] px-1.5 font-mono text-xs tabular-nums"
                         />
                       </div>
                     </>
@@ -1389,7 +1902,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
 
                   {/* Thickness override (shared) */}
                   <div>
-                    <label className="mb-0.5 block text-[10px] text-slate-500">
+                    <label className="mb-0.5 block text-[10px] text-slate-400">
                       Dày ván (mm)
                     </label>
                     <select
@@ -1399,7 +1912,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                           thicknessOverride: Number(e.target.value) || undefined,
                         })
                       }
-                      className="h-7 w-full rounded border border-slate-200 bg-white px-1 font-mono text-[11px]"
+                      className="h-7 w-full rounded border border-white/[0.09] bg-[#151924] px-1 font-mono text-[11px]"
                     >
                       <option value={0}>Theo tủ ({config.boardThickness})</option>
                       <option value={9}>9 mm</option>
@@ -1413,7 +1926,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
 
                 {/* Material selector for this panel */}
                 <div className="flex items-center gap-2 pt-0.5">
-                  <span className="text-[10px] text-slate-500 shrink-0">
+                  <span className="text-[10px] text-slate-400 shrink-0">
                     Vật liệu:
                   </span>
                   <select
@@ -1423,7 +1936,7 @@ export const CustomPanelsEditor: React.FC<CustomPanelsEditorProps> = ({
                         materialId: e.target.value || undefined,
                       })
                     }
-                    className="h-6 flex-1 rounded border border-slate-200 bg-slate-50 px-1.5 text-[11px] text-slate-800"
+                    className="h-6 flex-1 rounded border border-white/[0.09] bg-[#121620] px-1.5 text-[11px] text-slate-200"
                   >
                     <option value="">Mặc định của thùng tủ</option>
                     {projectMaterials.map((m) => (

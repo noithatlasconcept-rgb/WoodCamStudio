@@ -9,6 +9,7 @@ import {
   CncLayerConfig,
   CncTool,
   DoorFaceStyle,
+  DoorSwingType,
   HandleStyle,
   JoineryConnectorType,
   JoineryRules,
@@ -491,6 +492,54 @@ export const DEFAULT_SECTION_CUT: SectionCutState = {
   inverted: false,
 };
 
+export const DOOR_SWING_META: Record<
+  DoorSwingType,
+  {id: DoorSwingType; label: string; shortLabel: string; desc: string}
+> = {
+  none: {
+    id: 'none',
+    label: 'Không cánh (Hở)',
+    shortLabel: 'Không cánh',
+    desc: 'Để trống khoang trang trí / kệ mở',
+  },
+  left: {
+    id: 'left',
+    label: '1 cánh mở trái',
+    shortLabel: '1 cánh trái',
+    desc: 'Bản lề bên trái, mở xoay sang trái',
+  },
+  right: {
+    id: 'right',
+    label: '1 cánh mở phải',
+    shortLabel: '1 cánh phải',
+    desc: 'Bản lề bên phải, mở xoay sang phải',
+  },
+  double: {
+    id: 'double',
+    label: '2 cánh mở đối xứng',
+    shortLabel: '2 cánh mở',
+    desc: 'Cánh đôi trái + phải đối xứng khe giữa',
+  },
+  flip_up: {
+    id: 'flip_up',
+    label: 'Cánh lật mở lên (Piston)',
+    shortLabel: 'Cánh lật lên',
+    desc: 'Bản lề cạnh trên + tay nâng hơi Piston / Blum',
+  },
+  sliding_2: {
+    id: 'sliding_2',
+    label: 'Cánh lùa trượt 2 cánh',
+    shortLabel: 'Lùa 2 cánh',
+    desc: '2 cánh trượt song song trên ray trên/dưới',
+  },
+  sliding_3: {
+    id: 'sliding_3',
+    label: 'Cánh lùa trượt 3 cánh',
+    shortLabel: 'Lùa 3 cánh',
+    desc: '3 cánh trượt lồng ray cho tủ áo / tủ rộng',
+  },
+};
+
 export const DOOR_STYLE_META: Record<
   DoorFaceStyle,
   {id: DoorFaceStyle; label: string; desc: string}
@@ -509,6 +558,21 @@ export const DOOR_STYLE_META: Record<
     id: 'glass_alu',
     label: 'Khung nhôm kính',
     desc: 'Viền nhôm Anode đen mờ + Kính cường lực trà/mờ',
+  },
+  fluted: {
+    id: 'fluted',
+    label: 'Cánh soi nan sóng (Fluted)',
+    desc: 'Soi rãnh dọc CNC tạo sóng thẩm mỹ cao cấp',
+  },
+  louver: {
+    id: 'louver',
+    label: 'Cánh nan chớp thoáng khí',
+    desc: 'Nan ngang nghiêng thoáng khí cho tủ giày / tủ giặt',
+  },
+  bevel_45: {
+    id: 'bevel_45',
+    label: 'Cánh vát cạnh 45°',
+    desc: 'Vát mép 45° tạo khe móc tay tinh tế không cần tay nắm',
   },
 };
 

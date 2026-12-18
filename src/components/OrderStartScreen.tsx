@@ -1,10 +1,13 @@
 import React, {useMemo, useState} from 'react';
 import {
   ArrowRight,
+  Box,
   FolderOpen,
   Layers,
+  Moon,
   RefreshCw,
   RotateCcw,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import {
@@ -20,6 +23,8 @@ import {
 import {NumericInput} from './NumericInput';
 
 interface OrderStartScreenProps {
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
   draftProject: ProjectDeclaration;
   onChangeDraftProject: (next: ProjectDeclaration) => void;
   draftRoom: RoomConfig;
@@ -70,6 +75,8 @@ function formatSavedDate(iso: string): string {
 }
 
 export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
+  theme,
+  onToggleTheme,
   draftProject,
   onChangeDraftProject,
   draftRoom,
@@ -101,7 +108,9 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
     const customerName = draftProject.customerName.trim();
 
     if (!projectName) {
-      setValidationMsg('Vui lòng nhập Tên công trình / Hạng mục đơn hàng trước khi vào thiết kế.');
+      setValidationMsg(
+        'Vui lòng nhập Tên công trình / Hạng mục đơn hàng trước khi vào thiết kế.',
+      );
       return;
     }
 
@@ -133,25 +142,33 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
     onChangeDraftRoom(createDefaultEmptyRoom());
   };
 
+  const inputClass =
+    'h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 text-sm text-slate-100 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30';
+
   return (
-    <div className="flex min-h-screen w-screen flex-col bg-[#F6F7F9] text-slate-900">
-      {/* Top Bar — Clean 3-Zone Header */}
-      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-8 border-b border-slate-200 bg-white px-6">
-        <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-          WoodCAM Studio
-        </span>
+    <div className="flex min-h-screen w-screen flex-col bg-[#0B0D11] text-slate-100">
+      {/* Top Bar — Pure Dark Studio 3-Zone Header */}
+      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-8 border-b border-white/[0.08] bg-[#10131B]/95 px-6 backdrop-blur-md">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600/20 text-blue-400 ring-1 ring-blue-500/30">
+            <Box className="h-4 w-4" />
+          </div>
+          <span className="text-sm font-bold tracking-tight text-slate-100 whitespace-nowrap">
+            WoodCAM Studio
+          </span>
+        </div>
 
         <nav
           aria-label="Điều hướng màn hình bắt đầu"
-          className="hidden items-center gap-7 text-sm font-medium text-slate-600 md:flex"
+          className="hidden items-center gap-1 rounded-xl border border-white/[0.07] bg-[#141822] p-1 md:flex"
         >
           <button
             type="button"
             onClick={() => setActiveNav('new')}
-            className={`whitespace-nowrap shrink-0 transition-colors ${
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
               activeNav === 'new'
-                ? 'text-blue-700 font-semibold'
-                : 'hover:text-slate-900'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
             }`}
           >
             Khai báo đơn hàng
@@ -159,10 +176,10 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
           <button
             type="button"
             onClick={() => setActiveNav('recent')}
-            className={`whitespace-nowrap shrink-0 transition-colors ${
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
               activeNav === 'recent'
-                ? 'text-blue-700 font-semibold'
-                : 'hover:text-slate-900'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
             }`}
           >
             Đơn hàng gần đây ({savedOrders.length})
@@ -170,27 +187,50 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
           <button
             type="button"
             onClick={onOpenMaterialsCatalog}
-            className="whitespace-nowrap shrink-0 hover:text-slate-900 transition-colors"
+            className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-slate-400 whitespace-nowrap shrink-0 transition-colors hover:bg-white/[0.05] hover:text-slate-200"
           >
             Danh mục vật tư
           </button>
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            title={
+              theme === 'dark'
+                ? 'Chuyển sang giao diện Sáng'
+                : 'Chuyển sang giao diện Tối (Dark Studio)'
+            }
+            className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181E2B] px-2.5 py-2 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0 transition-colors hover:border-blue-500/50 hover:bg-[#1E2637]"
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Sáng</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-3.5 w-3.5 text-blue-400" />
+                <span className="hidden sm:inline">Tối</span>
+              </>
+            )}
+          </button>
+
           {hasActiveSession && activeSessionSummary ? (
             <button
               type="button"
               onClick={onResumeActiveSession}
-              className="flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 hover:bg-slate-800 transition-colors"
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#181E2B] px-3.5 py-2 text-xs font-semibold text-slate-100 whitespace-nowrap shrink-0 transition-colors hover:border-blue-500/50 hover:bg-[#1E2637]"
             >
               <span>Tiếp tục {activeSessionSummary.orderCode}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <ArrowRight className="h-3.5 w-3.5 text-blue-400" />
             </button>
           ) : (
             <button
               type="button"
               onClick={() => handleSubmitOrder()}
-              className="flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 hover:bg-blue-700 transition-colors"
+              className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 shadow-lg shadow-blue-950/40 transition-colors hover:bg-blue-500"
             >
               <span>Vào thiết kế</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -202,38 +242,42 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
       {/* Main Content Container */}
       <main className="mx-auto w-full max-w-[1200px] flex-1 px-6 py-8">
         {/* Page Heading */}
-        <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
+        <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.08] pb-5">
           <div className="max-w-2xl">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
               {activeNav === 'new'
                 ? 'Khai báo đơn hàng sản xuất mới'
                 : 'Danh sách đơn hàng đã lưu'}
             </h1>
-            <p className="mt-1.5 text-sm text-slate-600">
+            <p className="mt-1.5 text-sm text-slate-400">
               {activeNav === 'new'
                 ? 'Nhập thông tin công trình, kích thước mặt bằng và vật tư chuẩn trước khi mở không gian thiết kế 3D trống.'
                 : 'Mở lại bất kỳ đơn hàng nào đã khai báo để tiếp tục dựng hình, tính liên kết CNC và xuất file cắt.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+          <div className="flex items-center gap-2 text-xs text-slate-400 tabular-nums">
             <span>{draftProject.materials.length} loại ván</span>
-            <span aria-hidden="true">·</span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
             <span>{enabledHardwareCount} phụ kiện đang bật</span>
-            <span aria-hidden="true">·</span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
             <span>Khởi tạo 0 module</span>
           </div>
         </div>
 
         {/* Mobile Section Switcher */}
-        <div className="mb-6 flex items-center gap-1 rounded-lg bg-slate-200/70 p-1 md:hidden">
+        <div className="mb-6 flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#141822] p-1 md:hidden">
           <button
             type="button"
             onClick={() => setActiveNav('new')}
-            className={`flex-1 rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
+            className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
               activeNav === 'new'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             Khai báo đơn mới
@@ -241,10 +285,10 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
           <button
             type="button"
             onClick={() => setActiveNav('recent')}
-            className={`flex-1 rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
+            className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
               activeNav === 'recent'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             Đơn gần đây ({savedOrders.length})
@@ -254,25 +298,25 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
         {activeNav === 'new' ? (
           <form
             onSubmit={handleSubmitOrder}
-            className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-start"
+            className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12"
           >
             {/* LEFT COLUMN: Order Info + Empty Room Envelope + Material Spec */}
             <div className="space-y-6 lg:col-span-8">
               {/* Section 1: Thông tin đơn hàng & Khách hàng */}
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <div className="mb-5 flex items-center justify-between gap-4 border-b border-slate-100 pb-3.5">
+              <section className="rounded-2xl border border-white/[0.08] bg-[#141822] p-6">
+                <div className="mb-5 flex items-center justify-between gap-4 border-b border-white/[0.06] pb-3.5">
                   <div>
-                    <h2 className="text-sm font-semibold text-slate-900">
+                    <h2 className="text-sm font-semibold text-slate-100">
                       01. Thông tin đơn hàng & Khách hàng
                     </h2>
-                    <p className="mt-0.5 text-xs text-slate-500">
+                    <p className="mt-0.5 text-xs text-slate-400">
                       Đồng bộ trực tiếp lên tem nhãn tấm cắt, bảng tổng hợp vật tư và file xuất CNC.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleResetDraft}
-                    className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap"
+                    className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#1B2130] px-2.5 py-1.5 text-xs font-medium text-slate-300 whitespace-nowrap transition-colors hover:border-white/[0.16] hover:bg-[#232B3E] hover:text-slate-100"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>Làm mới phiếu</span>
@@ -280,16 +324,16 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                 </div>
 
                 {validationMsg && (
-                  <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                  <div className="mb-4 rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-300">
                     {validationMsg}
                   </div>
                 )}
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
                       Tên công trình / Hạng mục đơn hàng{' '}
-                      <span className="text-red-600">*</span>
+                      <span className="text-red-400">*</span>
                     </label>
                     <input
                       type="text"
@@ -302,12 +346,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           projectName: e.target.value,
                         });
                       }}
-                      className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                      className={inputClass}
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
                       Mã đơn sản xuất
                     </label>
                     <div className="flex items-center gap-1.5">
@@ -321,7 +365,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                             orderCode: e.target.value,
                           })
                         }
-                        className="h-10 flex-1 rounded-md border border-slate-300 bg-white px-3 font-mono text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="h-10 flex-1 rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-xs font-semibold text-slate-100 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                       />
                       <button
                         type="button"
@@ -332,7 +376,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                             orderCode: generateOrderCode(),
                           })
                         }
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#1B2130] text-slate-300 transition-colors hover:border-white/[0.18] hover:bg-[#232B3E] hover:text-slate-100"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                       </button>
@@ -340,7 +384,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
                       Khách hàng / Chủ đầu tư
                     </label>
                     <input
@@ -353,12 +397,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           customerName: e.target.value,
                         })
                       }
-                      className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                      className={inputClass}
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
                       Số điện thoại
                     </label>
                     <input
@@ -371,12 +415,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           customerPhone: e.target.value,
                         })
                       }
-                      className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                      className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
                       Ngày dự kiến giao / lắp đặt
                     </label>
                     <input
@@ -388,12 +432,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           deliveryDate: e.target.value,
                         })
                       }
-                      className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-xs text-slate-100 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
                       Địa chỉ công trình
                     </label>
                     <input
@@ -406,12 +450,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           siteAddress: e.target.value,
                         })
                       }
-                      className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                      className={inputClass}
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
                       Kỹ thuật / Người thiết kế
                     </label>
                     <input
@@ -424,12 +468,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           designerName: e.target.value,
                         })
                       }
-                      className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                      className={inputClass}
                     />
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
                       Ghi chú kỹ thuật đơn hàng
                     </label>
                     <textarea
@@ -442,19 +486,19 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           notes: e.target.value,
                         })
                       }
-                      className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                     />
                   </div>
                 </div>
               </section>
 
               {/* Section 2: Mặt bằng phòng trống ban đầu */}
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <div className="mb-5 border-b border-slate-100 pb-3.5">
-                  <h2 className="text-sm font-semibold text-slate-900">
+              <section className="rounded-2xl border border-white/[0.08] bg-[#141822] p-6">
+                <div className="mb-5 border-b border-white/[0.06] pb-3.5">
+                  <h2 className="text-sm font-semibold text-slate-100">
                     02. Không gian mặt bằng khởi tạo (Môi trường trống)
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-0.5 text-xs text-slate-400">
                     Khi bắt đầu đơn hàng, môi trường 3D sẽ mở sẵn mặt bằng trống không có module tủ và không hiển thị lưới dưới nền.
                   </p>
                 </div>
@@ -462,10 +506,10 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                 <div className="space-y-5">
                   {/* Layout selector */}
                   <div>
-                    <label className="mb-2 block text-xs font-medium text-slate-700">
+                    <label className="mb-2 block text-xs font-medium text-slate-300">
                       Kiểu tường bao phòng
                     </label>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                       {ROOM_LAYOUTS.map((item) => {
                         const active = draftRoom.layout === item.id;
                         return (
@@ -480,16 +524,20 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                                   item.id === 'open' ? 'hidden' : 'full',
                               })
                             }
-                            className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                            className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
                               active
-                                ? 'border-blue-600 bg-blue-50/70 text-blue-900'
-                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                                ? 'border-blue-500/70 bg-blue-500/15 text-blue-200'
+                                : 'border-white/[0.08] bg-[#0F131C] text-slate-300 hover:border-white/[0.16] hover:bg-[#191F2D]'
                             }`}
                           >
                             <div className="text-xs font-semibold whitespace-nowrap">
                               {item.label}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-slate-500">
+                            <div
+                              className={`mt-0.5 text-[11px] ${
+                                active ? 'text-blue-300/80' : 'text-slate-500'
+                              }`}
+                            >
                               {item.hint}
                             </div>
                           </button>
@@ -501,7 +549,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   {/* Room Dimensions */}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-300">
                         Rộng phòng (mm)
                       </label>
                       <NumericInput
@@ -512,11 +560,11 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                         onChange={(v) =>
                           onChangeDraftRoom({...draftRoom, width: v})
                         }
-                        className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                        className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-sm text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-300">
                         Sâu phòng (mm)
                       </label>
                       <NumericInput
@@ -527,11 +575,11 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                         onChange={(v) =>
                           onChangeDraftRoom({...draftRoom, depth: v})
                         }
-                        className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                        className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-sm text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-300">
                         Cao trần (mm)
                       </label>
                       <NumericInput
@@ -542,7 +590,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                         onChange={(v) =>
                           onChangeDraftRoom({...draftRoom, ceilingHeight: v})
                         }
-                        className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                        className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-sm text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
                       />
                     </div>
                   </div>
@@ -551,28 +599,28 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   {draftRoom.layout !== 'open' && (
                     <div>
                       <div className="mb-2 flex items-center justify-between">
-                        <label className="text-xs font-medium text-slate-700">
+                        <label className="text-xs font-medium text-slate-300">
                           Màu sơn tường bao
                         </label>
-                        <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-blue-700 hover:underline">
+                        <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300">
                           <span>Chọn màu tùy chỉnh</span>
                           <input
                             type="color"
-                            value={draftRoom.wallColor || '#C2CDD8'}
+                            value={draftRoom.wallColor || '#272E3D'}
                             onChange={(e) =>
                               onChangeDraftRoom({
                                 ...draftRoom,
                                 wallColor: e.target.value,
                               })
                             }
-                            className="h-5 w-6 cursor-pointer rounded border border-slate-300 bg-white p-0"
+                            className="h-5 w-6 cursor-pointer rounded border border-white/[0.15] bg-[#0F131C] p-0"
                           />
                         </label>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {WALL_COLOR_PRESETS.map((preset) => {
                           const active =
-                            (draftRoom.wallColor || '#C2CDD8').toLowerCase() ===
+                            (draftRoom.wallColor || '#272E3D').toLowerCase() ===
                             preset.hex.toLowerCase();
                           return (
                             <button
@@ -584,14 +632,14 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                                   wallColor: preset.hex,
                                 })
                               }
-                              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                                 active
-                                  ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                                  ? 'border-blue-500/70 bg-blue-500/15 text-blue-200'
+                                  : 'border-white/[0.08] bg-[#0F131C] text-slate-300 hover:border-white/[0.18] hover:bg-[#191F2D]'
                               }`}
                             >
                               <span
-                                className="h-3.5 w-3.5 rounded-xs border border-slate-400/60"
+                                className="h-3.5 w-3.5 rounded-xs border border-white/25"
                                 style={{backgroundColor: preset.hex}}
                               />
                               <span>{preset.label}</span>
@@ -605,12 +653,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
               </section>
 
               {/* Section 3: Khai báo vật tư & phụ kiện */}
-              <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6">
+              <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#141822] p-6">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">
+                  <h2 className="text-sm font-semibold text-slate-100">
                     03. Danh mục ván & phụ kiện cho đơn hàng
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-0.5 text-xs text-slate-400">
                     Đang cấu hình {draftProject.materials.length} mã ván công nghiệp và{' '}
                     {enabledHardwareCount} phụ kiện liên kết. Có thể tùy chỉnh trước hoặc trong lúc thiết kế.
                   </p>
@@ -618,55 +666,55 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                 <button
                   type="button"
                   onClick={onOpenMaterialsCatalog}
-                  className="flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                  className="flex items-center gap-2 rounded-lg border border-white/[0.12] bg-[#1B2130] px-3.5 py-2 text-xs font-semibold text-slate-100 whitespace-nowrap transition-colors hover:border-blue-500/50 hover:bg-[#232B3E]"
                 >
-                  <Layers className="h-4 w-4 text-blue-600" />
+                  <Layers className="h-4 w-4 text-blue-400" />
                   <span>Khai báo vật tư & phụ kiện</span>
                 </button>
               </section>
             </div>
 
             {/* RIGHT COLUMN: Summary & Primary Start Action + Quick Recent Orders */}
-            <aside className="space-y-6 lg:col-span-4 lg:sticky lg:top-20">
-              <div className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-sm font-semibold text-slate-900">
+            <aside className="space-y-6 lg:sticky lg:top-20 lg:col-span-4">
+              <div className="rounded-2xl border border-white/[0.08] bg-[#141822] p-6">
+                <h2 className="text-sm font-semibold text-slate-100">
                   Tóm tắt khởi tạo đơn hàng
                 </h2>
 
-                <dl className="mt-4 divide-y divide-slate-100 text-xs">
+                <dl className="mt-4 divide-y divide-white/[0.06] text-xs">
                   <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-500">Mã đơn</dt>
-                    <dd className="font-mono font-semibold text-slate-900">
+                    <dt className="text-slate-400">Mã đơn</dt>
+                    <dd className="font-mono font-semibold text-slate-100">
                       {draftProject.orderCode.trim() || 'Tự sinh mã'}
                     </dd>
                   </div>
                   <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-500">Công trình</dt>
-                    <dd className="max-w-[65%] truncate text-right font-medium text-slate-900">
+                    <dt className="text-slate-400">Công trình</dt>
+                    <dd className="max-w-[65%] truncate text-right font-medium text-slate-100">
                       {draftProject.projectName.trim() || 'Chưa nhập tên'}
                     </dd>
                   </div>
                   <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-500">Khách hàng</dt>
-                    <dd className="max-w-[65%] truncate text-right font-medium text-slate-800">
+                    <dt className="text-slate-400">Khách hàng</dt>
+                    <dd className="max-w-[65%] truncate text-right font-medium text-slate-300">
                       {draftProject.customerName.trim() || 'Chưa khai báo'}
                     </dd>
                   </div>
                   <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-500">Mặt bằng</dt>
-                    <dd className="text-right font-mono text-slate-800 tabular-nums">
+                    <dt className="text-slate-400">Mặt bằng</dt>
+                    <dd className="text-right font-mono text-slate-200 tabular-nums">
                       {draftRoom.width}×{draftRoom.depth}×{draftRoom.ceilingHeight}
                     </dd>
                   </div>
                   <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-500">Kiểu phòng</dt>
-                    <dd className="text-right font-medium text-slate-800">
+                    <dt className="text-slate-400">Kiểu phòng</dt>
+                    <dd className="text-right font-medium text-slate-200">
                       {layoutLabel}
                     </dd>
                   </div>
                   <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-500">Trạng thái mở đầu</dt>
-                    <dd className="text-right font-medium text-slate-800">
+                    <dt className="text-slate-400">Trạng thái mở đầu</dt>
+                    <dd className="text-right font-medium text-slate-300">
                       Môi trường trống · 0 tủ
                     </dd>
                   </div>
@@ -675,7 +723,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                 <div className="mt-5 space-y-2.5">
                   <button
                     type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 transition-colors"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/50 transition-colors hover:bg-blue-500"
                   >
                     <span>Bắt đầu thiết kế đơn hàng</span>
                     <ArrowRight className="h-4 w-4" />
@@ -685,7 +733,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                     <button
                       type="button"
                       onClick={onResumeActiveSession}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#1B2130] px-4 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-white/[0.18] hover:bg-[#232B3E]"
                     >
                       <span>
                         Quay lại đơn đang mở ({activeSessionSummary.orderCode} ·{' '}
@@ -697,16 +745,16 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
               </div>
 
               {/* Compact Recent Orders Preview */}
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                  <h3 className="text-xs font-semibold text-slate-900">
+              <div className="rounded-2xl border border-white/[0.08] bg-[#141822] p-5">
+                <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
+                  <h3 className="text-xs font-semibold text-slate-100">
                     Đơn hàng gần đây ({savedOrders.length})
                   </h3>
                   {savedOrders.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setActiveNav('recent')}
-                      className="text-xs font-medium text-blue-700 hover:underline"
+                      className="text-xs font-medium text-blue-400 hover:text-blue-300"
                     >
                       Xem tất cả
                     </button>
@@ -714,11 +762,11 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                 </div>
 
                 {savedOrders.length === 0 ? (
-                  <p className="pt-3 text-xs text-slate-500">
+                  <p className="pt-3 text-xs text-slate-400">
                     Chưa có đơn hàng nào được lưu trên thiết bị này. Sau khi bắt đầu thiết kế, đơn hàng sẽ tự động lưu tại đây.
                   </p>
                 ) : (
-                  <div className="mt-2 divide-y divide-slate-100">
+                  <div className="mt-2 divide-y divide-white/[0.06]">
                     {savedOrders.slice(0, 4).map((ord) => (
                       <div
                         key={ord.id}
@@ -727,12 +775,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                         <button
                           type="button"
                           onClick={() => onLoadSavedOrder(ord)}
-                          className="min-w-0 flex-1 text-left group"
+                          className="group min-w-0 flex-1 text-left"
                         >
-                          <div className="truncate text-xs font-semibold text-slate-900 group-hover:text-blue-700">
+                          <div className="truncate text-xs font-semibold text-slate-100 group-hover:text-blue-400">
                             {ord.project.projectName || 'Đơn chưa đặt tên'}
                           </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
                             <span className="font-mono">{ord.project.orderCode}</span>
                             <span aria-hidden="true">·</span>
                             <span>{ord.modules.length} khối</span>
@@ -742,7 +790,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           type="button"
                           title="Mở đơn hàng này"
                           onClick={() => onLoadSavedOrder(ord)}
-                          className="rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                          className="rounded-lg border border-white/[0.1] bg-[#1B2130] px-2.5 py-1 text-[11px] font-medium text-slate-200 whitespace-nowrap transition-colors hover:border-blue-500/50 hover:bg-[#232B3E]"
                         >
                           Mở
                         </button>
@@ -755,19 +803,19 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
           </form>
         ) : (
           /* RECENT ORDERS FULL TABLE VIEW */
-          <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <section className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#141822]">
             {savedOrders.length === 0 ? (
               <div className="px-6 py-14 text-center">
-                <p className="text-sm font-semibold text-slate-900">
+                <p className="text-sm font-semibold text-slate-100">
                   Chưa có đơn hàng nào được lưu
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-400">
                   Hãy khai báo đơn hàng đầu tiên để mở không gian thiết kế 3D và lưu tự động tại đây.
                 </p>
                 <button
                   type="button"
                   onClick={() => setActiveNav('new')}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500"
                 >
                   <span>Tạo đơn hàng mới</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -776,39 +824,39 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-600">
+                  <thead className="border-b border-white/[0.08] bg-[#10131C] text-[11px] text-slate-400">
                     <tr>
                       <th className="px-4 py-3 font-semibold">Mã đơn</th>
                       <th className="px-4 py-3 font-semibold">Công trình / Hạng mục</th>
                       <th className="px-4 py-3 font-semibold">Khách hàng</th>
-                      <th className="px-4 py-3 font-semibold text-right">Mặt bằng (mm)</th>
-                      <th className="px-4 py-3 font-semibold text-right">Số khối</th>
+                      <th className="px-4 py-3 text-right font-semibold">Mặt bằng (mm)</th>
+                      <th className="px-4 py-3 text-right font-semibold">Số khối</th>
                       <th className="px-4 py-3 font-semibold">Cập nhật</th>
-                      <th className="px-4 py-3 font-semibold text-right">Thao tác</th>
+                      <th className="px-4 py-3 text-right font-semibold">Thao tác</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-white/[0.06]">
                     {savedOrders.map((ord) => (
                       <tr
                         key={ord.id}
-                        className="hover:bg-slate-50/70 transition-colors"
+                        className="transition-colors hover:bg-white/[0.03]"
                       >
-                        <td className="px-4 py-3 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                        <td className="px-4 py-3 font-mono font-semibold text-slate-100 whitespace-nowrap">
                           {ord.project.orderCode}
                         </td>
-                        <td className="px-4 py-3 font-medium text-slate-900">
+                        <td className="px-4 py-3 font-medium text-slate-100">
                           {ord.project.projectName}
                         </td>
-                        <td className="px-4 py-3 text-slate-600">
+                        <td className="px-4 py-3 text-slate-300">
                           {ord.project.customerName || '—'}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                        <td className="px-4 py-3 text-right font-mono text-slate-300 tabular-nums whitespace-nowrap">
                           {ord.room.width}×{ord.room.depth}×{ord.room.ceilingHeight}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-800 tabular-nums">
+                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-200 tabular-nums">
                           {ord.modules.length}
                         </td>
-                        <td className="px-4 py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        <td className="px-4 py-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
                           {formatSavedDate(ord.updatedAt)}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -816,7 +864,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                             <button
                               type="button"
                               onClick={() => onLoadSavedOrder(ord)}
-                              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-blue-500"
                             >
                               <FolderOpen className="h-3 w-3" />
                               <span>Mở thiết kế</span>
@@ -825,7 +873,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                               type="button"
                               title="Xóa đơn đã lưu"
                               onClick={() => onDeleteSavedOrder(ord.id)}
-                              className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-500/15 hover:text-red-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
