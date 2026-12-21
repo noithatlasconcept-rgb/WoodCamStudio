@@ -30,16 +30,16 @@ import {
   DOOR_STYLE_META,
   DOOR_SWING_META,
   DRAWER_BOTTOM_PRESET_META,
-  HANDLE_ORIENTATION_META,
-  HANDLE_POSITION_META,
   HANDLE_STYLE_META,
   mergeDrawerBoxConfig,
 } from '../config/presets';
-import {generateSystemJoineryOps} from '../engine/joinery';
+import {
+  analyzeDoorHingeShelfAvoidance,
+  generateSystemJoineryOps,
+} from '../engine/joinery';
 import {
   computeSystemAccessories,
   generateSystemPanels,
-  mapDoorOverlayToDrawerMount,
   resolveModuleColumns,
 } from '../engine/parametric';
 import {
@@ -50,7 +50,6 @@ import {
 import {CabinetScene3D} from '../three/CabinetScene3D';
 import {
   AutoEdgeRuleId,
-  Bevel45EdgeMode,
   CabinetColumnConfig,
   CabinetConfig,
   CabinetModule,
@@ -63,12 +62,11 @@ import {
   DrawerSlideType,
   DrawerSplitMode,
   EdgeBanding,
-  HandleOrientation,
-  HandlePosition,
-  HandleStyle,
   JoineryRules,
   Panel,
   PanelContourOverride,
+  PanelResizeAnchor,
+  PanelSizeOverride,
   ProjectMaterial,
   RoomConfig,
   Vec3,
@@ -76,9 +74,13 @@ import {
 import {
   CarcassJointControls,
   CustomPanelsEditor,
-  DoorStopperControls,
+  DEFAULT_DOOR_STOPPER,
 } from './CabinetJointControls';
 import {CompartmentAttachmentsEditor} from './CompartmentAttachmentsEditor';
+import {
+  DoorHardwareConfigModal,
+  DoorHardwareTab,
+} from './DoorHardwareConfigModal';
 import {DrawerConfigModal} from './DrawerConfigModal';
 import {NumericInput} from './NumericInput';
 import {PanelContourEditor} from './PanelContourEditor';
@@ -97,6 +99,7 @@ interface DeepModuleModalProps {
   room: RoomConfig;
   projectMaterials: ProjectMaterial[];
   joineryRules: JoineryRules;
+  onChangeJoineryRules?: (next: JoineryRules) => void;
   onUpdateModule: (updated: CabinetModule) => void;
   onCommitModuleDimensions?: (updated: CabinetModule) => void;
   onRequestOversizeSplit?: (moduleId: string) => void;
@@ -191,6 +194,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   room,
   projectMaterials,
   joineryRules,
+  onChangeJoineryRules,
   onUpdateModule,
   onCommitModuleDimensions,
   onRequestOversizeSplit,
@@ -227,6 +231,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   const [studioHiddenLocalIds, setStudioHiddenLocalIds] = useState<string[]>([]);
   const [studioHiddenMenuOpen, setStudioHiddenMenuOpen] = useState(false);
   const [drawerModalOpen, setDrawerModalOpen] = useState(false);
+  const [doorModalOpen, setDoorModalOpen] = useState(false);
+  const [doorModalTab, setDoorModalTab] = useState<DoorHardwareTab>('door');
 
   useEffect(() => {
     if (isOpen) {
@@ -505,9 +511,31 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
     });
   };
 
+  const handleSetPanelSize = (
+    localId: string,
+    override: PanelSizeOverride | null,
+  ) => {
+    const next = {...(module.panelSizeOverrides ?? {})};
+    if (
+      !override ||
+      (override.lengthMm == null &&
+        override.widthMm == null &&
+        override.thicknessMm == null)
+    ) {
+      delete next[localId];
+    } else {
+      next[localId] = override;
+    }
+    onUpdateModule({
+      ...module,
+      panelSizeOverrides: Object.keys(next).length > 0 ? next : undefined,
+    });
+  };
+
   const customContourCount = Object.keys(
     module.panelContourOverrides ?? {},
   ).length;
+  const customSizeCount = Object.keys(module.panelSizeOverrides ?? {}).length;
   const movedPanelCount = Object.keys(
     module.panelPositionOverrides ?? {},
   ).length;
@@ -520,6 +548,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
   ).length;
   const totalModuleOverrideCount =
     customContourCount +
+    customSizeCount +
     movedPanelCount +
     customMaterialCount +
     manualEdgeCount +
@@ -529,6 +558,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
     Boolean(
       module.panelPositionOverrides?.[localId] ||
         module.panelContourOverrides?.[localId] ||
+        module.panelSizeOverrides?.[localId] ||
         module.panelMaterialOverrides?.[localId] ||
         module.manualEdgeOverrides?.[localId] ||
         (joineryRules.manualOps ?? []).some(
@@ -545,6 +575,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
     delete nextPos[localId];
     const nextContour = {...(module.panelContourOverrides ?? {})};
     delete nextContour[localId];
+    const nextSize = {...(module.panelSizeOverrides ?? {})};
+    delete nextSize[localId];
     const nextMat = {...(module.panelMaterialOverrides ?? {})};
     delete nextMat[localId];
     const nextEdge = {...(module.manualEdgeOverrides ?? {})};
@@ -553,6 +585,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
       ...module,
       panelPositionOverrides: nextPos,
       panelContourOverrides: nextContour,
+      panelSizeOverrides:
+        Object.keys(nextSize).length > 0 ? nextSize : undefined,
       panelMaterialOverrides: nextMat,
       manualEdgeOverrides: nextEdge,
     });
@@ -567,6 +601,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
       ...module,
       panelPositionOverrides: {},
       panelContourOverrides: {},
+      panelSizeOverrides: undefined,
       panelMaterialOverrides: {},
       manualEdgeOverrides: {},
     });
@@ -578,8 +613,8 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
     {
       id: 'contour',
       label:
-        customContourCount + movedPanelCount > 0
-          ? `Tấm (${customContourCount + movedPanelCount})`
+        customContourCount + customSizeCount + movedPanelCount > 0
+          ? `Tấm (${customContourCount + customSizeCount + movedPanelCount})`
           : 'Tấm & 2D',
       icon: <PenTool className="h-3.5 w-3.5" />,
     },
@@ -1058,7 +1093,10 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   >
                     {isolatedPanels.map((p) => (
                       <option key={p.localId} value={p.localId}>
-                        {p.code} · {p.name} ({p.cutLength}×{p.cutWidth}mm)
+                        {p.code} · {p.name} ({p.finishedLength}×{p.finishedWidth}×{p.thickness}mm)
+                        {module.panelSizeOverrides?.[p.localId]
+                          ? ' · Sửa KT'
+                          : ''}
                         {module.panelContourOverrides?.[p.localId]
                           ? ' ★ Đã vẽ lại'
                           : ''}
@@ -1080,6 +1118,12 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   }
                   onChangeContour={(ov) =>
                     handleSetPanelContour(selectedPanel.localId, ov)
+                  }
+                  sizeOverride={
+                    module.panelSizeOverrides?.[selectedPanel.localId]
+                  }
+                  onChangeSize={(ov) =>
+                    handleSetPanelSize(selectedPanel.localId, ov)
                   }
                   theme={theme}
                 />
@@ -1507,6 +1551,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                         manualEdgeOverrides: {},
                         panelMaterialOverrides: {},
                         panelContourOverrides: {},
+                        panelSizeOverrides: undefined,
                         panelPositionOverrides: {},
                       });
                       setActiveBayIdx(0);
@@ -1855,285 +1900,118 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   />
                 </div>
 
-                {/* Compact Dropdowns: Door Style, Handle Style & Position, Overlay & Drawer Box Config */}
+                {/* Grouped Multi-Option Hardware & Front Cards (Zero Scroll Clutter) */}
                 <div className="border-t border-white/[0.09] pt-4 space-y-3">
-                  <h3 className="text-xs font-semibold text-slate-100">
-                    Phong cách cánh, Tay nắm & Kết cấu ngăn kéo
-                  </h3>
-
-                  {/* Row 1: Loại mặt cánh & Kiểu trùm cánh/thoại */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                        Loại mặt cánh
-                      </label>
-                      <select
-                        value={config.doorStyle ?? 'flat'}
-                        onChange={(e) =>
-                          patchConfig({
-                            doorStyle: e.target.value as DoorFaceStyle,
-                          })
-                        }
-                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
-                      >
-                        {(Object.keys(DOOR_STYLE_META) as DoorFaceStyle[]).map(
-                          (st) => (
-                            <option key={st} value={st}>
-                              {DOOR_STYLE_META[st].label}
-                            </option>
-                          ),
-                        )}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                        Kiểu trùm cánh & mặt thoại
-                      </label>
-                      <select
-                        value={config.doorOverlay}
-                        onChange={(e) => {
-                          const nextOv = e.target.value as DoorOverlayType;
-                          const mappedMount =
-                            mapDoorOverlayToDrawerMount(nextOv);
-                          const syncedCols = columns.map((c) => ({
-                            ...c,
-                            doorOverlay: undefined,
-                          }));
-                          const syncedAtt = config.spaceAttachments?.map(
-                            (a) => ({
-                              ...a,
-                              doorOverlay: nextOv,
-                              drawerFrontStyle:
-                                a.drawerFrontStyle === 'inner_hidden'
-                                  ? 'inner_hidden'
-                                  : mappedMount,
-                            }),
-                          );
-                          patchConfig({
-                            doorOverlay: nextOv,
-                            columns: syncedCols,
-                            ...(syncedAtt
-                              ? {spaceAttachments: syncedAtt}
-                              : {}),
-                          });
-                        }}
-                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
-                      >
-                        <option value="full_overlay">Phủ ngoài (Thẳng)</option>
-                        <option value="half_overlay">Nửa cạnh (Cong vừa)</option>
-                        <option value="inset">Lọt lòng (Cong nhiều)</option>
-                      </select>
-                    </div>
+                  <div className="flex items-baseline justify-between">
+                    <h3 className="text-xs font-semibold text-slate-100">
+                      Cánh, Tay nắm, Bản lề, Thanh chặn &amp; Ngăn kéo
+                    </h3>
+                    <span className="text-[10px] text-slate-400">
+                      Mở hộp thoại nhiều tùy chọn
+                    </span>
                   </div>
 
-                  {(config.doorStyle ?? 'flat') === 'bevel_45' && (
-                    <div className="space-y-2.5 rounded-lg border border-cyan-500/35 bg-cyan-500/[0.07] p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-cyan-300">
-                          Thông số khe hở cánh vát 45° (móc tay không tay nắm)
-                        </span>
-                        <span className="font-mono text-[11px] font-bold text-cyan-200">
-                          {config.bevel45GapMm ?? 22} mm · {config.bevel45AngleDeg ?? 45}°
-                        </span>
-                      </div>
+                  {/* Card 1: Doors, Bevel 45°, Handles, Shelf-Avoiding Hinges & Stopper */}
+                  {(() => {
+                    const ds = {
+                      ...DEFAULT_DOOR_STOPPER,
+                      ...(config.doorStopper ?? {}),
+                    };
+                    const styleLabel =
+                      DOOR_STYLE_META[config.doorStyle ?? 'flat'].label;
+                    const overlayLabel =
+                      config.doorOverlay === 'inset'
+                        ? 'Lọt lòng'
+                        : config.doorOverlay === 'half_overlay'
+                          ? 'Nửa cạnh'
+                          : 'Phủ ngoài';
+                    const handleLabel =
+                      HANDLE_STYLE_META[config.handleStyle ?? 'bar'].label;
+                    const hingeReports = analyzeDoorHingeShelfAvoidance(
+                      isolatedPanels,
+                      joineryRules,
+                    );
+                    const shiftedHinges = hingeReports.reduce(
+                      (s, r) => s + r.shiftedCount,
+                      0,
+                    );
+                    const autoAvoid =
+                      joineryRules.hingeAutoAvoidShelves !== false;
+                    const openDoorTab = (tab: DoorHardwareTab) => {
+                      setDoorModalTab(tab);
+                      setDoorModalOpen(true);
+                    };
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="mb-1 block text-[10px] font-medium text-slate-300">
-                            Khe hở móc tay vát 45° (mm)
-                          </label>
-                          <div className="flex items-center gap-1">
-                            <NumericInput
-                              value={config.bevel45GapMm ?? 22}
-                              min={0}
-                              max={45}
-                              step={1}
-                              onChange={(v) => patchConfig({bevel45GapMm: v})}
-                              className="h-7 w-16 rounded border border-white/[0.1] bg-[#10141E] px-2 font-mono text-xs tabular-nums text-slate-100"
-                            />
-                            {[15, 20, 22, 25, 30].map((gp) => (
-                              <button
-                                key={gp}
-                                type="button"
-                                onClick={() => patchConfig({bevel45GapMm: gp})}
-                                className={`h-7 flex-1 rounded border font-mono text-[10px] font-semibold ${
-                                  (config.bevel45GapMm ?? 22) === gp
-                                    ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
-                                    : 'border-white/[0.09] bg-[#10141E] text-slate-400 hover:bg-white/[0.08]'
-                                }`}
-                              >
-                                {gp}
-                              </button>
-                            ))}
+                    return (
+                      <div className="space-y-2.5 rounded-lg border border-white/[0.09] bg-[#141925] p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-100">
+                              Mặt cánh, Tay nắm, Bản lề &amp; Thanh chặn
+                            </div>
+                            <div className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                              {styleLabel}
+                              {(config.doorStyle ?? 'flat') === 'bevel_45'
+                                ? ` (${config.bevel45GapMm ?? 22}mm · ${config.bevel45AngleDeg ?? 45}°)`
+                                : ''}{' '}
+                              · {overlayLabel} · {handleLabel} ·{' '}
+                              {autoAvoid ? (
+                                <span className="text-emerald-400">
+                                  Bản lề tự né đợt
+                                  {shiftedHinges > 0
+                                    ? ` (${shiftedHinges} vị trí)`
+                                    : ''}
+                                </span>
+                              ) : (
+                                <span className="text-amber-300">
+                                  Tắt né đợt
+                                </span>
+                              )}
+                              {ds.enabled ? ' · Chặn cánh: Đang bật' : ''}
+                            </div>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => openDoorTab('door')}
+                            className="flex shrink-0 items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                            <span>Tùy chỉnh</span>
+                          </button>
                         </div>
 
-                        <div>
-                          <label className="mb-1 block text-[10px] font-medium text-slate-300">
-                            Góc vát cạnh cánh
-                          </label>
-                          <div className="grid grid-cols-2 gap-1">
-                            {[45, 35].map((deg) => (
-                              <button
-                                key={deg}
-                                type="button"
-                                onClick={() => patchConfig({bevel45AngleDeg: deg})}
-                                className={`h-7 rounded border font-mono text-[11px] font-semibold ${
-                                  (config.bevel45AngleDeg ?? 45) === deg
-                                    ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
-                                    : 'border-white/[0.09] bg-[#10141E] text-slate-400 hover:bg-white/[0.08]'
-                                }`}
-                              >
-                                Vát {deg}°
-                              </button>
-                            ))}
-                          </div>
+                        <div className="grid grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-2">
+                          <button
+                            type="button"
+                            onClick={() => openDoorTab('door')}
+                            className="rounded-md border border-white/[0.08] bg-[#10141E] px-2 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-white/[0.06] hover:text-white whitespace-nowrap"
+                          >
+                            Mặt cánh / 45°
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDoorTab('hardware')}
+                            className="rounded-md border border-white/[0.08] bg-[#10141E] px-2 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-white/[0.06] hover:text-white whitespace-nowrap"
+                          >
+                            Tay nắm &amp; Bản lề
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDoorTab('stopper')}
+                            className={`rounded-md border px-2 py-1.5 text-[11px] font-medium whitespace-nowrap ${
+                              ds.enabled
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                                : 'border-white/[0.08] bg-[#10141E] text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                            }`}
+                          >
+                            Thanh chặn cánh
+                          </button>
                         </div>
                       </div>
+                    );
+                  })()}
 
-                      <div>
-                        <label className="mb-1 block text-[10px] font-medium text-slate-300">
-                          Vị trí cạnh vát 45° & tạo khe hở móc tay
-                        </label>
-                        <select
-                          value={config.bevel45Edge ?? 'auto'}
-                          onChange={(e) =>
-                            patchConfig({
-                              bevel45Edge: e.target.value as Bevel45EdgeMode,
-                            })
-                          }
-                          className="h-7 w-full rounded border border-white/[0.1] bg-[#10141E] px-2 text-[11px] text-slate-100"
-                        >
-                          <option value="auto">
-                            Tự động (Tủ dưới/thoại: trên · Tủ treo/lật: dưới · Tủ cao: cạnh đứng)
-                          </option>
-                          <option value="top">Cạnh trên (tạo khe hở phía trên cánh/thoại)</option>
-                          <option value="bottom">Cạnh dưới (tạo khe hở phía dưới cánh)</option>
-                          <option value="vertical_open">
-                            Cạnh đứng mở cánh (tạo khe giữa 2 cánh / cạnh mở tủ cao)
-                          </option>
-                          <option value="both_horizontal">
-                            Cả 2 cạnh trên & dưới (tạo khe móc 2 đầu)
-                          </option>
-                        </select>
-                      </div>
-
-                      <label className="flex cursor-pointer items-center justify-between rounded border border-white/[0.08] bg-[#10141E] px-2.5 py-1.5 text-[11px] text-slate-300">
-                        <span>Tự sinh thanh lót nền khe vát chống lọt sáng (đồng bộ CNC)</span>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(config.bevel45ShadowBacking)}
-                          onChange={(e) =>
-                            patchConfig({bevel45ShadowBacking: e.target.checked})
-                          }
-                          className="h-3.5 w-3.5 rounded border-white/[0.15] text-cyan-500"
-                        />
-                      </label>
-                    </div>
-                  )}
-
-                  {/* Row 2: Loại tay nắm & Vị trí tay nắm (compact dropdowns) */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                        Loại tay nắm
-                      </label>
-                      <select
-                        value={config.handleStyle ?? 'bar'}
-                        onChange={(e) =>
-                          patchConfig({
-                            handleStyle: e.target.value as HandleStyle,
-                          })
-                        }
-                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100"
-                      >
-                        {(Object.keys(HANDLE_STYLE_META) as HandleStyle[]).map(
-                          (hs) => (
-                            <option key={hs} value={hs}>
-                              {HANDLE_STYLE_META[hs].label}
-                            </option>
-                          ),
-                        )}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                        Vị trí tay nắm
-                      </label>
-                      <select
-                        value={config.handlePosition ?? 'auto'}
-                        disabled={
-                          (config.handleStyle ?? 'bar') === 'push_open' ||
-                          (config.handleStyle ?? 'bar') === 'gola'
-                        }
-                        onChange={(e) =>
-                          patchConfig({
-                            handlePosition: e.target.value as HandlePosition,
-                          })
-                        }
-                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100 disabled:opacity-45"
-                      >
-                        {(
-                          Object.keys(HANDLE_POSITION_META) as HandlePosition[]
-                        ).map((hp) => (
-                          <option key={hp} value={hp}>
-                            {HANDLE_POSITION_META[hp].label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Row 3: Hướng tay nắm, Lùi mép tay nắm & Khe hở cánh */}
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="mb-1 block text-[10px] font-medium text-slate-300">
-                        Hướng tay nắm
-                      </label>
-                      <select
-                        value={config.handleOrientation ?? 'auto'}
-                        disabled={
-                          (config.handleStyle ?? 'bar') === 'push_open' ||
-                          (config.handleStyle ?? 'bar') === 'gola'
-                        }
-                        onChange={(e) =>
-                          patchConfig({
-                            handleOrientation: e.target
-                              .value as HandleOrientation,
-                          })
-                        }
-                        className="h-8 w-full rounded-md border border-white/[0.09] bg-[#151924] px-2 text-xs text-slate-100 disabled:opacity-45"
-                      >
-                        {(
-                          Object.keys(
-                            HANDLE_ORIENTATION_META,
-                          ) as HandleOrientation[]
-                        ).map((ho) => (
-                          <option key={ho} value={ho}>
-                            {HANDLE_ORIENTATION_META[ho].label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <NumberField
-                      label="Lùi mép tay nắm"
-                      value={config.handleEdgeOffsetMm ?? 32}
-                      min={14}
-                      max={120}
-                      step={2}
-                      onChange={(v) => patchConfig({handleEdgeOffsetMm: v})}
-                    />
-                    <NumberField
-                      label="Khe hở cánh"
-                      value={config.doorGap}
-                      min={1.5}
-                      max={6}
-                      step={0.5}
-                      onChange={(v) => patchConfig({doorGap: v})}
-                    />
-                  </div>
-
-                  {/* Row 4: Ray trượt & Nút mở hộp thoại Tùy chỉnh hộp ngăn kéo / Đáy / Bạ gia giảm */}
+                  {/* Card 2: Drawer Box, Slide, Bottom Joinery & Hinge Spacer */}
                   {(() => {
                     const drwCfg = mergeDrawerBoxConfig(config.drawerBoxConfig);
                     const hasSpacer =
@@ -2142,12 +2020,48 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                     const bottomPresetLabel =
                       DRAWER_BOTTOM_PRESET_META[drwCfg.bottomMountPreset].label;
                     return (
-                      <div className="space-y-2 rounded-lg border border-white/[0.09] bg-[#141925] p-2.5">
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="mb-1 block text-[10px] font-medium text-slate-300">
+                      <div className="space-y-2 rounded-lg border border-white/[0.09] bg-[#141925] p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-100">
+                              Hộp ngăn kéo, Đáy kéo &amp; Bạ gia giảm
+                            </div>
+                            <div className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                              {config.slideType === 'undermount'
+                                ? 'Ray âm giảm chấn'
+                                : 'Ray bi 3 tầng'}{' '}
+                              · Đáy {bottomPresetLabel} (
+                              {drwCfg.bottomThicknessMm > 0
+                                ? drwCfg.bottomThicknessMm
+                                : config.backThickness}
+                              mm) · Thành{' '}
+                              {drwCfg.sideHeightMode === 'fixed'
+                                ? `H${drwCfg.sideHeightMm}`
+                                : 'Auto'}
+                              {hasSpacer ? (
+                                <span className="text-amber-300">
+                                  {' '}
+                                  · Bạ {drwCfg.spacerThicknessMm}mm
+                                </span>
+                              ) : (
+                                ''
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDrawerModalOpen(true)}
+                            className="flex shrink-0 items-center gap-1 rounded-md border border-amber-500/45 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 whitespace-nowrap"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                            <span>Tùy chỉnh</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-2">
+                          <label className="block">
+                            <span className="mb-1 block text-[10px] text-slate-400">
                               Ray trượt ngăn kéo
-                            </label>
+                            </span>
                             <select
                               value={config.slideType}
                               onChange={(e) =>
@@ -2155,68 +2069,23 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                                   slideType: e.target.value as DrawerSlideType,
                                 })
                               }
-                              className="h-8 w-full rounded-md border border-white/[0.09] bg-[#10141E] px-2 text-xs text-slate-100"
+                              className="h-7 w-full rounded-md border border-white/[0.09] bg-[#10141E] px-2 text-xs text-slate-100"
                             >
                               <option value="undermount">
                                 Ray âm giảm chấn
                               </option>
                               <option value="side_mount">Ray bi 3 tầng</option>
                             </select>
-                          </div>
-                          <div className="flex flex-col justify-end">
-                            <button
-                              type="button"
-                              onClick={() => setDrawerModalOpen(true)}
-                              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-amber-500/45 bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
-                            >
-                              <SlidersHorizontal className="h-3.5 w-3.5" />
-                              Tùy chỉnh hộp ngăn kéo
-                            </button>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                          <span className="rounded border border-white/[0.08] bg-[#10141E] px-1.5 py-0.5 text-slate-300">
-                            Đáy: {bottomPresetLabel} (
-                            {drwCfg.bottomThicknessMm > 0
-                              ? drwCfg.bottomThicknessMm
-                              : config.backThickness}
-                            mm)
-                          </span>
-                          <span className="rounded border border-white/[0.08] bg-[#10141E] px-1.5 py-0.5 text-slate-300">
-                            Thành:{' '}
-                            {drwCfg.sideHeightMode === 'fixed'
-                              ? `H${drwCfg.sideHeightMm}`
-                              : 'Auto'}{' '}
-                            · dày{' '}
-                            {drwCfg.wallThicknessMm > 0
-                              ? drwCfg.wallThicknessMm
-                              : config.boardThickness}
-                            mm
-                          </span>
-                          {hasSpacer && (
-                            <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-300">
-                              Bạ gia giảm {drwCfg.spacerThicknessMm}mm (
-                              {drwCfg.spacerSides === 'both'
-                                ? '2 bên'
-                                : drwCfg.spacerSides === 'left'
-                                  ? 'Trái'
-                                  : 'Phải'}
-                              )
+                          </label>
+                          <div className="flex items-end">
+                            <span className="text-[10px] leading-snug text-slate-500">
+                              Bạ gia giảm giúp ngăn kéo âm trong cánh không bị cấn bản lề.
                             </span>
-                          )}
+                          </div>
                         </div>
                       </div>
                     );
                   })()}
-                </div>
-
-                {/* Deep Door Stopper Controls surfaced directly inside Cánh & Khoang tab */}
-                <div className="border-t border-white/[0.09] pt-4">
-                  <DoorStopperControls
-                    config={config}
-                    onPatchConfig={patchConfig}
-                    projectMaterials={projectMaterials}
-                  />
                 </div>
               </div>
             )}
@@ -2226,6 +2095,172 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
             {/* ============================================================ */}
             {activeTab === 'contour' && (
               <div className="space-y-4">
+                {/* Per-panel Direct Dimension Editor (L × W × T + Anchor) */}
+                {selectedPanel &&
+                  (() => {
+                    const sizeOv =
+                      module.panelSizeOverrides?.[selectedPanel.localId];
+                    const curL = Math.round(
+                      sizeOv?.lengthMm ?? selectedPanel.finishedLength,
+                    );
+                    const curW = Math.round(
+                      sizeOv?.widthMm ?? selectedPanel.finishedWidth,
+                    );
+                    const curT =
+                      Math.round(
+                        (sizeOv?.thicknessMm ?? selectedPanel.thickness) * 10,
+                      ) / 10;
+                    const anchorU: PanelResizeAnchor =
+                      sizeOv?.anchorU ?? 'center';
+                    const anchorV: PanelResizeAnchor =
+                      sizeOv?.anchorV ?? 'center';
+
+                    const patchSize = (partial: Partial<PanelSizeOverride>) => {
+                      const nextOv: PanelSizeOverride = {
+                        lengthMm: sizeOv?.lengthMm ?? selectedPanel.finishedLength,
+                        widthMm: sizeOv?.widthMm ?? selectedPanel.finishedWidth,
+                        thicknessMm: sizeOv?.thicknessMm ?? selectedPanel.thickness,
+                        anchorU,
+                        anchorV,
+                        ...partial,
+                      };
+                      handleSetPanelSize(selectedPanel.localId, nextOv);
+                    };
+
+                    return (
+                      <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <Ruler className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                              <span className="truncate text-xs font-semibold text-slate-100">
+                                Kích thước tấm: {selectedPanel.code} · {selectedPanel.name}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[10px] text-slate-400">
+                              Nhập trực tiếp Dài × Rộng × Dày và chọn neo giữ mép. Đồng bộ 3D, Nesting &amp; BOM.
+                            </p>
+                          </div>
+                          {selectedPanel.hasManualSize && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSetPanelSize(selectedPanel.localId, null)
+                              }
+                              className="flex shrink-0 items-center gap-1 rounded border border-emerald-400/40 bg-[#151924] px-2 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>KT gốc</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          <NumberField
+                            label="Dài (L)"
+                            value={curL}
+                            min={30}
+                            max={3600}
+                            step={1}
+                            onChange={(v) => patchSize({lengthMm: v})}
+                          />
+                          <NumberField
+                            label="Rộng (W)"
+                            value={curW}
+                            min={30}
+                            max={2440}
+                            step={1}
+                            onChange={(v) => patchSize({widthMm: v})}
+                          />
+                          <NumberField
+                            label="Dày (T)"
+                            value={curT}
+                            min={3}
+                            max={60}
+                            step={0.5}
+                            onChange={(v) => patchSize({thicknessMm: v})}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-0.5">
+                          <div className="flex items-center justify-between gap-1 rounded border border-white/[0.08] bg-[#151924] px-2 py-1">
+                            <span className="text-[10px] font-medium text-slate-400">
+                              Neo L
+                            </span>
+                            <div className="flex items-center gap-0.5">
+                              {(
+                                [
+                                  {id: 'start', label: 'Đầu'},
+                                  {id: 'center', label: 'Giữa'},
+                                  {id: 'end', label: 'Cuối'},
+                                ] as const
+                              ).map((a) => (
+                                <button
+                                  key={a.id}
+                                  type="button"
+                                  onClick={() => patchSize({anchorU: a.id})}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                    anchorU === a.id
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'text-slate-400 hover:bg-white/[0.08]'
+                                  }`}
+                                >
+                                  {a.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 rounded border border-white/[0.08] bg-[#151924] px-2 py-1">
+                            <span className="text-[10px] font-medium text-slate-400">
+                              Neo W
+                            </span>
+                            <div className="flex items-center gap-0.5">
+                              {(
+                                [
+                                  {id: 'start', label: 'Đầu'},
+                                  {id: 'center', label: 'Giữa'},
+                                  {id: 'end', label: 'Cuối'},
+                                ] as const
+                              ).map((a) => (
+                                <button
+                                  key={a.id}
+                                  type="button"
+                                  onClick={() => patchSize({anchorV: a.id})}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                    anchorV === a.id
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'text-slate-400 hover:bg-white/[0.08]'
+                                  }`}
+                                >
+                                  {a.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        {customSizeCount > 0 && (
+                          <div className="flex items-center justify-between pt-0.5 text-[10px] text-slate-400">
+                            <span>Đã chỉnh kích thước {customSizeCount} tấm</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateModule({
+                                  ...module,
+                                  panelSizeOverrides: undefined,
+                                })
+                              }
+                              className="font-medium text-red-400 hover:underline"
+                            >
+                              Reset KT tất cả
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                 {/* Clamped 3-Axis Panel Mover inside Cabinet Space W×H×D */}
                 {selectedPanel &&
                   (() => {
@@ -2570,7 +2605,12 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                               </span>
                             </div>
                             <div className="font-mono text-[10px] text-slate-400 tabular-nums">
-                              {p.cutLength} × {p.cutWidth} × {p.thickness} mm
+                              {p.finishedLength} × {p.finishedWidth} × {p.thickness} mm
+                              {p.hasManualSize && (
+                                <span className="ml-1.5 font-sans font-semibold text-amber-400">
+                                  · Sửa KT
+                                </span>
+                              )}
                               {p.hasManualPosition && (
                                 <span className="ml-1.5 font-sans font-semibold text-emerald-400">
                                   · Đã dịch
@@ -2952,6 +2992,20 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
           patchConfig({drawerBoxConfig: nextDrawerBoxConfig})
         }
         onClose={() => setDrawerModalOpen(false)}
+      />
+
+      <DoorHardwareConfigModal
+        isOpen={doorModalOpen}
+        initialTab={doorModalTab}
+        moduleCode={module.code}
+        moduleLabel={module.label}
+        config={config}
+        modulePanels={isolatedPanels}
+        projectMaterials={projectMaterials}
+        joineryRules={joineryRules}
+        onPatchConfig={patchConfig}
+        onChangeJoineryRules={(nextRules) => onChangeJoineryRules?.(nextRules)}
+        onClose={() => setDoorModalOpen(false)}
       />
     </div>
   );

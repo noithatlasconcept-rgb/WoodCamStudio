@@ -58,8 +58,12 @@ function localPanelToModulePos(
   };
 }
 
-function getHingePositions(doorSpan: number): number[] {
-  const endOffset = Math.min(HINGE_END_OFFSET, Math.max(55, doorSpan * 0.18));
+function getHingePositions(
+  doorSpan: number,
+  preferredEndOffset = HINGE_END_OFFSET,
+): number[] {
+  const safePref = Math.max(55, Math.min(220, preferredEndOffset));
+  const endOffset = Math.min(safePref, Math.max(55, doorSpan * 0.18));
   if (doorSpan <= 950) return [endOffset, doorSpan - endOffset];
   if (doorSpan <= 1550) return [endOffset, doorSpan / 2, doorSpan - endOffset];
   if (doorSpan <= 2050) {
@@ -79,6 +83,352 @@ function getHingePositions(doorSpan: number): number[] {
     endOffset + (3 * span) / 4,
     doorSpan - endOffset,
   ];
+}
+
+export interface ResolvedHingePoint {
+  u: number;
+  nominalU: number;
+  shifted: boolean;
+  shiftDeltaMm: number;
+  avoidedShelfCode?: string;
+  avoidedShelfName?: string;
+  collidingUnresolved?: boolean;
+}
+
+export interface DoorHingeAvoidanceReport {
+  doorPanelId: string;
+  doorCode: string;
+  doorName: string;
+  hinges: ResolvedHingePoint[];
+  shiftedCount: number;
+  collisionCount: number;
+}
+
+interface HorizontalObstacleInterval {
+  loU: number;
+  hiU: number;
+  shelfCode: string;
+  shelfName: string;
+}
+
+/**
+ * Finds all horizontal panels (shelves, loft shelves, horizontal dividers/stretchers)
+ * that lie inside the door's bay and within the front hinge-arm depth zone.
+ */
+function findDoorShelfObstacleIntervals(
+  door: Panel,
+  targetSide: Panel | undefined,
+  modPanels: Panel[],
+  clearanceMm: number,
+): HorizontalObstacleInterval[] {
+  const doorMinX = door.localPosition.x - door.size3D.x / 2;
+  const doorMaxX = door.localPosition.x + door.size3D.x / 2;
+  const doorBottomY = door.localPosition.y - door.cutLength / 2;
+  const doorTopY = door.localPosition.y + door.cutLength / 2;
+  const doorBackZ = door.localPosition.z - door.size3D.z / 2;
+
+  const isLeft = door.role === 'door_left';
+  const hingeWallX = targetSide
+    ? targetSide.localPosition.x
+    : isLeft
+      ? doorMinX
+      : doorMaxX;
+  const hingeWallHalfT = targetSide ? targetSide.size3D.x / 2 : 9;
+
+  // Hinge arm projects ~75-95mm inward from front face of carcass and ~65mm from hinge side wall
+  const frontZoneMinZ = doorBackZ - 115;
+
+  const raw: HorizontalObstacleInterval[] = [];
+
+  for (const p of modPanels) {
+    if (p.id === door.id) continue;
+    // Skip doors, drawer fronts, vertical walls, back panels, plinths
+    if (
+      p.role === 'door_left' ||
+      p.role === 'door_right' ||
+      p.role === 'door_flip_up' ||
+      p.role === 'drawer_front' ||
+      p.role === 'drawer_side' ||
+      p.role === 'drawer_back' ||
+      p.role === 'side_left' ||
+      p.role === 'side_right' ||
+      p.role === 'divider' ||
+      p.role === 'back' ||
+      p.role === 'plinth' ||
+      p.role === 'corner_filler' ||
+      p.role === 'door_stopper'
+    ) {
+      continue;
+    }
+
+    const isHorizontalPanel =
+      (p.size3D.y <= p.thickness + 4 &&
+        p.size3D.x > p.size3D.y &&
+        p.size3D.z > p.size3D.y) ||
+      p.role === 'shelf' ||
+      p.role === 'slanted_shelf' ||
+      p.role === 'stretcher' ||
+      p.role === 'drawer_bottom' ||
+      p.role === 'top' ||
+      p.role === 'bottom';
+    if (!isHorizontalPanel) continue;
+
+    // Ignore outer carcass top & bottom that sit at the extreme outer ends of the door
+    // (only panels genuinely INSIDE the door's vertical span can collide with hinges)
+    const obsMinY = p.localPosition.y - p.size3D.y / 2;
+    const obsMaxY = p.localPosition.y + p.size3D.y / 2;
+    if (obsMaxY <= doorBottomY + 28 || obsMinY >= doorTopY - 28) {
+      continue;
+    }
+
+    // Must reach into front hinge zone along Z
+    const obsMaxZ = p.localPosition.z + p.size3D.z / 2;
+    if (obsMaxZ < frontZoneMinZ) continue;
+
+    // Must overlap the door's horizontal bay AND lie near the hinge side wall
+    const obsMinX = p.localPosition.x - p.size3D.x / 2;
+    const obsMaxX = p.localPosition.x + p.size3D.x / 2;
+    const overlapX = Math.min(doorMaxX, obsMaxX) - Math.max(doorMinX, obsMinX);
+    if (overlapX < 25) continue;
+
+    // Check distance from obstacle X-span to hinge wall inner face
+    const distToHingeWall = isLeft
+      ? obsMinX - (hingeWallX + hingeWallHalfT)
+      : hingeWallX - hingeWallHalfT - obsMaxX;
+    // If shelf starts > 90mm away from the hinge wall, hinge arm won't hit it
+    if (distToHingeWall > 90) continue;
+
+    const loU = Math.max(0, obsMinY - clearanceMm - doorBottomY);
+    const hiU = Math.min(door.cutLength, obsMaxY + clearanceMm - doorBottomY);
+    if (hiU > loU) {
+      raw.push({
+        loU,
+        hiU,
+        shelfCode: p.code,
+        shelfName: p.name,
+      });
+    }
+  }
+
+  if (raw.length <= 1) return raw;
+
+  // Sort & merge overlapping intervals so shifting never lands inside a neighbor shelf
+  raw.sort((a, b) => a.loU - b.loU);
+  const merged: HorizontalObstacleInterval[] = [raw[0]];
+  for (let i = 1; i < raw.length; i++) {
+    const cur = raw[i];
+    const last = merged[merged.length - 1];
+    if (cur.loU <= last.hiU + 1) {
+      last.hiU = Math.max(last.hiU, cur.hiU);
+      if (!last.shelfCode.includes(cur.shelfCode)) {
+        last.shelfCode = `${last.shelfCode}/${cur.shelfCode}`;
+      }
+    } else {
+      merged.push({...cur});
+    }
+  }
+  return merged;
+}
+
+/**
+ * Resolves door hinge positions along door height U so hinges automatically
+ * dodge horizontal shelves/dividers while preserving edge & inter-hinge margins.
+ */
+function resolveShelfAvoidingHingePositions(
+  door: Panel,
+  targetSide: Panel | undefined,
+  modPanels: Panel[],
+  rules: JoineryRules,
+): ResolvedHingePoint[] {
+  const autoAvoid = rules.hingeAutoAvoidShelves !== false;
+  const clearance = Math.max(20, Math.min(80, rules.hingeShelfClearanceMm ?? 38));
+  const endOffset = Math.max(55, Math.min(220, rules.hingeEndOffsetMm ?? HINGE_END_OFFSET));
+  const preferDir = rules.hingeAvoidDirection ?? 'auto';
+
+  const nominalUs = getHingePositions(door.cutLength, endOffset);
+  const obstacles = findDoorShelfObstacleIntervals(
+    door,
+    targetSide,
+    modPanels,
+    clearance,
+  );
+
+  if (obstacles.length === 0) {
+    return nominalUs.map((u) => ({
+      u: round1(u),
+      nominalU: round1(u),
+      shifted: false,
+      shiftDeltaMm: 0,
+    }));
+  }
+
+  const findBlocking = (u: number): HorizontalObstacleInterval | undefined =>
+    obstacles.find((iv) => u > iv.loU + 0.5 && u < iv.hiU - 0.5);
+
+  if (!autoAvoid) {
+    return nominalUs.map((u) => {
+      const hit = findBlocking(u);
+      return {
+        u: round1(u),
+        nominalU: round1(u),
+        shifted: false,
+        shiftDeltaMm: 0,
+        avoidedShelfCode: hit?.shelfCode,
+        avoidedShelfName: hit?.shelfName,
+        collidingUnresolved: Boolean(hit),
+      };
+    });
+  }
+
+  const minEdgeU = Math.min(52, Math.max(40, door.cutLength * 0.1));
+  const maxEdgeU = door.cutLength - minEdgeU;
+  const minHingeSpacing = 82;
+  const doorMid = door.cutLength / 2;
+
+  const placed: ResolvedHingePoint[] = [];
+
+  for (let i = 0; i < nominalUs.length; i++) {
+    const u0 = nominalUs[i];
+    const hit = findBlocking(u0);
+
+    // Lower bound respects previous placed hinge; upper bound leaves room for remaining hinges
+    const prevU = i > 0 ? placed[i - 1].u + minHingeSpacing : minEdgeU;
+    const remCount = nominalUs.length - 1 - i;
+    const hardMin = Math.max(minEdgeU, prevU);
+    const hardMax = Math.max(hardMin, maxEdgeU - remCount * minHingeSpacing);
+
+    if (!hit) {
+      const clamped = Math.max(hardMin, Math.min(hardMax, u0));
+      const shifted = Math.abs(clamped - u0) > 0.8;
+      placed.push({
+        u: round1(clamped),
+        nominalU: round1(u0),
+        shifted,
+        shiftDeltaMm: round1(clamped - u0),
+      });
+      continue;
+    }
+
+    // Candidate below the obstacle interval (walk down if another interval touches)
+    let candDown: number | null = hit.loU - 1;
+    while (candDown !== null) {
+      if (candDown < hardMin) {
+        candDown = null;
+        break;
+      }
+      const blk = findBlocking(candDown);
+      if (!blk) break;
+      candDown = blk.loU - 1;
+    }
+
+    // Candidate above the obstacle interval (walk up if another interval touches)
+    let candUp: number | null = hit.hiU + 1;
+    while (candUp !== null) {
+      if (candUp > hardMax) {
+        candUp = null;
+        break;
+      }
+      const blk = findBlocking(candUp);
+      if (!blk) break;
+      candUp = blk.hiU + 1;
+    }
+
+    let chosen: number | null = null;
+    if (candDown !== null && candUp !== null) {
+      if (preferDir === 'up') {
+        chosen = candUp;
+      } else if (preferDir === 'down') {
+        chosen = candDown;
+      } else {
+        const distDown = Math.abs(u0 - candDown);
+        const distUp = Math.abs(candUp - u0);
+        if (Math.abs(distDown - distUp) <= 4) {
+          // Tie-breaker: prefer moving toward door center rather than extreme outer edge
+          chosen =
+            Math.abs(candUp - doorMid) <= Math.abs(candDown - doorMid)
+              ? candUp
+              : candDown;
+        } else {
+          chosen = distDown < distUp ? candDown : candUp;
+        }
+      }
+    } else if (candUp !== null) {
+      chosen = candUp;
+    } else if (candDown !== null) {
+      chosen = candDown;
+    }
+
+    if (chosen !== null) {
+      placed.push({
+        u: round1(chosen),
+        nominalU: round1(u0),
+        shifted: Math.abs(chosen - u0) > 0.8,
+        shiftDeltaMm: round1(chosen - u0),
+        avoidedShelfCode: hit.shelfCode,
+        avoidedShelfName: hit.shelfName,
+      });
+    } else {
+      // Fallback: no room to shift without violating door bounds
+      const clamped = Math.max(hardMin, Math.min(hardMax, u0));
+      placed.push({
+        u: round1(clamped),
+        nominalU: round1(u0),
+        shifted: false,
+        shiftDeltaMm: 0,
+        avoidedShelfCode: hit.shelfCode,
+        avoidedShelfName: hit.shelfName,
+        collidingUnresolved: true,
+      });
+    }
+  }
+
+  return placed;
+}
+
+/**
+ * Inspects all hinged doors in a set of panels and summarizes how many hinges
+ * automatically shifted to avoid horizontal shelves (or collide if disabled).
+ */
+export function analyzeDoorHingeShelfAvoidance(
+  panels: Panel[],
+  rules: JoineryRules,
+): DoorHingeAvoidanceReport[] {
+  const byModule = new Map<string, Panel[]>();
+  for (const p of panels) {
+    const arr = byModule.get(p.moduleId);
+    if (arr) arr.push(p);
+    else byModule.set(p.moduleId, [p]);
+  }
+
+  const reports: DoorHingeAvoidanceReport[] = [];
+  for (const modPanels of byModule.values()) {
+    const byLocal = new Map(modPanels.map((p) => [p.localId, p]));
+    const doors = modPanels.filter(
+      (p) => p.role === 'door_left' || p.role === 'door_right',
+    );
+    for (const door of doors) {
+      const isLeft = door.role === 'door_left';
+      const targetSideId = isLeft
+        ? door.leftBoundaryLocalId ?? 'side_left'
+        : door.rightBoundaryLocalId ?? 'side_right';
+      const targetSide = byLocal.get(targetSideId);
+      const hinges = resolveShelfAvoidingHingePositions(
+        door,
+        targetSide,
+        modPanels,
+        rules,
+      );
+      reports.push({
+        doorPanelId: door.id,
+        doorCode: door.code,
+        doorName: door.name,
+        hinges,
+        shiftedCount: hinges.filter((h) => h.shifted).length,
+        collisionCount: hinges.filter((h) => h.collidingUnresolved).length,
+      });
+    }
+  }
+  return reports;
 }
 
 function computeConnectorPositions(
@@ -872,7 +1222,10 @@ export function generateSystemJoineryOps(
     for (const door of doorPanels) {
       if (door.role === 'door_flip_up') {
         // Flip-up door: hinge cups along TOP edge
-        const hingeVs = getHingePositions(door.cutWidth);
+        const hingeVs = getHingePositions(
+          door.cutWidth,
+          rules.hingeEndOffsetMm ?? HINGE_END_OFFSET,
+        );
         const uCup = door.cutLength - HINGE_CUP_EDGE_DIST;
         for (const vHinge of hingeVs) {
           const lPos = localPanelToModulePos(door, uCup, vHinge, T / 2 + 0.4);
@@ -896,7 +1249,6 @@ export function generateSystemJoineryOps(
       }
 
       const isLeft = door.role === 'door_left';
-      const hingeUs = getHingePositions(door.cutLength);
       const vCup = isLeft
         ? HINGE_CUP_EDGE_DIST
         : door.cutWidth - HINGE_CUP_EDGE_DIST;
@@ -904,14 +1256,24 @@ export function generateSystemJoineryOps(
         ? door.leftBoundaryLocalId ?? 'side_left'
         : door.rightBoundaryLocalId ?? 'side_right';
       const targetSide = panelByLocalId.get(targetSideId);
+      const resolvedHinges = resolveShelfAvoidingHingePositions(
+        door,
+        targetSide,
+        modPanels,
+        rules,
+      );
 
-      for (const uHinge of hingeUs) {
+      for (const hPt of resolvedHinges) {
+        const uHinge = hPt.u;
+        const shiftNote = hPt.shifted
+          ? ` (né đợt ${hPt.shiftDeltaMm > 0 ? '+' : ''}${hPt.shiftDeltaMm}mm)`
+          : '';
         const lPos = localPanelToModulePos(door, uHinge, vCup, T / 2 + 0.4);
         pushOp(
           door,
           {
             kind: 'hinge_cup',
-            label: 'Chén bản lề Ø35',
+            label: `Chén bản lề Ø35${shiftNote}`,
             face: 'front',
             x: round1(uHinge),
             y: round1(vCup),
@@ -942,7 +1304,7 @@ export function generateSystemJoineryOps(
                 targetSide,
                 {
                   kind: 'hinge_plate',
-                  label: 'Lỗ đế bản lề Ø5',
+                  label: `Lỗ đế bản lề Ø5${shiftNote}`,
                   face: 'front',
                   x: round1(uScrew),
                   y: round1(sideV),

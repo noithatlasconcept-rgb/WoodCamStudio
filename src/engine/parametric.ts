@@ -899,8 +899,94 @@ export function generateModulePanels(
     const resolvedMat = customMatId
       ? findMaterial(projectMaterials, customMatId, 0)
       : args.defaultMat;
-    const thickness =
+    const baseThickness =
       args.thicknessOverride ?? (customMatId ? resolvedMat.thickness : T);
+
+    const sizeOverride = mod.panelSizeOverrides?.[args.localId];
+    const baseSize3D: Vec3 = {...args.size3D};
+    const axisKeyOf = (v: Vec3): 'x' | 'y' | 'z' => {
+      if (Math.abs(v.x) >= Math.abs(v.y) && Math.abs(v.x) >= Math.abs(v.z)) {
+        return 'x';
+      }
+      if (Math.abs(v.y) >= Math.abs(v.z)) return 'y';
+      return 'z';
+    };
+
+    const lenAxisKey: 'x' | 'y' | 'z' =
+      args.role === 'back'
+        ? baseSize3D.y > baseSize3D.x
+          ? 'y'
+          : 'x'
+        : args.role === 'drawer_bottom'
+          ? baseSize3D.z > baseSize3D.x
+            ? 'z'
+            : 'x'
+          : axisKeyOf(args.axisMap.uAxis);
+    const widAxisKey: 'x' | 'y' | 'z' =
+      args.role === 'back'
+        ? lenAxisKey === 'y'
+          ? 'x'
+          : 'y'
+        : args.role === 'drawer_bottom'
+          ? lenAxisKey === 'z'
+            ? 'x'
+            : 'z'
+          : axisKeyOf(args.axisMap.vAxis);
+    const thickAxisKey = axisKeyOf(args.axisMap.nAxis);
+
+    const effSize3D: Vec3 = {...baseSize3D};
+    const anchorShift: Vec3 = {x: 0, y: 0, z: 0};
+    let thickness = baseThickness;
+    let hasManualSize = false;
+
+    if (sizeOverride) {
+      if (
+        typeof sizeOverride.lengthMm === 'number' &&
+        Number.isFinite(sizeOverride.lengthMm) &&
+        sizeOverride.lengthMm > 0
+      ) {
+        const nextL = round1(Math.max(20, Math.min(2440, sizeOverride.lengthMm)));
+        const deltaL = nextL - effSize3D[lenAxisKey];
+        if (Math.abs(deltaL) > 0.05) {
+          effSize3D[lenAxisKey] = nextL;
+          hasManualSize = true;
+          if (sizeOverride.anchorU === 'start') {
+            anchorShift[lenAxisKey] += deltaL / 2;
+          } else if (sizeOverride.anchorU === 'end') {
+            anchorShift[lenAxisKey] -= deltaL / 2;
+          }
+        }
+      }
+      if (
+        typeof sizeOverride.widthMm === 'number' &&
+        Number.isFinite(sizeOverride.widthMm) &&
+        sizeOverride.widthMm > 0
+      ) {
+        const nextW = round1(Math.max(20, Math.min(2440, sizeOverride.widthMm)));
+        const deltaW = nextW - effSize3D[widAxisKey];
+        if (Math.abs(deltaW) > 0.05) {
+          effSize3D[widAxisKey] = nextW;
+          hasManualSize = true;
+          if (sizeOverride.anchorV === 'start') {
+            anchorShift[widAxisKey] += deltaW / 2;
+          } else if (sizeOverride.anchorV === 'end') {
+            anchorShift[widAxisKey] -= deltaW / 2;
+          }
+        }
+      }
+      if (
+        typeof sizeOverride.thicknessMm === 'number' &&
+        Number.isFinite(sizeOverride.thicknessMm) &&
+        sizeOverride.thicknessMm > 0
+      ) {
+        const nextT = round1(Math.max(3, Math.min(50, sizeOverride.thicknessMm)));
+        if (Math.abs(nextT - thickness) > 0.05) {
+          thickness = nextT;
+          effSize3D[thickAxisKey] = nextT;
+          hasManualSize = true;
+        }
+      }
+    }
 
     const manualOverride = mod.manualEdgeOverrides?.[args.localId];
     const edgeBanding =
@@ -914,26 +1000,30 @@ export function generateModulePanels(
       );
 
     const finishedLength = round1(
-      args.role === 'back'
-        ? Math.max(args.size3D.x, args.size3D.y)
-        : args.role === 'drawer_bottom'
-          ? Math.max(args.size3D.x, args.size3D.z)
-          : args.axisMap.uAxis.y !== 0
-            ? args.size3D.y
-            : args.axisMap.uAxis.x !== 0
-              ? args.size3D.x
-              : args.size3D.z,
+      hasManualSize
+        ? effSize3D[lenAxisKey]
+        : args.role === 'back'
+          ? Math.max(effSize3D.x, effSize3D.y)
+          : args.role === 'drawer_bottom'
+            ? Math.max(effSize3D.x, effSize3D.z)
+            : args.axisMap.uAxis.y !== 0
+              ? effSize3D.y
+              : args.axisMap.uAxis.x !== 0
+                ? effSize3D.x
+                : effSize3D.z,
     );
     const finishedWidth = round1(
-      args.role === 'back'
-        ? Math.min(args.size3D.x, args.size3D.y)
-        : args.role === 'drawer_bottom'
-          ? Math.min(args.size3D.x, args.size3D.z)
-          : args.axisMap.vAxis.z !== 0
-            ? args.size3D.z
-            : args.axisMap.vAxis.x !== 0
-              ? args.size3D.x
-              : args.size3D.y,
+      hasManualSize
+        ? effSize3D[widAxisKey]
+        : args.role === 'back'
+          ? Math.min(effSize3D.x, effSize3D.y)
+          : args.role === 'drawer_bottom'
+            ? Math.min(effSize3D.x, effSize3D.z)
+            : args.axisMap.vAxis.z !== 0
+              ? effSize3D.z
+              : args.axisMap.vAxis.x !== 0
+                ? effSize3D.x
+                : effSize3D.y,
     );
 
     const cutLength = Math.max(
@@ -960,7 +1050,11 @@ export function generateModulePanels(
         : undefined;
 
     // Clamped panel movement inside cabinet space W × H × D (never escapes cabinet envelope)
-    const homePos: Vec3 = {...args.localPosition};
+    const homePos: Vec3 = {
+      x: round1(args.localPosition.x + anchorShift.x),
+      y: round1(args.localPosition.y + anchorShift.y),
+      z: round1(args.localPosition.z + anchorShift.z),
+    };
     const posOffset = mod.panelPositionOverrides?.[args.localId];
     const hasManualPosition = Boolean(
       posOffset &&
@@ -969,16 +1063,16 @@ export function generateModulePanels(
           Math.abs(posOffset.z) > 0.05),
     );
 
-    const envMinX = -W / 2 + args.size3D.x / 2;
-    const envMaxX = W / 2 - args.size3D.x / 2;
-    const envMinY = args.size3D.y / 2;
-    const envMaxY = H - args.size3D.y / 2;
-    const envMinZ = -D / 2 + args.size3D.z / 2;
+    const envMinX = Math.min(-W / 2 + effSize3D.x / 2, homePos.x);
+    const envMaxX = Math.max(W / 2 - effSize3D.x / 2, homePos.x);
+    const envMinY = Math.min(effSize3D.y / 2, homePos.y);
+    const envMaxY = Math.max(H - effSize3D.y / 2, homePos.y);
+    const envMinZ = Math.min(-D / 2 + effSize3D.z / 2, homePos.z);
     const envFrontLimitZ =
       args.isFront || args.role === 'scribe_filler'
-        ? Math.max(D / 2, homePos.z + args.size3D.z / 2)
+        ? Math.max(D / 2, homePos.z + effSize3D.z / 2)
         : D / 2;
-    const envMaxZ = envFrontLimitZ - args.size3D.z / 2;
+    const envMaxZ = Math.max(envFrontLimitZ - effSize3D.z / 2, homePos.z);
 
     const finalLocalPos: Vec3 = hasManualPosition
       ? {
@@ -988,9 +1082,9 @@ export function generateModulePanels(
         }
       : homePos;
 
-    const appliedDx = finalLocalPos.x - homePos.x;
-    const appliedDy = finalLocalPos.y - homePos.y;
-    const appliedDz = finalLocalPos.z - homePos.z;
+    const appliedDx = finalLocalPos.x - args.localPosition.x;
+    const appliedDy = finalLocalPos.y - args.localPosition.y;
+    const appliedDz = finalLocalPos.z - args.localPosition.z;
 
     const finalAxisMap: Panel['axisMap'] = {
       ...args.axisMap,
@@ -1029,6 +1123,8 @@ export function generateModulePanels(
       hasGrain,
       hasManualEdge: Boolean(manualOverride),
       hasCustomMaterial: Boolean(customMatId),
+      hasManualSize,
+      homeSize3D: baseSize3D,
       hasManualPosition,
       homeLocalPosition: homePos,
       thickness,
@@ -1045,7 +1141,7 @@ export function generateModulePanels(
       ),
       moduleRotationYRad: rotRad,
       moduleOriginWorld,
-      size3D: args.size3D,
+      size3D: effSize3D,
       tiltAngleRad: args.tiltAngleRad,
       bayIndex: args.bayIndex,
       leftBoundaryLocalId: args.leftBoundaryLocalId,

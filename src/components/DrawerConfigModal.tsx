@@ -21,6 +21,7 @@ import {
   DrawerBoxConfig,
   DrawerSlideType,
   DrawerSpacerSides,
+  DrawerSplitMode,
 } from '../types/cabinet';
 import {NumericInput} from './NumericInput';
 
@@ -32,7 +33,12 @@ interface DrawerConfigModalProps {
   backThickness: number;
   slideType: DrawerSlideType;
   value?: DrawerBoxConfig;
+  drawerRows?: number;
+  drawerCols?: number;
+  drawerSplitMode?: DrawerSplitMode;
   onChangeSlideType?: (slide: DrawerSlideType) => void;
+  onChangeDrawerCols?: (cols: number) => void;
+  onChangeDrawerSplitMode?: (mode: DrawerSplitMode) => void;
   onApply: (next: DrawerBoxConfig) => void;
   onClose: () => void;
 }
@@ -55,7 +61,12 @@ export const DrawerConfigModal: React.FC<DrawerConfigModalProps> = ({
   backThickness,
   slideType,
   value,
+  drawerRows,
+  drawerCols = 1,
+  drawerSplitMode = 'separate_boxes',
   onChangeSlideType,
+  onChangeDrawerCols,
+  onChangeDrawerSplitMode,
   onApply,
   onClose,
 }) => {
@@ -63,14 +74,19 @@ export const DrawerConfigModal: React.FC<DrawerConfigModalProps> = ({
     mergeDrawerBoxConfig(value),
   );
   const [localSlide, setLocalSlide] = useState<DrawerSlideType>(slideType);
+  const [localCols, setLocalCols] = useState<number>(drawerCols);
+  const [localSplitMode, setLocalSplitMode] =
+    useState<DrawerSplitMode>(drawerSplitMode);
 
   // Sync draft when modal re-opens with new value
   React.useEffect(() => {
     if (isOpen) {
       setDraft(mergeDrawerBoxConfig(value));
       setLocalSlide(slideType);
+      setLocalCols(drawerCols);
+      setLocalSplitMode(drawerSplitMode);
     }
-  }, [isOpen, value, slideType]);
+  }, [isOpen, value, slideType, drawerCols, drawerSplitMode]);
 
   const edges = useMemo(() => resolveDrawerBottomEdges(draft), [draft]);
 
@@ -146,6 +162,12 @@ export const DrawerConfigModal: React.FC<DrawerConfigModalProps> = ({
     if (onChangeSlideType && localSlide !== slideType) {
       onChangeSlideType(localSlide);
     }
+    if (onChangeDrawerCols && localCols !== drawerCols) {
+      onChangeDrawerCols(localCols);
+    }
+    if (onChangeDrawerSplitMode && localSplitMode !== drawerSplitMode) {
+      onChangeDrawerSplitMode(localSplitMode);
+    }
     onApply(mergeDrawerBoxConfig(draft));
     onClose();
   };
@@ -194,6 +216,59 @@ export const DrawerConfigModal: React.FC<DrawerConfigModalProps> = ({
         <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-5 lg:grid-cols-12">
           {/* LEFT COLUMN: Controls (7 cols) */}
           <div className="space-y-4 lg:col-span-7">
+            {/* Optional 2-Way Drawer Split Section (Rows × Columns) */}
+            {onChangeDrawerCols && (
+              <section className="space-y-2.5 rounded-lg border border-white/[0.09] bg-[#10141E] p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-100">
+                    Chia mặt thoại 2 phương (dọc × ngang)
+                  </span>
+                  <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                    {drawerRows ?? 1} hàng × {localCols} cột
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[1, 2, 3, 4].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setLocalCols(c)}
+                      className={`h-8 rounded-md border font-mono text-xs font-medium transition-colors ${
+                        localCols === c
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                          : 'border-white/[0.09] bg-[#151924] text-slate-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {c} cột
+                    </button>
+                  ))}
+                </div>
+                {localCols > 1 && onChangeDrawerSplitMode && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        {id: 'separate_boxes', label: 'Hộc độc lập + vách giữa'},
+                        {id: 'split_front_only', label: 'Chia mặt trên 1 hộc lớn'},
+                      ] as {id: DrawerSplitMode; label: string}[]
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setLocalSplitMode(m.id)}
+                        className={`h-8 rounded-md border px-2 text-xs font-medium transition-colors ${
+                          localSplitMode === m.id
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                            : 'border-white/[0.09] bg-[#151924] text-slate-400 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
             {/* 1. Loại hộp ngăn kéo & Bạ gia giảm tránh bản lề */}
             <section className="space-y-3 rounded-lg border border-white/[0.09] bg-[#10141E] p-3.5">
               <div className="flex items-center justify-between">

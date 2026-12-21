@@ -15,6 +15,7 @@ interface ModuleLibraryModalProps {
   onInsertModule: (presetId: CabinetPresetId) => void;
   onReplaceActiveModule: (presetId: CabinetPresetId) => void;
   onLoadSystemTemplate: (templateId: 'kitchen' | 'shaker' | 'wardrobe') => void;
+  onOpenKitchenBuilder?: () => void;
 }
 
 type CatalogFilter = 'all' | ModuleLibraryCategory | 'systems';
@@ -334,6 +335,7 @@ export const ModuleLibraryModal: React.FC<ModuleLibraryModalProps> = ({
   onInsertModule,
   onReplaceActiveModule,
   onLoadSystemTemplate,
+  onOpenKitchenBuilder,
 }) => {
   const [filter, setFilter] = useState<CatalogFilter>('all');
 
@@ -416,6 +418,19 @@ export const ModuleLibraryModal: React.FC<ModuleLibraryModalProps> = ({
               </button>
             );
           })}
+          {onOpenKitchenBuilder && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenKitchenBuilder();
+              }}
+              className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-emerald-500/40 bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/20"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Dựng Tủ Bếp Tự Động (I · L · U)</span>
+            </button>
+          )}
         </div>
 
         {/* Grid Body */}

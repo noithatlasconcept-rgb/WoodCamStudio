@@ -176,6 +176,56 @@ export function runManufacturingAudit(
           moduleId: mod.id,
         });
       }
+
+      // Check hinge_cup Y-positions against horizontal shelves inside this door's bay
+      const doorHingeCups = (opsByPanel.get(door.id) ?? []).filter(
+        (o) => o.kind === 'hinge_cup',
+      );
+      if (doorHingeCups.length > 0) {
+        const doorMinX = door.localPosition.x - door.size3D.x / 2;
+        const doorMaxX = door.localPosition.x + door.size3D.x / 2;
+        const doorBottomY = door.localPosition.y - door.cutLength / 2;
+        const doorBackZ = door.localPosition.z - door.size3D.z / 2;
+        const bayShelves = modPanels.filter((p) => {
+          const isHorizShelf =
+            p.role === 'shelf' ||
+            p.role === 'slanted_shelf' ||
+            (p.localId.startsWith('custom_') &&
+              p.size3D.y <= p.thickness + 4 &&
+              p.size3D.x > p.size3D.y &&
+              p.size3D.z > p.size3D.y);
+          if (!isHorizShelf) {
+            return false;
+          }
+          const obsMinX = p.localPosition.x - p.size3D.x / 2;
+          const obsMaxX = p.localPosition.x + p.size3D.x / 2;
+          const overlapX =
+            Math.min(doorMaxX, obsMaxX) - Math.max(doorMinX, obsMinX);
+          const obsMaxZ = p.localPosition.z + p.size3D.z / 2;
+          return overlapX >= 25 && obsMaxZ >= doorBackZ - 115;
+        });
+
+        for (const cup of doorHingeCups) {
+          const hingeY = doorBottomY + cup.x;
+          for (const sh of bayShelves) {
+            const halfH = sh.size3D.y / 2;
+            const distFromFace = Math.abs(hingeY - sh.localPosition.y) - halfH;
+            if (distFromFace < 26) {
+              issues.push({
+                id: `audit_${seq++}`,
+                severity: 'warning',
+                code: 'W-HINGE-SHELF',
+                title: `Bản lề cánh ${door.code} vướng đợt ${sh.code}`,
+                detail: `Tâm chén bản lề tại U=${cup.x} mm chỉ cách mặt đợt ${sh.name} ${Math.max(0, distFromFace).toFixed(1)} mm. Bật "Bản lề tự né đợt ngang" để tự dịch vị trí.`,
+                panelId: door.id,
+                panelCode: door.code,
+                moduleId: mod.id,
+              });
+              break;
+            }
+          }
+        }
+      }
     }
 
     const shelves = modPanels.filter((p) => p.role === 'shelf');

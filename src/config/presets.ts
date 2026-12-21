@@ -434,6 +434,10 @@ export const DEFAULT_JOINERY_RULES: JoineryRules = {
   maxSpacing: 280,
   shelfPinLevels: 3,
   flipCamFace: false,
+  hingeAutoAvoidShelves: true,
+  hingeShelfClearanceMm: 38,
+  hingeEndOffsetMm: 100,
+  hingeAvoidDirection: 'auto',
   customConnectors: [
     {
       id: 'custom_minifix_2dowel',

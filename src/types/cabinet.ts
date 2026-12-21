@@ -403,6 +403,8 @@ export interface TargetedPanelJoint {
   flipCamFace?: boolean;
 }
 
+export type HingeAvoidDirection = 'auto' | 'up' | 'down';
+
 export interface JoineryRules {
   carcassConnector: JoineryConnectorType;
   shelfConnector: JoineryConnectorType | 'shelf_pin';
@@ -411,6 +413,14 @@ export interface JoineryRules {
   maxSpacing: number;
   shelfPinLevels: number;
   flipCamFace: boolean;
+  /** Tự động dịch bản lề cửa né các đợt ngang nằm trong khoang (mặc định true) */
+  hingeAutoAvoidShelves?: boolean;
+  /** Khoảng hở an toàn từ bề mặt đợt ngang tới tâm bản lề (mm, mặc định 38) */
+  hingeShelfClearanceMm?: number;
+  /** Khoảng cách tâm bản lề đầu/cuối từ mép cánh (mm, mặc định 100) */
+  hingeEndOffsetMm?: number;
+  /** Hướng ưu tiên dịch chuyển khi bản lề trùng đợt ngang */
+  hingeAvoidDirection?: HingeAvoidDirection;
   customConnectors?: CustomConnectorDef[];
   manualOps?: ManualJoineryOp[];
   targetedJoints?: TargetedPanelJoint[];
@@ -678,6 +688,16 @@ export interface PanelContourOverride {
   presetLabel?: string;
 }
 
+export type PanelResizeAnchor = 'start' | 'center' | 'end';
+
+export interface PanelSizeOverride {
+  lengthMm?: number; // Chiều dài thành phẩm mới (trục U)
+  widthMm?: number; // Chiều rộng thành phẩm mới (trục V)
+  thicknessMm?: number; // Chiều dày ván mới (trục N)
+  anchorU?: PanelResizeAnchor; // Điểm neo theo chiều dài khi đổi kích thước
+  anchorV?: PanelResizeAnchor; // Điểm neo theo chiều rộng khi đổi kích thước
+}
+
 export type ManualNotchMode = 'auto' | 'half_lap' | 'mortise_tenon';
 
 export interface ManualNotchPair {
@@ -702,6 +722,7 @@ export interface CabinetModule {
   config: CabinetConfig;
   manualEdgeOverrides: Record<string, EdgeBanding>;
   panelMaterialOverrides: Record<string, string>; // localId -> ProjectMaterial.id
+  panelSizeOverrides?: Record<string, PanelSizeOverride>; // localId -> custom L×W×T dimensions
   panelContourOverrides?: Record<string, PanelContourOverride>; // localId -> custom 2D polygon
   panelPositionOverrides?: Record<string, Vec3>; // localId -> {x: dx, y: dy, z: dz} clamped inside cabinet W×H×D
   deletedPanelLocalIds?: string[]; // localIds deleted by user (via Delete key or button)
@@ -758,6 +779,8 @@ export interface Panel {
   hasGrain: boolean;
   hasManualEdge: boolean;
   hasCustomMaterial: boolean;
+  hasManualSize?: boolean;
+  homeSize3D?: Vec3;
   hasManualPosition?: boolean;
   homeLocalPosition?: Vec3;
   thickness: number;

@@ -157,6 +157,22 @@ const _color = new THREE.Color();
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
+const _zoomRaycaster = new THREE.Raycaster();
+const _zoomNdc = new THREE.Vector2();
+const _zoomPoint = new THREE.Vector3();
+const _zoomPlane = new THREE.Plane();
+const _zoomCamDir = new THREE.Vector3();
+const _zoomVecA = new THREE.Vector3();
+const _zoomVecB = new THREE.Vector3();
+
+function isObjectChainVisible(obj: THREE.Object3D | null): boolean {
+  let curr = obj;
+  while (curr) {
+    if (!curr.visible) return false;
+    curr = curr.parent;
+  }
+  return true;
+}
 
 interface OverlayLabel3D {
   id: string;
@@ -406,25 +422,36 @@ function CameraRig({
 }
 
 /**
- * SketchUp-style Mouse Navigation Controller:
- * - Middle Mouse Drag = Orbit 360° (Rotate)
+ * SketchUp / CAD-style Mouse Navigation Controller:
+ * - Left / Middle Mouse Drag = Unrestricted 360° Orbit (full sphere, top & underside)
  * - Shift + Middle Mouse Drag (or Right Mouse Drag) = Pan (Screen-space)
- * - Scroll Wheel = Zoom
+ * - Scroll Wheel = True Surface-Aware Raycast Zoom-to-Cursor (down to 20mm close-up)
  * - Active Tool ('select' | 'orbit' | 'pan') adjusts Left Mouse Drag + Cursor
  */
 function SketchUpNavigationRig({
   controlsRef,
   navTool,
+  modulesGroupRef,
+  clipPlanes,
 }: {
   controlsRef: React.RefObject<OrbitControlsImpl | null>;
   navTool: ViewportNavTool;
+  modulesGroupRef: React.RefObject<THREE.Group | null>;
+  clipPlanes: THREE.Plane[];
 }) {
-  const {gl} = useThree();
+  const {gl, camera} = useThree();
+  const clipPlanesRef = useRef<THREE.Plane[]>(clipPlanes);
+  clipPlanesRef.current = clipPlanes;
 
   useEffect(() => {
     const controls = controlsRef.current;
     if (!controls) return;
     controls.screenSpacePanning = true;
+    controls.zoomToCursor = true;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI;
+    controls.minAzimuthAngle = -Infinity;
+    controls.maxAzimuthAngle = Infinity;
     controls.mouseButtons = {
       LEFT: navTool === 'pan' ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
       MIDDLE: THREE.MOUSE.ROTATE,
@@ -479,6 +506,145 @@ function SketchUpNavigationRig({
         : THREE.MOUSE.ROTATE;
     };
 
+    // True CAD Raycast Zoom-to-Cursor: keeps the exact 3D point under the mouse cursor
+    // locked to the same screen pixel while zooming right down to millimeter details.
+    const onWheelCapture = (e: WheelEvent) => {
+      const controls = controlsRef.current;
+      if (!controls || !controls.enabled || !controls.enableZoom) return;
+
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      let rawDelta = e.deltaY;
+      if (e.deltaMode === 1) rawDelta *= 32; // DOM_DELTA_LINE
+      else if (e.deltaMode === 2) rawDelta *= 400; // DOM_DELTA_PAGE
+      if (Math.abs(rawDelta) < 0.001) return;
+
+      const clampedDelta = THREE.MathUtils.clamp(rawDelta, -260, 260);
+      // Scroll up (deltaY < 0) => factor < 1 (zoom in); Scroll down => factor > 1 (zoom out)
+      const factor = Math.pow(0.84, -clampedDelta / 120);
+
+      const rect = dom.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      _zoomNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      _zoomRaycaster.setFromCamera(_zoomNdc, camera);
+      camera.getWorldDirection(_zoomCamDir);
+
+      // 1. Try raycasting directly onto visible cabinet panels / hardware / holes
+      let hitSurface = false;
+      const root = modulesGroupRef.current;
+      const activeClips = clipPlanesRef.current;
+      if (root) {
+        const hits = _zoomRaycaster.intersectObject(root, true);
+        for (let i = 0; i < hits.length; i++) {
+          const hit = hits[i];
+          if (hit.distance < 0.006) continue;
+          const obj = hit.object;
+          if (!(obj as THREE.Mesh).isMesh) continue;
+          if (!isObjectChainVisible(obj)) continue;
+          const mat = (obj as THREE.Mesh).material;
+          if (
+            !Array.isArray(mat) &&
+            mat &&
+            ((mat as THREE.Material).visible === false ||
+              ((mat as THREE.Material).transparent &&
+                (mat as THREE.Material).opacity <= 0.02))
+          ) {
+            continue;
+          }
+          if (
+            activeClips.length > 0 &&
+            activeClips.some((pl) => pl.distanceToPoint(hit.point) < -1e-4)
+          ) {
+            continue;
+          }
+          _zoomPoint.copy(hit.point);
+          hitSurface = true;
+          break;
+        }
+      }
+
+      // 2. Fallback: intersect cursor ray with camera-facing plane through controls.target
+      if (!hitSurface) {
+        _zoomPlane.setFromNormalAndCoplanarPoint(_zoomCamDir, controls.target);
+        const hitPlane = _zoomRaycaster.ray.intersectPlane(_zoomPlane, _zoomPoint);
+        if (!hitPlane) {
+          const fallbackDist = Math.max(
+            0.25,
+            camera.position.distanceTo(controls.target),
+          );
+          _zoomPoint
+            .copy(_zoomRaycaster.ray.origin)
+            .addScaledVector(_zoomRaycaster.ray.direction, fallbackDist);
+        }
+      }
+
+      const distToAnchor = camera.position.distanceTo(_zoomPoint);
+      if (distToAnchor < 1e-5) return;
+
+      const minCloseDist = 0.02; // 20mm macro inspection distance
+      const maxFarDist = 32;
+      const desiredDist = THREE.MathUtils.clamp(
+        distToAnchor * factor,
+        minCloseDist,
+        maxFarDist,
+      );
+      const actualFactor = desiredDist / distToAnchor;
+
+      // Cancel any active CameraRig preset transition cleanly
+      controls.dispatchEvent({type: 'start', target: controls});
+
+      // Homothetic scaling centered at _zoomPoint keeps _zoomPoint pinned to the exact cursor pixel
+      _zoomVecA
+        .subVectors(camera.position, _zoomPoint)
+        .multiplyScalar(actualFactor);
+      camera.position.copy(_zoomPoint).add(_zoomVecA);
+
+      _zoomVecB
+        .subVectors(controls.target, _zoomPoint)
+        .multiplyScalar(actualFactor);
+      controls.target.copy(_zoomPoint).add(_zoomVecB);
+
+      // When zooming IN onto a real 3D part, align orbit target depth to the surface plane
+      // along the view ray (zero camera angle drift, makes subsequent orbit spin around the part!)
+      if (hitSurface && factor < 1) {
+        const projectedDepth = _zoomVecA
+          .subVectors(_zoomPoint, camera.position)
+          .dot(_zoomCamDir);
+        const clampedDepth = THREE.MathUtils.clamp(
+          projectedDepth,
+          0.02,
+          maxFarDist,
+        );
+        controls.target
+          .copy(camera.position)
+          .addScaledVector(_zoomCamDir, clampedDepth);
+      } else {
+        const targetDist = camera.position.distanceTo(controls.target);
+        if (targetDist < 0.02 || targetDist > maxFarDist) {
+          const clampedTargetDist = THREE.MathUtils.clamp(
+            targetDist,
+            0.02,
+            maxFarDist,
+          );
+          controls.target
+            .copy(camera.position)
+            .addScaledVector(_zoomCamDir, clampedTargetDist);
+        }
+      }
+
+      camera.updateMatrixWorld();
+      controls.update();
+    };
+
+    dom.addEventListener('wheel', onWheelCapture, {
+      passive: false,
+      capture: true,
+    });
     dom.addEventListener('pointerdown', onPointerDownCapture, {capture: true});
     dom.addEventListener('mousedown', onMouseDownMiddleGuard);
     window.addEventListener('pointerup', onPointerUp);
@@ -487,6 +653,7 @@ function SketchUpNavigationRig({
 
     return () => {
       dom.style.cursor = 'default';
+      dom.removeEventListener('wheel', onWheelCapture, {capture: true});
       dom.removeEventListener('pointerdown', onPointerDownCapture, {
         capture: true,
       });
@@ -495,7 +662,7 @@ function SketchUpNavigationRig({
       window.removeEventListener('keydown', onKeyShift);
       window.removeEventListener('keyup', onKeyShift);
     };
-  }, [gl, controlsRef, navTool]);
+  }, [gl, camera, controlsRef, navTool, modulesGroupRef]);
 
   return null;
 }
@@ -536,10 +703,36 @@ function RoomEnvelope({
   }, [rearWallHex, isLight]);
   const floorHex = room.floorColor || (isLight ? '#E2E8F0' : '#1A1F2B');
 
+  const floorRef = useRef<THREE.Mesh>(null);
+  const rearWallRef = useRef<THREE.Mesh>(null);
+  const leftWallRef = useRef<THREE.Mesh>(null);
+  const rightWallRef = useRef<THREE.Mesh>(null);
+
+  // Auto-hide floor & walls when camera orbits underneath or outside behind them
+  // so 360° free inspection (rear panels, bottom plinth, under-cabinet joinery) is never blocked
+  useFrame(({camera}) => {
+    if (floorRef.current) {
+      floorRef.current.visible = camera.position.y >= -0.015;
+    }
+    if (rearWallRef.current) {
+      rearWallRef.current.visible = camera.position.z >= -rd / 2 - 0.01;
+    }
+    if (leftWallRef.current) {
+      leftWallRef.current.visible = camera.position.x >= -rw / 2 - 0.01;
+    }
+    if (rightWallRef.current) {
+      rightWallRef.current.visible = camera.position.x <= rw / 2 + 0.01;
+    }
+  });
+
   return (
     <group>
-      {/* Clean Matte Dark Studio Architectural Floor Slab (top flush at y = 0, no grid) */}
-      <mesh position={[0, -0.01, 0]} receiveShadow={!IS_SOFTWARE_GL}>
+      {/* Clean Matte Dark Studio Architectural Floor Slab (top flush at y = 0, auto-hides from underside) */}
+      <mesh
+        ref={floorRef}
+        position={[0, -0.01, 0]}
+        receiveShadow={!IS_SOFTWARE_GL}
+      >
         <boxGeometry args={[rw, 0.02, rd]} />
         <meshStandardMaterial
           color={floorHex}
@@ -561,6 +754,7 @@ function RoomEnvelope({
         <>
           {/* Rear Wall */}
           <mesh
+            ref={rearWallRef}
             position={[0, wallH / 2, -rd / 2 - wallT / 2]}
             receiveShadow={!IS_SOFTWARE_GL}
           >
@@ -584,6 +778,7 @@ function RoomEnvelope({
           {/* Left Wall */}
           {hasLeftWall && (
             <mesh
+              ref={leftWallRef}
               position={[-rw / 2 - wallT / 2, wallH / 2, 0]}
               receiveShadow={!IS_SOFTWARE_GL}
             >
@@ -602,6 +797,7 @@ function RoomEnvelope({
           {/* Right Wall */}
           {hasRightWall && (
             <mesh
+              ref={rightWallRef}
               position={[rw / 2 + wallT / 2, wallH / 2, 0]}
               receiveShadow={!IS_SOFTWARE_GL}
             >
@@ -2573,6 +2769,7 @@ export interface CabinetScene3DProps {
 
 export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const modulesGroupRef = useRef<THREE.Group | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [activeSnapGuides, setActiveSnapGuides] = useState<SnapGuide3D[]>([]);
   const [hoveredSnapPoint, setHoveredSnapPoint] = useState<SnapPoint3D | null>(null);
@@ -2795,7 +2992,7 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
       <Canvas
         shadows={!IS_SOFTWARE_GL}
         dpr={IS_SOFTWARE_GL ? 1 : [1, 2]}
-        camera={{position: [2.2, 1.8, 3.0], fov: 36, near: 0.05, far: 50}}
+        camera={{position: [2.2, 1.8, 3.0], fov: 36, near: 0.005, far: 80}}
         gl={{
           antialias: !IS_SOFTWARE_GL,
           toneMapping: THREE.ACESFilmicToneMapping,
@@ -2821,7 +3018,7 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
         />
         <fog
           attach="fog"
-          args={[props.theme === 'light' ? '#EEF2F7' : '#0E1117', 12, 30]}
+          args={[props.theme === 'light' ? '#EEF2F7' : '#0E1117', 18, 46]}
         />
 
         <StudioEnvironment />
@@ -2870,7 +3067,10 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
 
         <SectionPlaneVisual sectionCut={props.sectionCut} room={props.room} />
 
-        <group onPointerMissed={() => props.onClearSelection()}>
+        <group
+          ref={modulesGroupRef}
+          onPointerMissed={() => props.onClearSelection()}
+        >
           {props.modules.map((mod) => (
             <ModuleGroup3D
               key={mod.id}
@@ -2949,17 +3149,25 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
           ref={controlsRef}
           makeDefault
           screenSpacePanning
+          zoomToCursor
           enableDamping={!IS_SOFTWARE_GL}
           dampingFactor={0.08}
-          minDistance={0.55}
-          maxDistance={12}
-          maxPolarAngle={Math.PI / 2 - 0.02}
+          rotateSpeed={0.95}
+          zoomSpeed={1.25}
+          minDistance={0.015}
+          maxDistance={35}
+          minPolarAngle={0}
+          maxPolarAngle={Math.PI}
+          minAzimuthAngle={-Infinity}
+          maxAzimuthAngle={Infinity}
           target={[0, 0.9, -0.4]}
         />
 
         <SketchUpNavigationRig
           controlsRef={controlsRef}
           navTool={props.navTool ?? 'select'}
+          modulesGroupRef={modulesGroupRef}
+          clipPlanes={clipPlanes}
         />
 
         <CameraRig

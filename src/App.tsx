@@ -67,8 +67,10 @@ import {
   StudioViewMode,
 } from './components/DeepModuleModal';
 import {JoineryTab} from './components/JoineryTab';
+import {KitchenBuilderModal} from './components/KitchenBuilderModal';
 import {ModelingTab} from './components/ModelingTab';
 import {ModuleLibraryModal} from './components/ModuleLibraryModal';
+import {GeneratedKitchenSystem} from './engine/kitchenBuilder';
 import {
   downloadTextFile,
   NestingSidebar,
@@ -323,6 +325,7 @@ export default function App() {
   // Modals
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
   const [isCustomBlockOpen, setIsCustomBlockOpen] = useState(false);
+  const [isKitchenBuilderOpen, setIsKitchenBuilderOpen] = useState(false);
   const [isDeepEditorOpen, setIsDeepEditorOpen] = useState(false);
   const [deepEditorInitialTab, setDeepEditorInitialTab] =
     useState<DeepTabId>('structure');
@@ -365,6 +368,7 @@ export default function App() {
     isDeepEditorOpen ||
     isLibraryModalOpen ||
     isCustomBlockOpen ||
+    isKitchenBuilderOpen ||
     isProjectModalOpen ||
     isCamModalOpen ||
     isShortcutsModalOpen ||
@@ -1019,6 +1023,8 @@ export default function App() {
           delete nextPos[localId];
           const nextContour = {...(m.panelContourOverrides ?? {})};
           delete nextContour[localId];
+          const nextSize = {...(m.panelSizeOverrides ?? {})};
+          delete nextSize[localId];
           const nextMat = {...(m.panelMaterialOverrides ?? {})};
           delete nextMat[localId];
           const nextEdge = {...(m.manualEdgeOverrides ?? {})};
@@ -1029,6 +1035,8 @@ export default function App() {
               Object.keys(nextPos).length > 0 ? nextPos : undefined,
             panelContourOverrides:
               Object.keys(nextContour).length > 0 ? nextContour : undefined,
+            panelSizeOverrides:
+              Object.keys(nextSize).length > 0 ? nextSize : undefined,
             panelMaterialOverrides: nextMat,
             manualEdgeOverrides: nextEdge,
           };
@@ -1055,6 +1063,7 @@ export default function App() {
           ...m,
           panelPositionOverrides: undefined,
           panelContourOverrides: undefined,
+          panelSizeOverrides: undefined,
           panelMaterialOverrides: {},
           manualEdgeOverrides: {},
           deletedPanelLocalIds: undefined,
@@ -1239,6 +1248,7 @@ export default function App() {
         appScreen !== 'workspace' ||
         isShortcutsModalOpen ||
         isCustomBlockOpen ||
+        isKitchenBuilderOpen ||
         isProjectModalOpen ||
         isCamModalOpen
       ) {
@@ -1263,6 +1273,7 @@ export default function App() {
     appScreen,
     isShortcutsModalOpen,
     isCustomBlockOpen,
+    isKitchenBuilderOpen,
     isProjectModalOpen,
     isCamModalOpen,
     handleUndo,
@@ -1829,6 +1840,9 @@ export default function App() {
       manualEdgeOverrides: {...src.manualEdgeOverrides},
       panelMaterialOverrides: {...(src.panelMaterialOverrides ?? {})},
       panelContourOverrides: structuredClone(src.panelContourOverrides ?? {}),
+      panelSizeOverrides: src.panelSizeOverrides
+        ? structuredClone(src.panelSizeOverrides)
+        : undefined,
       panelPositionOverrides: structuredClone(src.panelPositionOverrides ?? {}),
       deletedPanelLocalIds: src.deletedPanelLocalIds
         ? [...src.deletedPanelLocalIds]
@@ -2003,6 +2017,35 @@ export default function App() {
         break;
       }
     }
+  };
+
+  const handleApplyKitchenSystem = (
+    generated: GeneratedKitchenSystem,
+    updateRoomEnvelope: boolean,
+  ) => {
+    const allIds = generated.modules.map((m) => m.id);
+    if (updateRoomEnvelope) {
+      setRoom(generated.room);
+    }
+    setModules(generated.modules);
+    setActiveModuleId(generated.modules[0]?.id ?? '');
+    setAttachedJoineryRaw({});
+    setJoineryTargetModuleIds(allIds);
+    setNestingTargetModuleIds(allIds);
+    setNestingResult(null);
+    setManualSheets(null);
+    setAuditIssues([]);
+    setLastNestedSig(null);
+    setLastNestedModuleCodes([]);
+    moduleCounterRef.current = generated.modules.length + 1;
+    setSelectedPanelId(null);
+    setSelectedPanelIds([]);
+    setOpenDoors(false);
+    setExplodeAmount(0);
+    setMoveMode(false);
+    setActiveTab('modeling');
+    setCameraView('iso');
+    setPresetTick((t) => t + 1);
   };
 
   const handleTabChange = (tab: ActiveTab) => {
@@ -2511,6 +2554,9 @@ export default function App() {
                           onOpenCustomBlockBuilder={() =>
                             setIsCustomBlockOpen(true)
                           }
+                          onOpenKitchenBuilder={() =>
+                            setIsKitchenBuilderOpen(true)
+                          }
                           onDuplicateModule={handleDuplicateModule}
                           onDeleteModule={handleDeleteModule}
                           onUpdateActiveModule={handleUpdateActiveModule}
@@ -2711,6 +2757,9 @@ export default function App() {
                             selectedPanelManualOpsCount
                           }
                           activeModuleManualOpsCount={activeModuleManualOpsCount}
+                          activeModulePanels={activeModulePanels}
+                          joineryRules={joineryRules}
+                          onChangeJoineryRules={setJoineryRules}
                         />
                       </div>
                     </aside>
@@ -2980,6 +3029,16 @@ export default function App() {
         onInsertModule={handleAddModule}
         onReplaceActiveModule={handleReplaceActiveModule}
         onLoadSystemTemplate={handleLoadSystemTemplate}
+        onOpenKitchenBuilder={() => setIsKitchenBuilderOpen(true)}
+      />
+
+      {/* Auto Parametric Kitchen System Builder (I / L / U + 2-Tier Ceiling Flush) */}
+      <KitchenBuilderModal
+        isOpen={isKitchenBuilderOpen}
+        onClose={() => setIsKitchenBuilderOpen(false)}
+        room={room}
+        projectMaterials={project.materials}
+        onApplyKitchenSystem={handleApplyKitchenSystem}
       />
 
       {/* Custom Parametric Block Builder Modal */}
@@ -3007,6 +3066,7 @@ export default function App() {
           room={room}
           projectMaterials={project.materials}
           joineryRules={joineryRules}
+          onChangeJoineryRules={setJoineryRules}
           theme={theme}
           hasAttachedJoinery={attachedJoineryModuleIds.has(activeModule.id)}
           onUpdateModule={handleUpdateActiveModule}

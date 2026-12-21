@@ -26,19 +26,18 @@ import {
 } from 'lucide-react';
 import {
   createDefaultColumn,
+  DEFAULT_JOINERY_RULES,
   DOOR_STYLE_META,
   DOOR_SWING_META,
   DRAWER_BOTTOM_PRESET_META,
-  HANDLE_POSITION_META,
   HANDLE_STYLE_META,
   JOINERY_CONNECTORS,
   mergeDrawerBoxConfig,
 } from '../config/presets';
+import {analyzeDoorHingeShelfAvoidance} from '../engine/joinery';
 import {detectJoinablePairs} from '../engine/notches';
 import {
   mapDoorOverlayToDrawerMount,
-  resolveDoorStopperEffectiveSetback,
-  resolveDoorStopperSides,
   resolveModuleColumns,
 } from '../engine/parametric';
 import {
@@ -47,23 +46,20 @@ import {
   STANDARD_SHEET_WIDTH_MM,
 } from '../engine/sheetSplit';
 import {
-  Bevel45EdgeMode,
   BuiltinJoineryConnectorType,
   CabinetConfig,
   CabinetModule,
   CustomConnectorDef,
-  DoorFaceStyle,
   DoorOverlayType,
   DoorStopperConfig,
-  DoorStopperPlacement,
   DoorSwingType,
   DrawerSplitMode,
   EdgeBanding,
-  HandlePosition,
-  HandleStyle,
   JoineryConnectorType,
+  JoineryRules,
   NotchCornerRelief,
   Panel,
+  PanelSizeOverride,
   ProjectMaterial,
   RoomConfig,
   SelectionMode,
@@ -72,6 +68,10 @@ import {
   CarcassJointControls,
   DEFAULT_DOOR_STOPPER,
 } from './CabinetJointControls';
+import {
+  DoorHardwareConfigModal,
+  DoorHardwareTab,
+} from './DoorHardwareConfigModal';
 import {DrawerConfigModal} from './DrawerConfigModal';
 import {NumericInput} from './NumericInput';
 
@@ -84,6 +84,7 @@ interface ModelingTabProps {
   onSelectModule: (id: string) => void;
   onOpenModuleLibrary: () => void;
   onOpenCustomBlockBuilder: () => void;
+  onOpenKitchenBuilder?: () => void;
   onDuplicateModule: (id: string) => void;
   onDeleteModule: (id: string) => void;
   onUpdateActiveModule: (next: CabinetModule) => void;
@@ -130,6 +131,9 @@ interface ModelingTabProps {
   onResetModuleOverrides: (moduleId: string) => void;
   selectedPanelManualOpsCount: number;
   activeModuleManualOpsCount: number;
+  activeModulePanels?: Panel[];
+  joineryRules?: JoineryRules;
+  onChangeJoineryRules?: (next: JoineryRules) => void;
 }
 
 const WALL_COLOR_SWATCHES = [
@@ -151,6 +155,7 @@ const FLOOR_COLOR_SWATCHES = [
 function countModuleOverrides(mod: CabinetModule, manualOpsCount: number): number {
   const posCount = Object.keys(mod.panelPositionOverrides ?? {}).length;
   const contourCount = Object.keys(mod.panelContourOverrides ?? {}).length;
+  const sizeCount = Object.keys(mod.panelSizeOverrides ?? {}).length;
   const matCount = Object.keys(mod.panelMaterialOverrides ?? {}).length;
   const edgeCount = Object.keys(mod.manualEdgeOverrides ?? {}).length;
   const deletedCount = mod.deletedPanelLocalIds?.length ?? 0;
@@ -158,6 +163,7 @@ function countModuleOverrides(mod: CabinetModule, manualOpsCount: number): numbe
   return (
     posCount +
     contourCount +
+    sizeCount +
     matCount +
     edgeCount +
     deletedCount +
@@ -174,6 +180,7 @@ function hasPanelOverrides(
   return Boolean(
     mod.panelPositionOverrides?.[localId] ||
       mod.panelContourOverrides?.[localId] ||
+      mod.panelSizeOverrides?.[localId] ||
       mod.panelMaterialOverrides?.[localId] ||
       mod.manualEdgeOverrides?.[localId] ||
       panelManualOpsCount > 0,
@@ -189,6 +196,7 @@ export function ModelingTab({
   onSelectModule,
   onOpenModuleLibrary,
   onOpenCustomBlockBuilder,
+  onOpenKitchenBuilder,
   onDuplicateModule,
   onDeleteModule,
   onUpdateActiveModule,
@@ -223,8 +231,12 @@ export function ModelingTab({
   onResetModuleOverrides,
   selectedPanelManualOpsCount,
   activeModuleManualOpsCount,
+  activeModulePanels = [],
+  joineryRules = DEFAULT_JOINERY_RULES,
+  onChangeJoineryRules,
 }: ModelingTabProps) {
   const [roomOpen, setRoomOpen] = useState(false);
+  const [positionOpen, setPositionOpen] = useState(false);
   const [structureOpen, setStructureOpen] = useState(false);
   const [rearGapBatch, setRearGapBatch] = useState(0);
   const [quickConnector, setQuickConnector] =
@@ -233,6 +245,19 @@ export function ModelingTab({
     useState<NotchCornerRelief>('dogbone');
   const [quickActionToast, setQuickActionToast] = useState<string | null>(null);
   const [drawerConfigOpen, setDrawerConfigOpen] = useState(false);
+  const [doorModalOpen, setDoorModalOpen] = useState(false);
+  const [doorModalTab, setDoorModalTab] = useState<DoorHardwareTab>('door');
+
+  const hingeAvoidanceSummary = useMemo(() => {
+    const reports = analyzeDoorHingeShelfAvoidance(
+      activeModulePanels,
+      joineryRules,
+    );
+    const shifted = reports.reduce((s, r) => s + r.shiftedCount, 0);
+    const colliding = reports.reduce((s, r) => s + r.collisionCount, 0);
+    const total = reports.reduce((s, r) => s + r.hinges.length, 0);
+    return {doors: reports.length, shifted, colliding, total};
+  }, [activeModulePanels, joineryRules]);
 
   const detectedMultiPairs = useMemo(
     () => (selectedPanels.length >= 2 ? detectJoinablePairs(selectedPanels) : []),
@@ -267,7 +292,7 @@ export function ModelingTab({
             </h2>
           </div>
 
-          <div className="mb-3 grid grid-cols-2 gap-1.5">
+          <div className="mb-1.5 grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={onOpenModuleLibrary}
@@ -285,6 +310,23 @@ export function ModelingTab({
               <span>Khối tự do</span>
             </button>
           </div>
+          {onOpenKitchenBuilder && (
+            <button
+              type="button"
+              onClick={onOpenKitchenBuilder}
+              className="mb-3 flex w-full items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-left transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/15"
+            >
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold text-emerald-200">
+                  Dựng Hệ Tủ Bếp Tự Động
+                </div>
+                <div className="truncate text-[10px] text-slate-400">
+                  Chữ I · Chữ L · Chữ U · Kịch trần 2 tầng
+                </div>
+              </div>
+              <Layers className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            </button>
+          )}
 
           {modules.length === 0 ? (
             <div className="rounded-lg border border-dashed border-white/[0.12] bg-[#0F131C] p-4 text-center">
@@ -1027,6 +1069,110 @@ export function ModelingTab({
             </button>
           </div>
 
+          {/* Quick Per-Panel Size Editing (L × W × T) */}
+          {(() => {
+            const sizeOv =
+              activeModule.panelSizeOverrides?.[selectedPanel.localId];
+            const curL = Math.round(
+              sizeOv?.lengthMm ?? selectedPanel.finishedLength,
+            );
+            const curW = Math.round(
+              sizeOv?.widthMm ?? selectedPanel.finishedWidth,
+            );
+            const curT =
+              Math.round(
+                (sizeOv?.thicknessMm ?? selectedPanel.thickness) * 10,
+              ) / 10;
+
+            const patchPanelSize = (partial: Partial<PanelSizeOverride>) => {
+              const nextOv: PanelSizeOverride = {
+                lengthMm: sizeOv?.lengthMm ?? selectedPanel.finishedLength,
+                widthMm: sizeOv?.widthMm ?? selectedPanel.finishedWidth,
+                thicknessMm: sizeOv?.thicknessMm ?? selectedPanel.thickness,
+                anchorU: sizeOv?.anchorU ?? 'center',
+                anchorV: sizeOv?.anchorV ?? 'center',
+                ...partial,
+              };
+              onUpdateActiveModule({
+                ...activeModule,
+                panelSizeOverrides: {
+                  ...(activeModule.panelSizeOverrides ?? {}),
+                  [selectedPanel.localId]: nextOv,
+                },
+              });
+            };
+
+            const resetPanelSize = () => {
+              const next = {...(activeModule.panelSizeOverrides ?? {})};
+              delete next[selectedPanel.localId];
+              onUpdateActiveModule({
+                ...activeModule,
+                panelSizeOverrides:
+                  Object.keys(next).length > 0 ? next : undefined,
+              });
+            };
+
+            return (
+              <div className="mb-2.5 rounded-md border border-emerald-500/25 bg-emerald-500/[0.06] p-2">
+                <div className="mb-1.5 flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-emerald-300">
+                    Kích thước tấm (mm)
+                  </span>
+                  {selectedPanel.hasManualSize && (
+                    <button
+                      type="button"
+                      onClick={resetPanelSize}
+                      className="text-amber-300 hover:underline"
+                    >
+                      KT gốc
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <span className="mb-0.5 block text-[9px] text-slate-400">
+                      Dài (L)
+                    </span>
+                    <NumericInput
+                      value={curL}
+                      min={30}
+                      max={3600}
+                      step={1}
+                      onChange={(v) => patchPanelSize({lengthMm: v})}
+                      className="h-7 w-full rounded border border-white/[0.1] bg-[#121620] px-1.5 font-mono text-[11px] tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <span className="mb-0.5 block text-[9px] text-slate-400">
+                      Rộng (W)
+                    </span>
+                    <NumericInput
+                      value={curW}
+                      min={30}
+                      max={2440}
+                      step={1}
+                      onChange={(v) => patchPanelSize({widthMm: v})}
+                      className="h-7 w-full rounded border border-white/[0.1] bg-[#121620] px-1.5 font-mono text-[11px] tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <span className="mb-0.5 block text-[9px] text-slate-400">
+                      Dày (T)
+                    </span>
+                    <NumericInput
+                      value={curT}
+                      min={3}
+                      max={60}
+                      step={0.5}
+                      onChange={(v) => patchPanelSize({thicknessMm: v})}
+                      className="h-7 w-full rounded border border-white/[0.1] bg-[#121620] px-1.5 font-mono text-[11px] tabular-nums text-slate-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Panel Material Override */}
           <div className="mb-2.5">
             <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
@@ -1257,117 +1403,146 @@ export function ModelingTab({
           </button>
         )}
 
-        {/* Position & Clearances */}
-        <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-          <label className="block">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Tọa độ X
+        {/* Collapsible Position, Rotation & Plinth Group */}
+        <div className="mt-2.5 border-t border-white/[0.07] pt-2.5">
+          <button
+            type="button"
+            onClick={() => setPositionOpen((v) => !v)}
+            className="flex w-full items-center justify-between text-left"
+          >
+            <span className="text-[11px] font-medium text-slate-300">
+              Vị trí, Góc xoay &amp; Chân đế
             </span>
-            <NumericInput
-              value={activeModule.offsetX}
-              min={0}
-              max={Math.max(0, room.width - 100)}
-              step={10}
-              onChange={(offsetX) =>
-                onUpdateActiveModule({...activeModule, offsetX})
-              }
-              className={inputCls}
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Cách sàn Y
+            <span className="flex items-center gap-1 font-mono text-[10px] text-slate-400 tabular-nums">
+              X:{activeModule.offsetX} · Y:{activeModule.elevationY} · {activeModule.rotationY}°
+              {positionOpen ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
             </span>
-            <NumericInput
-              value={activeModule.elevationY}
-              min={0}
-              max={Math.max(0, room.ceilingHeight - 200)}
-              step={10}
-              onChange={(elevationY) =>
-                onUpdateActiveModule({...activeModule, elevationY})
-              }
-              className={inputCls}
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Cách tường Z
-            </span>
-            <NumericInput
-              value={activeModule.offsetZ}
-              min={0}
-              max={Math.max(0, room.depth - 150)}
-              step={5}
-              onChange={(offsetZ) =>
-                onUpdateActiveModule({...activeModule, offsetZ})
-              }
-              className={inputCls}
-            />
-          </label>
-        </div>
+          </button>
 
-        {/* Rotation & Plinth */}
-        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-          <label className="block">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Góc xoay
-            </span>
-            <select
-              value={activeModule.rotationY}
-              onChange={(e) =>
-                onUpdateActiveModule({
-                  ...activeModule,
-                  rotationY: Number(e.target.value) as 0 | 90 | -90 | 180,
-                })
-              }
-              className={selectCls}
-            >
-              <option value={0}>0° (Nhìn trước)</option>
-              <option value={90}>90° (Xoay trái)</option>
-              <option value={-90}>-90° (Xoay phải)</option>
-              <option value={180}>180° (Quay sau)</option>
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Cao chân đế (mm)
-            </span>
-            <NumericInput
-              value={cfg.plinthHeight}
-              min={0}
-              max={250}
-              step={10}
-              onChange={(plinthHeight) =>
-                updateCfg({
-                  plinthHeight,
-                  baseStyle:
-                    plinthHeight <= 0
-                      ? 'none'
-                      : cfg.baseStyle === 'legs'
-                        ? 'legs'
-                        : 'plinth',
-                  ...(cfg.customShell
-                    ? {
-                        customShell: {
-                          ...cfg.customShell,
-                          plinth: plinthHeight > 0,
-                        },
-                      }
-                    : {}),
-                })
-              }
-              className={inputCls}
-            />
-          </label>
+          {positionOpen && (
+            <div className="mt-2.5 space-y-2">
+              <div className="grid grid-cols-3 gap-1.5">
+                <label className="block">
+                  <span className="mb-1 block text-[10px] text-slate-400">
+                    Tọa độ X
+                  </span>
+                  <NumericInput
+                    value={activeModule.offsetX}
+                    min={0}
+                    max={Math.max(0, room.width - 100)}
+                    step={10}
+                    onChange={(offsetX) =>
+                      onUpdateActiveModule({...activeModule, offsetX})
+                    }
+                    className={inputCls}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] text-slate-400">
+                    Cách sàn Y
+                  </span>
+                  <NumericInput
+                    value={activeModule.elevationY}
+                    min={0}
+                    max={Math.max(0, room.ceilingHeight - 200)}
+                    step={10}
+                    onChange={(elevationY) =>
+                      onUpdateActiveModule({...activeModule, elevationY})
+                    }
+                    className={inputCls}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] text-slate-400">
+                    Cách tường Z
+                  </span>
+                  <NumericInput
+                    value={activeModule.offsetZ}
+                    min={0}
+                    max={Math.max(0, room.depth - 150)}
+                    step={5}
+                    onChange={(offsetZ) =>
+                      onUpdateActiveModule({...activeModule, offsetZ})
+                    }
+                    className={inputCls}
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="block">
+                  <span className="mb-1 block text-[10px] text-slate-400">
+                    Góc xoay
+                  </span>
+                  <select
+                    value={activeModule.rotationY}
+                    onChange={(e) =>
+                      onUpdateActiveModule({
+                        ...activeModule,
+                        rotationY: Number(e.target.value) as 0 | 90 | -90 | 180,
+                      })
+                    }
+                    className={selectCls}
+                  >
+                    <option value={0}>0° (Nhìn trước)</option>
+                    <option value={90}>90° (Xoay trái)</option>
+                    <option value={-90}>-90° (Xoay phải)</option>
+                    <option value={180}>180° (Quay sau)</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] text-slate-400">
+                    Cao chân đế (mm)
+                  </span>
+                  <NumericInput
+                    value={cfg.plinthHeight}
+                    min={0}
+                    max={250}
+                    step={10}
+                    onChange={(plinthHeight) =>
+                      updateCfg({
+                        plinthHeight,
+                        baseStyle:
+                          plinthHeight <= 0
+                            ? 'none'
+                            : cfg.baseStyle === 'legs'
+                              ? 'legs'
+                              : 'plinth',
+                        ...(cfg.customShell
+                          ? {
+                              customShell: {
+                                ...cfg.customShell,
+                                plinth: plinthHeight > 0,
+                              },
+                            }
+                          : {}),
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </label>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* COMPARTMENTS, DOORS & HANDLES */}
-      <section className="space-y-2.5 p-3.5">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          Chia khoang & Cánh mở
+      {/* COMPARTMENTS, DOORS & GROUPED MULTI-OPTION DIALOGS */}
+      <section className="space-y-3 p-3.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-200">
+            Khoang, Cánh &amp; Ngăn kéo
+          </span>
+          <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+            {columns.length} khoang · {cfg.shelfCount} đợt
+          </span>
         </div>
 
+        {/* Primary Quick Structure Counts */}
         <div className="grid grid-cols-3 gap-1.5">
           <label className="block">
             <span className="mb-1 block text-[10px] text-slate-400">
@@ -1410,69 +1585,7 @@ export function ModelingTab({
           </label>
         </div>
 
-        {columns.some((c) => c.drawerCount > 0) && (
-          <div className="space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/[0.06] p-2">
-            <div className="flex items-center justify-between text-[10px]">
-              <span className="font-semibold text-amber-300">
-                Chia mặt thoại 2 phương (dọc × ngang)
-              </span>
-              <span className="font-mono text-amber-200">
-                {columns[0]?.drawerCount ?? cfg.drawerCount} hàng ×{' '}
-                {columns[0]?.drawerCols ?? cfg.drawerCols ?? 1} cột
-              </span>
-            </div>
-            <div className="grid grid-cols-4 gap-1">
-              {[1, 2, 3, 4].map((c) => {
-                const active =
-                  (columns[0]?.drawerCols ?? cfg.drawerCols ?? 1) === c;
-                return (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => handleChangeAllDrawerCols(c)}
-                    className={`h-6 rounded border font-mono text-[10px] font-semibold transition-colors ${
-                      active
-                        ? 'border-amber-400 bg-amber-500/25 text-amber-100'
-                        : 'border-white/[0.09] bg-[#10141E] text-slate-300 hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    {c} cột
-                  </button>
-                );
-              })}
-            </div>
-            {(columns[0]?.drawerCols ?? cfg.drawerCols ?? 1) > 1 && (
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    {id: 'separate_boxes', label: 'Hộc độc lập + vách'},
-                    {id: 'split_front_only', label: 'Chia mặt 1 hộc lớn'},
-                  ] as {id: DrawerSplitMode; label: string}[]
-                ).map((m) => {
-                  const sel =
-                    (columns[0]?.drawerSplitMode ??
-                      cfg.drawerSplitMode ??
-                      'separate_boxes') === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleChangeDrawerSplitMode(m.id)}
-                      className={`h-6 rounded border px-1.5 text-[10px] font-medium transition-colors ${
-                        sel
-                          ? 'border-amber-400 bg-amber-500/25 text-amber-100'
-                          : 'border-white/[0.09] bg-[#10141E] text-slate-400 hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
+        {/* Primary Quick Door Swing + Overlay */}
         <div className="grid grid-cols-2 gap-1.5">
           <label className="block">
             <span className="mb-1 block text-[10px] text-slate-400">
@@ -1494,28 +1607,7 @@ export function ModelingTab({
           </label>
           <label className="block">
             <span className="mb-1 block text-[10px] text-slate-400">
-              Loại mặt cánh / thoại
-            </span>
-            <select
-              value={cfg.doorStyle ?? 'flat'}
-              onChange={(e) =>
-                updateCfg({doorStyle: e.target.value as DoorFaceStyle})
-              }
-              className={selectCls}
-            >
-              {(Object.keys(DOOR_STYLE_META) as DoorFaceStyle[]).map((st) => (
-                <option key={st} value={st}>
-                  {DOOR_STYLE_META[st].label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5">
-          <label className="block">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Kiểu trùm cánh & thoại
+              Kiểu trùm cánh
             </span>
             <select
               value={cfg.doorOverlay}
@@ -1529,239 +1621,121 @@ export function ModelingTab({
               <option value="inset">Lọt lòng</option>
             </select>
           </label>
-          <label className="block">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Loại tay nắm
-            </span>
-            <select
-              value={cfg.handleStyle ?? 'bar'}
-              onChange={(e) =>
-                updateCfg({handleStyle: e.target.value as HandleStyle})
-              }
-              className={selectCls}
-            >
-              {(Object.keys(HANDLE_STYLE_META) as HandleStyle[]).map((hs) => (
-                <option key={hs} value={hs}>
-                  {HANDLE_STYLE_META[hs].label}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
 
-        {/* Vị trí tay nắm + Tùy chỉnh hộp ngăn kéo / Đáy / Bạ gia giảm */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <label className="block">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Vị trí tay nắm
-            </span>
-            <select
-              value={cfg.handlePosition ?? 'auto'}
-              disabled={
-                (cfg.handleStyle ?? 'bar') === 'push_open' ||
-                (cfg.handleStyle ?? 'bar') === 'gola'
-              }
-              onChange={(e) =>
-                updateCfg({handlePosition: e.target.value as HandlePosition})
-              }
-              className={`${selectCls} disabled:opacity-45`}
-            >
-              {(Object.keys(HANDLE_POSITION_META) as HandlePosition[]).map(
-                (hp) => (
-                  <option key={hp} value={hp}>
-                    {HANDLE_POSITION_META[hp].label}
-                  </option>
-                ),
-              )}
-            </select>
-          </label>
-          <div className="flex flex-col justify-end">
-            <span className="mb-1 block text-[10px] text-slate-400">
-              Hộp kéo & Bạ gia giảm
-            </span>
-            <button
-              type="button"
-              onClick={() => setDrawerConfigOpen(true)}
-              title={`Đáy: ${DRAWER_BOTTOM_PRESET_META[mergeDrawerBoxConfig(cfg.drawerBoxConfig).bottomMountPreset].label}`}
-              className="flex h-7 w-full items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 text-[10px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
-            >
-              <Sliders className="h-3 w-3 shrink-0" />
-              <span className="truncate">
-                {mergeDrawerBoxConfig(cfg.drawerBoxConfig).spacerEnabled ||
-                mergeDrawerBoxConfig(cfg.drawerBoxConfig).boxKind ===
-                  'internal_hinge_spacer'
-                  ? `Bạ ${mergeDrawerBoxConfig(cfg.drawerBoxConfig).spacerThicknessMm}mm · Đáy kéo`
-                  : 'Tùy chỉnh ngăn kéo'}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {(cfg.doorStyle ?? 'flat') === 'bevel_45' && (
-          <div className="space-y-2 rounded-md border border-cyan-500/35 bg-cyan-500/[0.07] p-2">
-            <div className="flex items-center justify-between text-[10px]">
-              <span className="font-semibold text-cyan-300">
-                Khe hở cánh vát 45° (móc tay)
-              </span>
-              <span className="font-mono font-semibold text-cyan-200">
-                {cfg.bevel45GapMm ?? 22} mm
-              </span>
-            </div>
-            <div className="flex items-center gap-1">
-              <NumericInput
-                value={cfg.bevel45GapMm ?? 22}
-                min={0}
-                max={45}
-                step={1}
-                onChange={(v) => updateCfg({bevel45GapMm: v})}
-                className="h-6 w-14 rounded border border-white/[0.1] bg-[#10141E] px-1.5 font-mono text-[11px] tabular-nums text-slate-100"
-              />
-              {[15, 20, 22, 25, 30].map((gp) => (
-                <button
-                  key={gp}
-                  type="button"
-                  onClick={() => updateCfg({bevel45GapMm: gp})}
-                  className={`h-6 flex-1 rounded border font-mono text-[9px] font-semibold ${
-                    (cfg.bevel45GapMm ?? 22) === gp
-                      ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
-                      : 'border-white/[0.09] bg-[#10141E] text-slate-400 hover:bg-white/[0.08]'
-                  }`}
-                >
-                  {gp}
-                </button>
-              ))}
-            </div>
-            <select
-              value={cfg.bevel45Edge ?? 'auto'}
-              onChange={(e) =>
-                updateCfg({bevel45Edge: e.target.value as Bevel45EdgeMode})
-              }
-              className="h-6 w-full rounded border border-white/[0.1] bg-[#10141E] px-1.5 text-[10px] text-slate-100"
-            >
-              <option value="auto">Cạnh vát: Tự động theo loại tủ</option>
-              <option value="top">Cạnh vát: Cạnh trên (tủ dưới / thoại)</option>
-              <option value="bottom">Cạnh vát: Cạnh dưới (tủ treo / lật)</option>
-              <option value="vertical_open">Cạnh vát: Cạnh đứng mở cánh (tủ cao)</option>
-              <option value="both_horizontal">Cạnh vát: Cả 2 cạnh trên & dưới</option>
-            </select>
-            <label className="flex cursor-pointer items-center justify-between text-[10px] text-slate-300">
-              <span>Thanh lót nền khe vát chống lọt sáng</span>
-              <input
-                type="checkbox"
-                checked={Boolean(cfg.bevel45ShadowBacking)}
-                onChange={(e) =>
-                  updateCfg({bevel45ShadowBacking: e.target.checked})
-                }
-                className="h-3.5 w-3.5 rounded border-white/[0.15] text-cyan-500"
-              />
-            </label>
-          </div>
-        )}
-
-        {/* ALWAYS-VISIBLE QUICK DOOR STOPPER CARD (Thanh chặn cánh) */}
+        {/* Grouped Multi-Option Card 1: Door Style, Handles, Shelf-Avoiding Hinges & Door Stopper */}
         {(() => {
           const ds: DoorStopperConfig = {
             ...DEFAULT_DOOR_STOPPER,
             ...(cfg.doorStopper ?? {}),
           };
-          const effSetback = resolveDoorStopperEffectiveSetback(
-            ds,
-            cfg.boardThickness,
-          );
-          const patchDs = (partial: Partial<DoorStopperConfig>) =>
-            updateCfg({doorStopper: {...ds, ...partial}});
-          const quickPresets: {id: DoorStopperPlacement; label: string}[] = [
-            {id: 'top_bottom', label: 'Trên & Dưới'},
-            {id: 'perimeter_4', label: '4 cạnh'},
-            {id: 'center_vertical', label: 'Đố giữa'},
-            {id: 'top', label: 'Chỉ trên'},
-          ];
+          const styleLabel = DOOR_STYLE_META[cfg.doorStyle ?? 'flat'].label;
+          const handleLabel = HANDLE_STYLE_META[cfg.handleStyle ?? 'bar'].label;
+          const hingeAutoAvoid = joineryRules.hingeAutoAvoidShelves !== false;
+          const openTab = (tab: DoorHardwareTab) => {
+            setDoorModalTab(tab);
+            setDoorModalOpen(true);
+          };
           return (
-            <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex cursor-pointer items-center gap-2 min-w-0">
-                  <input
-                    type="checkbox"
-                    checked={ds.enabled}
-                    onChange={(e) => patchDs({enabled: e.target.checked})}
-                    className="h-3.5 w-3.5 rounded border-white/[0.2] text-emerald-500"
-                  />
-                  <span className="text-[11px] font-semibold text-emerald-200">
-                    Thanh chặn cánh
-                  </span>
-                </label>
-                {onOpenCompartmentEditor && (
-                  <button
-                    type="button"
-                    onClick={onOpenCompartmentEditor}
-                    className="shrink-0 text-[10px] font-semibold text-emerald-300 hover:underline"
-                  >
-                    Tùy chỉnh sâu →
-                  </button>
-                )}
+            <div className="space-y-2 rounded-lg border border-white/[0.09] bg-[#10141E] p-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-slate-100">
+                    Cánh, Tay nắm, Bản lề &amp; Chặn cánh
+                  </div>
+                  <div className="mt-0.5 text-[10px] leading-relaxed text-slate-400">
+                    {styleLabel}
+                    {(cfg.doorStyle ?? 'flat') === 'bevel_45'
+                      ? ` (${cfg.bevel45GapMm ?? 22}mm)`
+                      : ''}{' '}
+                    · {handleLabel} ·{' '}
+                    {hingeAutoAvoid ? (
+                      <span className="text-emerald-400">
+                        Bản lề né đợt
+                        {hingeAvoidanceSummary.shifted > 0
+                          ? ` (${hingeAvoidanceSummary.shifted})`
+                          : ''}
+                      </span>
+                    ) : (
+                      <span className="text-amber-300">Tắt né đợt</span>
+                    )}
+                    {ds.enabled ? ' · Chặn cánh: Bật' : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openTab('door')}
+                  className="shrink-0 rounded-md bg-blue-600/20 px-2 py-1 text-[10px] font-semibold text-blue-300 ring-1 ring-blue-500/35 hover:bg-blue-600/30 whitespace-nowrap"
+                >
+                  Tùy chỉnh
+                </button>
               </div>
+              <div className="grid grid-cols-3 gap-1 border-t border-white/[0.06] pt-2">
+                <button
+                  type="button"
+                  onClick={() => openTab('door')}
+                  className="rounded border border-white/[0.08] bg-[#151924] px-1.5 py-1 text-[10px] font-medium text-slate-300 hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
+                >
+                  Mặt cánh / 45°
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openTab('hardware')}
+                  className="rounded border border-white/[0.08] bg-[#151924] px-1.5 py-1 text-[10px] font-medium text-slate-300 hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
+                >
+                  Tay nắm / Bản lề
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openTab('stopper')}
+                  className={`rounded border px-1.5 py-1 text-[10px] font-medium whitespace-nowrap ${
+                    ds.enabled
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'border-white/[0.08] bg-[#151924] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  Chặn cánh
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
-              {ds.enabled ? (
-                <>
-                  <div className="grid grid-cols-4 gap-1">
-                    {quickPresets.map((qp) => (
-                      <button
-                        key={qp.id}
-                        type="button"
-                        onClick={() =>
-                          patchDs({
-                            placement: qp.id,
-                            customSides: resolveDoorStopperSides({
-                              ...ds,
-                              placement: qp.id,
-                            }),
-                          })
-                        }
-                        className={`rounded border px-1 py-1 text-[9px] font-semibold transition-colors ${
-                          ds.placement === qp.id
-                            ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
-                            : 'border-white/[0.09] bg-[#10141E] text-slate-400 hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        {qp.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <label className="block">
-                      <span className="mb-0.5 block text-[9px] text-slate-400">
-                        Bản rộng (mm)
-                      </span>
-                      <NumericInput
-                        value={ds.widthMm}
-                        min={15}
-                        max={120}
-                        step={2}
-                        onChange={(widthMm) => patchDs({widthMm})}
-                        className="h-6 w-full rounded border border-white/[0.1] bg-[#10141E] px-1.5 font-mono text-[10px] text-slate-100"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="mb-0.5 block text-[9px] text-slate-400">
-                        Lùi mặt chặn ({effSetback}mm)
-                      </span>
-                      <NumericInput
-                        value={ds.setbackMm}
-                        min={0}
-                        max={60}
-                        step={1}
-                        disabled={Boolean(ds.autoSetbackByDoor)}
-                        onChange={(setbackMm) => patchDs({setbackMm})}
-                        className="h-6 w-full rounded border border-white/[0.1] bg-[#10141E] px-1.5 font-mono text-[10px] text-slate-100 disabled:opacity-50"
-                      />
-                    </label>
-                  </div>
-                </>
-              ) : (
-                <p className="text-[10px] text-slate-400">
-                  Bật để tự tạo thanh chặn cánh chống đập / cánh lọt lòng (đồng bộ 3D & CNC).
-                </p>
-              )}
+        {/* Grouped Multi-Option Card 2: Drawer Box, 2-Way Split & Hinge Spacer */}
+        {(() => {
+          const drwCfg = mergeDrawerBoxConfig(cfg.drawerBoxConfig);
+          const hasSpacer =
+            drwCfg.spacerEnabled || drwCfg.boxKind === 'internal_hinge_spacer';
+          const drwCols = columns[0]?.drawerCols ?? cfg.drawerCols ?? 1;
+          const drwRows = columns[0]?.drawerCount ?? cfg.drawerCount;
+          const bottomLabel =
+            DRAWER_BOTTOM_PRESET_META[drwCfg.bottomMountPreset].label;
+          return (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.09] bg-[#10141E] p-2.5">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-slate-100">
+                  Ngăn kéo, Chia thoại 2P &amp; Bạ gia giảm
+                </div>
+                <div className="mt-0.5 text-[10px] leading-relaxed text-slate-400">
+                  {drwRows > 0 ? `${drwRows}×${drwCols} ô · ` : ''}
+                  {bottomLabel}
+                  {hasSpacer ? (
+                    <span className="text-amber-300">
+                      {' '}
+                      · Bạ {drwCfg.spacerThicknessMm}mm
+                    </span>
+                  ) : (
+                    ''
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerConfigOpen(true)}
+                className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 whitespace-nowrap"
+              >
+                Tùy chỉnh
+              </button>
             </div>
           );
         })()}
@@ -1774,7 +1748,7 @@ export function ModelingTab({
           >
             <Grid2x2 className="h-3.5 w-3.5" />
             <span>
-              Gắn Thoại & Cánh theo ô chia
+              Gắn Thoại &amp; Cánh theo ô chia
               {(cfg.spaceAttachments?.length ?? 0) > 0
                 ? ` (${cfg.spaceAttachments!.length} ô)`
                 : ''}
@@ -1902,11 +1876,32 @@ export function ModelingTab({
         backThickness={cfg.backThickness}
         slideType={cfg.slideType}
         value={cfg.drawerBoxConfig}
+        drawerRows={columns[0]?.drawerCount ?? cfg.drawerCount}
+        drawerCols={columns[0]?.drawerCols ?? cfg.drawerCols ?? 1}
+        drawerSplitMode={
+          columns[0]?.drawerSplitMode ?? cfg.drawerSplitMode ?? 'separate_boxes'
+        }
         onChangeSlideType={(nextSlide) => updateCfg({slideType: nextSlide})}
+        onChangeDrawerCols={handleChangeAllDrawerCols}
+        onChangeDrawerSplitMode={handleChangeDrawerSplitMode}
         onApply={(nextDrawerBoxConfig) =>
           updateCfg({drawerBoxConfig: nextDrawerBoxConfig})
         }
         onClose={() => setDrawerConfigOpen(false)}
+      />
+
+      <DoorHardwareConfigModal
+        isOpen={doorModalOpen}
+        initialTab={doorModalTab}
+        moduleCode={activeModule.code}
+        moduleLabel={activeModule.label}
+        config={cfg}
+        modulePanels={activeModulePanels}
+        projectMaterials={projectMaterials}
+        joineryRules={joineryRules}
+        onPatchConfig={updateCfg}
+        onChangeJoineryRules={(nextRules) => onChangeJoineryRules?.(nextRules)}
+        onClose={() => setDoorModalOpen(false)}
       />
     </div>
   );
