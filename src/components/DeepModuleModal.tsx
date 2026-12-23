@@ -35,10 +35,12 @@ import {
 } from '../config/presets';
 import {
   analyzeDoorHingeShelfAvoidance,
+  buildLedGrooveOps,
   generateSystemJoineryOps,
 } from '../engine/joinery';
 import {
   computeSystemAccessories,
+  createClonedPanelSpecs,
   generateSystemPanels,
   resolveModuleColumns,
 } from '../engine/parametric';
@@ -84,6 +86,7 @@ import {
 import {DrawerConfigModal} from './DrawerConfigModal';
 import {NumericInput} from './NumericInput';
 import {PanelContourEditor} from './PanelContourEditor';
+import {PanelLedAndCopyPanel} from './PanelLedAndCopyPanel';
 
 export type DeepTabId = 'structure' | 'front' | 'contour' | 'materials' | 'position';
 export type StudioViewMode = '3d' | 'split' | '2d';
@@ -275,13 +278,14 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
     () => computeSystemAccessories(isolatedModules, STUDIO_ROOM),
     [isolatedModules],
   );
-  const isolatedOps = useMemo(
-    () =>
+  const isolatedOps = useMemo(() => {
+    const base =
       hasAttachedJoinery || studioShowJoinery
         ? generateSystemJoineryOps(isolatedModules, isolatedPanels, joineryRules)
-        : [],
-    [hasAttachedJoinery, studioShowJoinery, isolatedModules, isolatedPanels, joineryRules],
-  );
+        : [];
+    const ledOps = buildLedGrooveOps(isolatedModules, isolatedPanels);
+    return ledOps.length > 0 ? [...base, ...ledOps] : base;
+  }, [hasAttachedJoinery, studioShowJoinery, isolatedModules, isolatedPanels, joineryRules]);
 
   const selectedPanel = useMemo(() => {
     if (selectedLocalId) {
@@ -364,16 +368,34 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
         selectedPanel
       ) {
         e.preventDefault();
-        const nextDeleted = Array.from(
-          new Set([
-            ...(module.deletedPanelLocalIds ?? []),
-            selectedPanel.localId,
-          ]),
+        const isCloned = (module.clonedPanels ?? []).some(
+          (c) => c.localId === selectedPanel.localId,
         );
-        onUpdateModule({
-          ...module,
-          deletedPanelLocalIds: nextDeleted,
-        });
+        if (isCloned) {
+          const remainingClones = (module.clonedPanels ?? []).filter(
+            (c) => c.localId !== selectedPanel.localId,
+          );
+          const nextLed = {...(module.panelLedGrooves ?? {})};
+          delete nextLed[selectedPanel.localId];
+          onUpdateModule({
+            ...module,
+            clonedPanels:
+              remainingClones.length > 0 ? remainingClones : undefined,
+            panelLedGrooves:
+              Object.keys(nextLed).length > 0 ? nextLed : undefined,
+          });
+        } else {
+          const nextDeleted = Array.from(
+            new Set([
+              ...(module.deletedPanelLocalIds ?? []),
+              selectedPanel.localId,
+            ]),
+          );
+          onUpdateModule({
+            ...module,
+            deletedPanelLocalIds: nextDeleted,
+          });
+        }
         setSelectedLocalId('');
       }
     };
@@ -1038,7 +1060,7 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                   onClick={() => setStudioXray((v) => !v)}
                   className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
                     studioXray
-                      ? 'bg-[#252C3D] text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-text)]'
                       : 'text-slate-400 hover:bg-white/[0.08]'
                   }`}
                 >
@@ -2260,6 +2282,64 @@ export const DeepModuleModal: React.FC<DeepModuleModalProps> = ({
                       </div>
                     );
                   })()}
+
+                {/* LED Grooves & Panel Duplication directly inside Studio */}
+                {selectedPanel && (
+                  <PanelLedAndCopyPanel
+                    panel={selectedPanel}
+                    module={module}
+                    onUpdateGrooves={(nextGrooves) => {
+                      const nextMap = {...(module.panelLedGrooves ?? {})};
+                      if (nextGrooves.length > 0) {
+                        nextMap[selectedPanel.localId] = nextGrooves;
+                      } else {
+                        delete nextMap[selectedPanel.localId];
+                      }
+                      onUpdateModule({
+                        ...module,
+                        panelLedGrooves:
+                          Object.keys(nextMap).length > 0 ? nextMap : undefined,
+                      });
+                    }}
+                    onDuplicatePanel={(req) => {
+                      const existing = module.clonedPanels ?? [];
+                      const newSpecs = createClonedPanelSpecs(
+                        selectedPanel,
+                        existing,
+                        {
+                          axis: req.axis,
+                          stepMm: req.stepMm,
+                          count: req.count,
+                          copyContour: req.copyContour,
+                        },
+                      );
+                      if (newSpecs.length === 0) return;
+                      let nextLed = module.panelLedGrooves;
+                      const srcGrooves =
+                        module.panelLedGrooves?.[selectedPanel.localId];
+                      if (
+                        req.copyLedGrooves &&
+                        srcGrooves &&
+                        srcGrooves.length > 0
+                      ) {
+                        const copyMap = {...(module.panelLedGrooves ?? {})};
+                        for (const spec of newSpecs) {
+                          copyMap[spec.localId] = srcGrooves.map((g, idx) => ({
+                            ...g,
+                            id: `led_${Date.now().toString(36)}_${spec.codeSuffix}_${idx}`,
+                          }));
+                        }
+                        nextLed = copyMap;
+                      }
+                      onUpdateModule({
+                        ...module,
+                        clonedPanels: [...existing, ...newSpecs],
+                        panelLedGrooves: nextLed,
+                      });
+                      setSelectedLocalId(newSpecs[0].localId);
+                    }}
+                  />
+                )}
 
                 {/* Clamped 3-Axis Panel Mover inside Cabinet Space W×H×D */}
                 {selectedPanel &&

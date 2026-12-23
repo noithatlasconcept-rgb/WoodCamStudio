@@ -695,13 +695,13 @@ function RoomEnvelope({
   const hasRightWall = room.layout === 'u_wall';
 
   const isLight = theme === 'light';
-  const rearWallHex = room.wallColor || (isLight ? '#CBD5E1' : '#272E3D');
+  const rearWallHex = room.wallColor || (isLight ? '#D4DBE6' : '#1F2735');
   const sideWallHex = useMemo(() => {
     const c = new THREE.Color(rearWallHex);
-    c.offsetHSL(0, 0, isLight ? -0.04 : -0.035);
+    c.offsetHSL(0, 0, isLight ? -0.035 : -0.03);
     return `#${c.getHexString()}`;
   }, [rearWallHex, isLight]);
-  const floorHex = room.floorColor || (isLight ? '#E2E8F0' : '#1A1F2B');
+  const floorHex = room.floorColor || (isLight ? '#E6EBF2' : '#131822');
 
   const floorRef = useRef<THREE.Mesh>(null);
   const rearWallRef = useRef<THREE.Mesh>(null);
@@ -1890,6 +1890,15 @@ function ModuleGroup3D({
     [ops, showJoinery, joineryVisibility.groove, visiblePanelIds],
   );
 
+  // LED grooves are architectural features — always visible on visible panels
+  const ledGrooves = useMemo(
+    () =>
+      ops.filter(
+        (o) => o.kind === 'led_groove' && visiblePanelIds.has(o.panelId),
+      ),
+    [ops, visiblePanelIds],
+  );
+
   const panelsById = useMemo(
     () => new Map(panels.map((p) => [p.id, p])),
     [panels],
@@ -2019,6 +2028,67 @@ function ModuleGroup3D({
                 clippingPlanes={clipPlanes}
               />
             </mesh>
+          );
+        })}
+
+        {/* Recessed LED Aluminum-Profile Grooves (always visible on panels) */}
+        {ledGrooves.map((op) => {
+          const panel = panelsById.get(op.panelId);
+          const [ex, ey, ez] = panel ? getExplodeOffset(panel, explodeAmount) : [0, 0, 0];
+          const sz = op.grooveSize3D ?? {x: 17, y: 8, z: 400};
+          const n = op.localNormal;
+          const isNormalX = Math.abs(n.x) > 0.5;
+          const isNormalY = Math.abs(n.y) > 0.5;
+          const isNormalZ = !isNormalX && !isNormalY;
+
+          // Diffuser strip sits flush at the open mouth of the aluminum channel
+          const stripThickMm = 1.6;
+          const diffuserShift = {
+            x: isNormalX ? Math.sign(n.x) * (sz.x / 2 - stripThickMm / 2 + 0.25) : 0,
+            y: isNormalY ? Math.sign(n.y) * (sz.y / 2 - stripThickMm / 2 + 0.25) : 0,
+            z: isNormalZ ? Math.sign(n.z) * (sz.z / 2 - stripThickMm / 2 + 0.25) : 0,
+          };
+          const diffScale = 0.68;
+          const diffSize = {
+            x: isNormalX ? stripThickMm : sz.x * (sz.x <= op.diameter + 1 ? diffScale : 0.995),
+            y: isNormalY ? stripThickMm : sz.y * (sz.y <= op.diameter + 1 ? diffScale : 0.995),
+            z: isNormalZ ? stripThickMm : sz.z * (sz.z <= op.diameter + 1 ? diffScale : 0.995),
+          };
+          const px = op.localPos.x * MM + ex;
+          const py = op.localPos.y * MM + ey;
+          const pz = op.localPos.z * MM + ez;
+          return (
+            <group key={op.id} position={[px, py, pz]}>
+              {/* Dark anodized aluminum LED channel housing */}
+              <mesh>
+                <boxGeometry args={[sz.x * MM, sz.y * MM, sz.z * MM]} />
+                <meshStandardMaterial
+                  color="#1E293B"
+                  metalness={0.65}
+                  roughness={0.35}
+                  clippingPlanes={clipPlanes}
+                />
+              </mesh>
+              {/* Warm-white / amber LED diffuser strip */}
+              <mesh
+                position={[
+                  diffuserShift.x * MM,
+                  diffuserShift.y * MM,
+                  diffuserShift.z * MM,
+                ]}
+              >
+                <boxGeometry
+                  args={[diffSize.x * MM, diffSize.y * MM, diffSize.z * MM]}
+                />
+                <meshStandardMaterial
+                  color="#FEF3C7"
+                  emissive="#F59E0B"
+                  emissiveIntensity={0.85}
+                  roughness={0.2}
+                  clippingPlanes={clipPlanes}
+                />
+              </mesh>
+            </group>
           );
         })}
 
@@ -2602,7 +2672,13 @@ function SystemInstancedDrillHoles({
 
   const visibleHoles = useMemo(() => {
     return ops.filter((op) => {
-      if (op.kind === 'back_groove' || op.kind === 'hinge_cup') return false;
+      if (
+        op.kind === 'back_groove' ||
+        op.kind === 'led_groove' ||
+        op.kind === 'hinge_cup'
+      ) {
+        return false;
+      }
       if (hiddenPanelIds && hiddenPanelIds.has(op.panelId)) return false;
       const p = panelsById.get(op.panelId);
       if (p && !isPanelVisible(p.role, partVisibility)) return false;
@@ -3014,27 +3090,27 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
       >
         <color
           attach="background"
-          args={[props.theme === 'light' ? '#EEF2F7' : '#0E1117']}
+          args={[props.theme === 'light' ? '#F0F3F8' : '#0B0E14']}
         />
         <fog
           attach="fog"
-          args={[props.theme === 'light' ? '#EEF2F7' : '#0E1117', 18, 46]}
+          args={[props.theme === 'light' ? '#F0F3F8' : '#0B0E14', 18, 46]}
         />
 
         <StudioEnvironment />
 
-        {/* Calibrated 3-Point Studio Lighting (Dark & Light Studio) */}
+        {/* Calibrated 3-Point DALI Architectural Studio Lighting */}
         <hemisphereLight
           args={
             props.theme === 'light'
-              ? ['#FFFFFF', '#CBD5E1', 0.9]
-              : ['#E2E8F0', '#1E293B', 0.65]
+              ? ['#FFFFFF', '#D2DAE6', 0.92]
+              : ['#E4EBF5', '#171E2B', 0.66]
           }
         />
         <directionalLight
           position={[4.5, 6.2, 4.8]}
-          intensity={props.theme === 'light' ? 1.15 : 1.3}
-          color="#FFF9F0"
+          intensity={props.theme === 'light' ? 1.18 : 1.32}
+          color="#FFFBF4"
           castShadow={!IS_SOFTWARE_GL}
           shadow-mapSize-width={1024}
           shadow-mapSize-height={1024}
@@ -3047,13 +3123,13 @@ export const CabinetScene3D: React.FC<CabinetScene3DProps> = (props) => {
         />
         <directionalLight
           position={[-4.0, 3.2, -3.0]}
-          intensity={props.theme === 'light' ? 0.48 : 0.58}
-          color={props.theme === 'light' ? '#DBEAFE' : '#93C5FD'}
+          intensity={props.theme === 'light' ? 0.46 : 0.56}
+          color={props.theme === 'light' ? '#D6E4FA' : '#8FB3F2'}
         />
         <directionalLight
           position={[0, 2.6, -4.8]}
-          intensity={props.theme === 'light' ? 0.25 : 0.32}
-          color="#A5B4FC"
+          intensity={props.theme === 'light' ? 0.24 : 0.32}
+          color={props.theme === 'light' ? '#C5D6F2' : '#7CA2EC'}
         />
 
         {!props.isolatedStudio && (

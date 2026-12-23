@@ -552,8 +552,8 @@ export const KitchenBuilderModal: React.FC<KitchenBuilderModalProps> = ({
   const backMaterials = projectMaterials.filter((m) => m.thickness <= 12);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#12151D] text-slate-100 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#070a10]/55 p-4 backdrop-blur-[4px]">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--surface-card)] text-[var(--text-primary)] shadow-[var(--shadow-modal)]">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] px-5 py-3.5">
           <div className="min-w-0">
@@ -688,8 +688,8 @@ export const KitchenBuilderModal: React.FC<KitchenBuilderModalProps> = ({
                     onClick={() => setActiveTab(tab.id)}
                     className={`flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
                       active
-                        ? 'border-blue-500 text-white'
-                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                        ? 'border-[var(--accent)] text-[var(--text-primary)] font-semibold'
+                        : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />

@@ -74,6 +74,10 @@ import {
 } from './DoorHardwareConfigModal';
 import {DrawerConfigModal} from './DrawerConfigModal';
 import {NumericInput} from './NumericInput';
+import {
+  DuplicatePanelRequest,
+  PanelLedAndCopyPanel,
+} from './PanelLedAndCopyPanel';
 
 interface ModelingTabProps {
   pane: 'left' | 'right';
@@ -102,6 +106,7 @@ interface ModelingTabProps {
   onToggleMultiSelectMode?: () => void;
   onToggleSelectPanelId?: (panelId: string) => void;
   onDeletePanels?: (panelIds: string[]) => void;
+  onDuplicatePanel?: (sourcePanel: Panel, req: DuplicatePanelRequest) => void;
   onRestoreDeletedPanels?: (moduleId: string) => void;
   onApplyManualNotchToSelected?: (
     panelIds: string[],
@@ -160,6 +165,11 @@ function countModuleOverrides(mod: CabinetModule, manualOpsCount: number): numbe
   const edgeCount = Object.keys(mod.manualEdgeOverrides ?? {}).length;
   const deletedCount = mod.deletedPanelLocalIds?.length ?? 0;
   const notchCount = mod.manualNotchPairs?.length ?? 0;
+  const ledCount = Object.values(mod.panelLedGrooves ?? {}).reduce(
+    (sum, list) => sum + list.length,
+    0,
+  );
+  const clonedCount = mod.clonedPanels?.length ?? 0;
   return (
     posCount +
     contourCount +
@@ -168,6 +178,8 @@ function countModuleOverrides(mod: CabinetModule, manualOpsCount: number): numbe
     edgeCount +
     deletedCount +
     notchCount +
+    ledCount +
+    clonedCount +
     manualOpsCount
   );
 }
@@ -183,6 +195,7 @@ function hasPanelOverrides(
       mod.panelSizeOverrides?.[localId] ||
       mod.panelMaterialOverrides?.[localId] ||
       mod.manualEdgeOverrides?.[localId] ||
+      (mod.panelLedGrooves?.[localId]?.length ?? 0) > 0 ||
       panelManualOpsCount > 0,
   );
 }
@@ -214,6 +227,7 @@ export function ModelingTab({
   onToggleMultiSelectMode,
   onToggleSelectPanelId,
   onDeletePanels,
+  onDuplicatePanel,
   onRestoreDeletedPanels,
   onApplyManualNotchToSelected,
   onApplyTargetedJoineryToSelected,
@@ -1247,6 +1261,28 @@ export function ModelingTab({
               ))}
             </div>
           </div>
+
+          {/* Tạo rãnh LED âm tấm & Sao chép tấm */}
+          <PanelLedAndCopyPanel
+            panel={selectedPanel}
+            module={activeModule}
+            onUpdateGrooves={(nextGrooves) => {
+              const nextMap = {...(activeModule.panelLedGrooves ?? {})};
+              if (nextGrooves.length > 0) {
+                nextMap[selectedPanel.localId] = nextGrooves;
+              } else {
+                delete nextMap[selectedPanel.localId];
+              }
+              onUpdateActiveModule({
+                ...activeModule,
+                panelLedGrooves:
+                  Object.keys(nextMap).length > 0 ? nextMap : undefined,
+              });
+            }}
+            onDuplicatePanel={(req) => {
+              onDuplicatePanel?.(selectedPanel, req);
+            }}
+          />
         </section>
       )}
 

@@ -209,10 +209,14 @@ export interface ProjectMaterial {
 
 export type HardwareCategory =
   | 'connector' // Liên kết (Cam, Rafix, Cabineo, Confirmat, Chốt)
-  | 'hinge' // Bản lề
-  | 'slide' // Ray trượt
+  | 'hinge' // Bản lề (Blum CLIP top BLUMOTION 110° / 155°...)
+  | 'lift' // Tay nâng tủ treo (Blum AVENTOS HF/HK/HS/HL top, HK-XS)
+  | 'box_system' // Ray hộp ngăn kéo kim loại (Blum LEGRABOX, MERIVOBOX, TANDEMBOX)
+  | 'slide' // Ray trượt ngăn kéo gỗ (Blum MOVENTO, TANDEM, ray bi)
   | 'edge_band' // Chỉ dán cạnh
-  | 'accessory'; // Tay nắm, chân tăng chỉnh
+  | 'accessory'; // TIP-ON, SERVO-DRIVE, AMBIA-LINE, tay nắm, chân tăng chỉnh
+
+export type HardwareStandardSource = 'blum_vn' | 'custom';
 
 export interface ProjectHardwareItem {
   id: string;
@@ -226,6 +230,28 @@ export interface ProjectHardwareItem {
   depthMm?: number;
   unitPriceVnd: number;
   enabled: boolean;
+  // Blum Vietnam reference standard & customizable technical engineering parameters
+  sourceStandard?: HardwareStandardSource;
+  series?: string; // e.g. 'CLIP top BLUMOTION', 'AVENTOS HF top', 'LEGRABOX', 'MOVENTO'
+  finish?: string; // e.g. 'Niken', 'Onyx Black', 'Trắng Silk', 'Xám Orion'
+  loadCapacityKg?: number;
+  openingAngleDeg?: number;
+  nominalLengthsMm?: number[]; // e.g. [300, 350, 400, 450, 500, 550]
+  drillCupDiaMm?: number; // VD: 35mm cho chén bản lề Blum
+  drillCupDepthMm?: number; // VD: 13mm cho CLIP top BLUMOTION
+  edgeOffsetMm?: number; // Khoảng lùi TB / mép cánh (VD: 4.5mm hoặc 22mm tâm chén)
+  screwSpacingMm?: number; // Bước vít bắt chén / đế (VD: 45mm / 32mm)
+  sideClearancePerSideMm?: number; // Khe hở ray trượt mỗi bên (mm)
+  widthDeductionMm?: number; // Trừ bề rộng đáy/lọt lòng ngăn kéo LW - X (mm)
+  lengthDeductionMm?: number; // Trừ chiều dài hộp ngăn kéo SKL = NL - X (mm)
+  maxSideThicknessMm?: number; // Độ dày thành gỗ tối đa (VD: 16mm cho MOVENTO/TANDEM)
+  minCabinetHeightMm?: number; // KH min (mm) cho tay nâng AVENTOS
+  maxCabinetHeightMm?: number; // KH max (mm) cho tay nâng AVENTOS
+  maxCabinetWidthMm?: number; // KB max (mm) cho tay nâng AVENTOS
+  zeroProtrusion?: boolean; // Bản lề mở rộng 155° không vướng ngăn kéo âm
+  referenceUrl?: string; // Link tài liệu tiêu chuẩn (https://www.blum.com/vn/vi/...)
+  isBaseReference?: boolean; // Mẫu gốc tiêu chuẩn Blum để nhân bản & tùy chỉnh
+  derivedFromCode?: string; // Mã gốc Blum nếu đây là bản tùy chỉnh xưởng
 }
 
 export interface ProjectDeclaration {
@@ -711,6 +737,44 @@ export interface ManualNotchPair {
   tenonDepthMm?: number; // Chiều sâu mộng âm dương cho khớp chữ T (mặc định = nửa chiều dày tấm nhận)
 }
 
+export type LedGrooveAxis = 'along_u' | 'along_v';
+export type LedGrooveOffsetAnchor = 'start' | 'end' | 'center';
+export type LedGrooveWireEnd = 'start' | 'end' | 'both';
+
+export interface PanelLedGroove {
+  id: string;
+  label: string;
+  face: 'front' | 'back'; // 'front' = mặt +N (trên/trong/trước), 'back' = mặt -N (dưới/ngoài/sau)
+  axis: LedGrooveAxis; // 'along_u' = chạy dọc chiều dài L, 'along_v' = chạy ngang chiều rộng W
+  offsetFrom: LedGrooveOffsetAnchor; // 'start' | 'end' | 'center'
+  offsetMm: number; // Khoảng lùi từ mép chọn đến tâm rãnh LED (mm)
+  widthMm: number; // Bề rộng rãnh nhôm LED (mm, vd: 10, 12, 17, 20)
+  depthMm: number; // Chiều sâu phay rãnh LED (mm, vd: 7, 8, 10)
+  startMarginMm: number; // Khoảng chừa đầu 1 (0 = thông suốt ra mép)
+  endMarginMm: number; // Khoảng chừa đầu 2 (0 = thông suốt ra mép)
+  wireHoleEnabled?: boolean; // Khoan lỗ xuyên luồn dây nguồn LED ở đầu rãnh
+  wireHoleDiaMm?: number; // Đường kính lỗ luồn dây (mm, mặc định 8)
+  wireHoleEnd?: LedGrooveWireEnd; // Vị trí lỗ luồn dây ('start' | 'end' | 'both')
+}
+
+export interface ClonedPanelSpec {
+  id: string;
+  localId: string;
+  sourceLocalId: string;
+  codeSuffix: string;
+  name: string;
+  role: PanelRole;
+  materialId: string;
+  thickness: number;
+  isFront: boolean;
+  size3D: Vec3;
+  localPosition: Vec3;
+  edgeBanding: EdgeBanding;
+  axisMap: Panel['axisMap'];
+  defaultContour?: ContourPoint2D[];
+  defaultContourLabel?: string;
+}
+
 export interface CabinetModule {
   id: string;
   code: string;
@@ -727,6 +791,8 @@ export interface CabinetModule {
   panelPositionOverrides?: Record<string, Vec3>; // localId -> {x: dx, y: dy, z: dz} clamped inside cabinet W×H×D
   deletedPanelLocalIds?: string[]; // localIds deleted by user (via Delete key or button)
   manualNotchPairs?: ManualNotchPair[]; // Explicit 2+ panel interlocking notch pairs (khấu âm dương)
+  panelLedGrooves?: Record<string, PanelLedGroove[]>; // localId -> danh sách rãnh phay LED âm trên tấm
+  clonedPanels?: ClonedPanelSpec[]; // Danh sách tấm được sao chép độc lập từ các tấm trong khối
 }
 
 export type PanelRole =
@@ -783,6 +849,7 @@ export interface Panel {
   homeSize3D?: Vec3;
   hasManualPosition?: boolean;
   homeLocalPosition?: Vec3;
+  isCloned?: boolean;
   thickness: number;
   finishedLength: number;
   finishedWidth: number;
@@ -852,6 +919,7 @@ export type MachiningOpKind =
   | 'hinge_plate'
   | 'slide_hole'
   | 'back_groove'
+  | 'led_groove'
   | 'custom_connector'
   | 'custom_hole';
 

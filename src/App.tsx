@@ -1,6 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  Box,
   Briefcase,
   ChevronDown,
   ChevronUp,
@@ -41,6 +40,7 @@ import {
   generateSheetGCode,
 } from './engine/gcode';
 import {
+  buildLedGrooveOps,
   buildManualJoineryOps,
   buildNotchReliefOps,
   buildTargetedPanelJoineryOps,
@@ -50,6 +50,7 @@ import {detectJoinablePairs} from './engine/notches';
 import {runKsuNesting} from './engine/nesting';
 import {
   computeSystemAccessories,
+  createClonedPanelSpecs,
   generateSystemPanels,
 } from './engine/parametric';
 import {
@@ -59,6 +60,7 @@ import {
   SplitModuleOptions,
 } from './engine/sheetSplit';
 import {AlignDockedPanel} from './components/AlignDockedPanel';
+import {AiApplyMode, AiDesignModal} from './components/AiDesignModal';
 import {CamConfigModal, CamConfigTabId} from './components/CamConfigModal';
 import {CustomBlockModal} from './components/CustomBlockModal';
 import {
@@ -70,6 +72,8 @@ import {JoineryTab} from './components/JoineryTab';
 import {KitchenBuilderModal} from './components/KitchenBuilderModal';
 import {ModelingTab} from './components/ModelingTab';
 import {ModuleLibraryModal} from './components/ModuleLibraryModal';
+import {mergeBlumCatalogIntoHardware} from './config/blumCatalog';
+import {ResolvedAiDesignResult} from './engine/aiDesignBuilder';
 import {GeneratedKitchenSystem} from './engine/kitchenBuilder';
 import {
   downloadTextFile,
@@ -78,6 +82,7 @@ import {
 } from './components/NestingTab';
 import {OrderStartScreen} from './components/OrderStartScreen';
 import {OversizeSplitModal} from './components/OversizeSplitModal';
+import {DuplicatePanelRequest} from './components/PanelLedAndCopyPanel';
 import {ProjectDeclarationModal} from './components/ProjectDeclarationModal';
 import {
   eventToShortcutString,
@@ -129,7 +134,7 @@ import {
   ViewportNavTool,
 } from './types/cabinet';
 
-const THEME_STORAGE_KEY = 'woodcam_ui_theme_v1';
+const THEME_STORAGE_KEY = 'woodcam_ui_theme_v2';
 
 interface AttachedModuleJoinery {
   ops: MachiningOp[];
@@ -140,9 +145,9 @@ interface AttachedModuleJoinery {
 function loadSavedTheme(): 'dark' | 'light' {
   try {
     const val = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return val === 'light' ? 'light' : 'dark';
+    return val === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 
@@ -210,10 +215,11 @@ function persistSavedOrders(orders: SavedOrderRecord[]): void {
 export default function App() {
   const defaultEmptyRoom = useMemo(() => createDefaultEmptyRoom(), []);
 
-  // Theme State (Dark Studio default, switchable to Architectural Light Studio)
+  // Theme State (DALI Cool Studio Chalk default, switchable to Obsidian Carbon Dark)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadSavedTheme());
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
@@ -326,6 +332,7 @@ export default function App() {
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
   const [isCustomBlockOpen, setIsCustomBlockOpen] = useState(false);
   const [isKitchenBuilderOpen, setIsKitchenBuilderOpen] = useState(false);
+  const [isAiDesignOpen, setIsAiDesignOpen] = useState(false);
   const [isDeepEditorOpen, setIsDeepEditorOpen] = useState(false);
   const [deepEditorInitialTab, setDeepEditorInitialTab] =
     useState<DeepTabId>('structure');
@@ -369,6 +376,7 @@ export default function App() {
     isLibraryModalOpen ||
     isCustomBlockOpen ||
     isKitchenBuilderOpen ||
+    isAiDesignOpen ||
     isProjectModalOpen ||
     isCamModalOpen ||
     isShortcutsModalOpen ||
@@ -672,6 +680,10 @@ export default function App() {
     if (liveNotchReliefOps.length > 0) {
       result.push(...liveNotchReliefOps);
     }
+    const liveLedGrooveOps = buildLedGrooveOps(modules, panels);
+    if (liveLedGrooveOps.length > 0) {
+      result.push(...liveLedGrooveOps);
+    }
     return result;
   }, [
     modules,
@@ -831,10 +843,42 @@ export default function App() {
         prev.map((m) => {
           const added = byMod.get(m.id);
           if (!added || added.length === 0) return m;
-          const merged = Array.from(
-            new Set([...(m.deletedPanelLocalIds ?? []), ...added]),
+          const addedSet = new Set(added);
+          const clonedIds = new Set((m.clonedPanels ?? []).map((c) => c.localId));
+          const remainingClones = (m.clonedPanels ?? []).filter(
+            (c) => !addedSet.has(c.localId),
           );
-          return {...m, deletedPanelLocalIds: merged};
+          const nonClonedDeleted = added.filter((lid) => !clonedIds.has(lid));
+          const mergedDeleted =
+            nonClonedDeleted.length > 0
+              ? Array.from(
+                  new Set([...(m.deletedPanelLocalIds ?? []), ...nonClonedDeleted]),
+                )
+              : m.deletedPanelLocalIds;
+
+          // Clean up LED grooves belonging to deleted cloned panels
+          let nextLedGrooves = m.panelLedGrooves;
+          if (nextLedGrooves) {
+            const copy = {...nextLedGrooves};
+            let touched = false;
+            for (const lid of added) {
+              if (clonedIds.has(lid) && copy[lid]) {
+                delete copy[lid];
+                touched = true;
+              }
+            }
+            if (touched) {
+              nextLedGrooves = Object.keys(copy).length > 0 ? copy : undefined;
+            }
+          }
+
+          return {
+            ...m,
+            clonedPanels:
+              remainingClones.length > 0 ? remainingClones : undefined,
+            deletedPanelLocalIds: mergedDeleted,
+            panelLedGrooves: nextLedGrooves,
+          };
         }),
       );
       const delSet = new Set(panelIdsToDelete);
@@ -842,6 +886,49 @@ export default function App() {
       setHiddenPanelIds((prev) => prev.filter((id) => !delSet.has(id)));
     },
     [panels],
+  );
+
+  // Duplicate 1..N independent copies of a selected panel (supports X/Y/Z step + copying contour & LED grooves)
+  const handleDuplicatePanel = useCallback(
+    (sourcePanel: Panel, req: DuplicatePanelRequest) => {
+      const targetMod = modules.find((m) => m.id === sourcePanel.moduleId);
+      if (!targetMod) return;
+      const existing = targetMod.clonedPanels ?? [];
+      const newSpecs = createClonedPanelSpecs(sourcePanel, existing, {
+        axis: req.axis,
+        stepMm: req.stepMm,
+        count: req.count,
+        copyContour: req.copyContour,
+      });
+      if (newSpecs.length === 0) return;
+
+      const stamp = Date.now().toString(36);
+      setModules((prev) =>
+        prev.map((m) => {
+          if (m.id !== sourcePanel.moduleId) return m;
+          let nextLedGrooves = m.panelLedGrooves;
+          const srcGrooves = m.panelLedGrooves?.[sourcePanel.localId];
+          if (req.copyLedGrooves && srcGrooves && srcGrooves.length > 0) {
+            const copyMap = {...(m.panelLedGrooves ?? {})};
+            for (const spec of newSpecs) {
+              copyMap[spec.localId] = srcGrooves.map((g, idx) => ({
+                ...g,
+                id: `led_${stamp}_${spec.codeSuffix}_${idx}`,
+              }));
+            }
+            nextLedGrooves = copyMap;
+          }
+
+          return {
+            ...m,
+            clonedPanels: [...(m.clonedPanels ?? []), ...newSpecs],
+            panelLedGrooves: nextLedGrooves,
+          };
+        }),
+      );
+      setSelectedPanelIds([`${sourcePanel.moduleId}__${newSpecs[0].localId}`]);
+    },
+    [modules],
   );
 
   const handleRestoreDeletedPanels = useCallback((moduleId: string) => {
@@ -1029,6 +1116,8 @@ export default function App() {
           delete nextMat[localId];
           const nextEdge = {...(m.manualEdgeOverrides ?? {})};
           delete nextEdge[localId];
+          const nextLed = {...(m.panelLedGrooves ?? {})};
+          delete nextLed[localId];
           return {
             ...m,
             panelPositionOverrides:
@@ -1039,6 +1128,8 @@ export default function App() {
               Object.keys(nextSize).length > 0 ? nextSize : undefined,
             panelMaterialOverrides: nextMat,
             manualEdgeOverrides: nextEdge,
+            panelLedGrooves:
+              Object.keys(nextLed).length > 0 ? nextLed : undefined,
           };
         }),
       );
@@ -1068,6 +1159,8 @@ export default function App() {
           manualEdgeOverrides: {},
           deletedPanelLocalIds: undefined,
           manualNotchPairs: undefined,
+          panelLedGrooves: undefined,
+          clonedPanels: undefined,
         };
       }),
     );
@@ -1249,6 +1342,7 @@ export default function App() {
         isShortcutsModalOpen ||
         isCustomBlockOpen ||
         isKitchenBuilderOpen ||
+        isAiDesignOpen ||
         isProjectModalOpen ||
         isCamModalOpen
       ) {
@@ -1274,6 +1368,7 @@ export default function App() {
     isShortcutsModalOpen,
     isCustomBlockOpen,
     isKitchenBuilderOpen,
+    isAiDesignOpen,
     isProjectModalOpen,
     isCamModalOpen,
     handleUndo,
@@ -1850,6 +1945,12 @@ export default function App() {
       manualNotchPairs: src.manualNotchPairs
         ? structuredClone(src.manualNotchPairs)
         : undefined,
+      panelLedGrooves: src.panelLedGrooves
+        ? structuredClone(src.panelLedGrooves)
+        : undefined,
+      clonedPanels: src.clonedPanels
+        ? structuredClone(src.clonedPanels)
+        : undefined,
     };
     setModules((prev) => [...prev, clone]);
     setJoineryTargetModuleIds((prev) => [...prev, clone.id]);
@@ -2048,6 +2149,91 @@ export default function App() {
     setPresetTick((t) => t + 1);
   };
 
+  const handleApplyAiDesign = (
+    result: ResolvedAiDesignResult,
+    applyMode: AiApplyMode,
+    activateBlumHardware: boolean,
+  ) => {
+    if (activateBlumHardware && result.recommendedBlumItems.length > 0) {
+      const recCodes = new Set(
+        result.recommendedBlumItems.map((h) => h.code.toUpperCase()),
+      );
+      setProject((prev) => {
+        const mergedHw = mergeBlumCatalogIntoHardware(prev.hardware);
+        return {
+          ...prev,
+          hardware: mergedHw.map((h) =>
+            recCodes.has(h.code.toUpperCase()) ? {...h, enabled: true} : h,
+          ),
+        };
+      });
+    }
+
+    if (applyMode === 'append' && modules.length > 0) {
+      const existingMaxX = modules.reduce((max, m) => {
+        const spanX =
+          Math.abs(m.rotationY) === 90 ? m.config.depth : m.config.width;
+        return Math.max(max, m.offsetX + spanX);
+      }, 100);
+      const minNewX = Math.min(...result.modules.map((m) => m.offsetX), 0);
+      const shiftX = Math.max(0, existingMaxX + 120 - minNewX);
+
+      const appended = result.modules.map((m) => {
+        const num = moduleCounterRef.current++;
+        return {
+          ...m,
+          id: `ai_mod_${Date.now()}_${num}`,
+          code: `M${num}`,
+          offsetX: m.offsetX + shiftX,
+        };
+      });
+
+      const appendedMaxX = appended.reduce((max, m) => {
+        const spanX =
+          Math.abs(m.rotationY) === 90 ? m.config.depth : m.config.width;
+        return Math.max(max, m.offsetX + spanX);
+      }, room.width);
+      const appendedMaxY = appended.reduce(
+        (max, m) => Math.max(max, m.elevationY + m.config.height),
+        room.ceilingHeight,
+      );
+
+      setRoom((prev) => ({
+        ...prev,
+        width: Math.max(prev.width, appendedMaxX + 200),
+        ceilingHeight: Math.max(prev.ceilingHeight, appendedMaxY + 40),
+      }));
+      setModules((prev) => [...prev, ...appended]);
+      const appendedIds = appended.map((m) => m.id);
+      setJoineryTargetModuleIds((prev) => [...prev, ...appendedIds]);
+      setNestingTargetModuleIds((prev) => [...prev, ...appendedIds]);
+      setActiveModuleId(appended[0]?.id ?? activeModuleId);
+    } else {
+      const allIds = result.modules.map((m) => m.id);
+      setRoom(result.room);
+      setModules(result.modules);
+      setActiveModuleId(result.modules[0]?.id ?? '');
+      setAttachedJoineryRaw({});
+      setJoineryTargetModuleIds(allIds);
+      setNestingTargetModuleIds(allIds);
+      setNestingResult(null);
+      setManualSheets(null);
+      setAuditIssues([]);
+      setLastNestedSig(null);
+      setLastNestedModuleCodes([]);
+      moduleCounterRef.current = result.modules.length + 1;
+    }
+
+    setSelectedPanelId(null);
+    setSelectedPanelIds([]);
+    setOpenDoors(false);
+    setExplodeAmount(0);
+    setMoveMode(false);
+    setActiveTab('modeling');
+    setCameraView('iso');
+    setPresetTick((t) => t + 1);
+  };
+
   const handleTabChange = (tab: ActiveTab) => {
     setActiveTab(tab);
     if (tab === 'joinery') {
@@ -2226,44 +2412,63 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0D11] text-slate-100">
-      {/* Top Studio Bar — Pure Dark Studio 3-Zone Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0F1219] px-3.5">
-        <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text-primary)]">
+      <div className="dali-grain-overlay" aria-hidden="true" />
+
+      {/* Top Studio Bar — DALI Frosted 3-Zone Architectural Header */}
+      <header className="dali-header z-30 flex h-14 shrink-0 items-center justify-between gap-5 px-4">
+        <div className="flex min-w-0 shrink-0 items-center gap-3">
           <button
             type="button"
             onClick={handleReturnToStartScreen}
             title="Về lại màn hình khai báo đơn hàng"
-            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.1] hover:text-white whitespace-nowrap"
+            className="dali-btn-ghost h-8 px-2.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
-            <Home className="h-3.5 w-3.5 text-slate-400" />
-            <span>Về màn hình</span>
+            <Home className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Đơn hàng</span>
           </button>
-          <span className="h-4 w-px bg-white/[0.08]" />
-          <div className="flex items-center gap-1.5">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-600/20 text-blue-400 ring-1 ring-blue-500/35">
-              <Box className="h-3.5 w-3.5" />
-            </span>
-            <span className="text-sm font-bold tracking-tight text-slate-100 whitespace-nowrap">
+          <span className="h-4 w-px bg-[var(--border)]" />
+          <div className="inline-flex items-center gap-2 whitespace-nowrap">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              className="shrink-0 text-[var(--accent)]"
+            >
+              <rect
+                x="3"
+                y="3"
+                width="18"
+                height="18"
+                rx="3.5"
+                stroke="currentColor"
+                strokeWidth="1.9"
+              />
+              <line x1="12" y1="3" x2="12" y2="21" stroke="currentColor" strokeWidth="1.6" />
+              <line x1="12" y1="12" x2="21" y2="12" stroke="currentColor" strokeWidth="1.6" />
+            </svg>
+            <span className="text-[15px] font-bold tracking-[-0.025em] text-[var(--text-primary)]">
               WoodCAM Studio
             </span>
           </div>
-          <span className="hidden h-4 w-px bg-white/[0.08] lg:block" />
+          <span className="hidden h-4 w-px bg-[var(--border)] lg:block" />
           <span
             title={`${project.orderCode} · ${project.projectName}`}
-            className="hidden max-w-[200px] truncate text-xs text-slate-400 lg:inline"
+            className="hidden max-w-[210px] truncate text-xs text-[var(--text-secondary)] lg:inline"
           >
-            <span className="font-mono font-semibold text-slate-200">
+            <span className="font-mono font-medium text-[var(--text-primary)] tabular-nums">
               {project.orderCode}
             </span>
             {project.projectName ? ` · ${project.projectName}` : ''}
           </span>
         </div>
 
-        {/* Center Segmented Workflow Navigation */}
+        {/* Center Segmented Workflow Navigation (DALI Architectural Segmented Control) */}
         <nav
           aria-label="Quy trình thiết kế và sản xuất"
-          className="flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-[#161A25] p-0.5"
+          className="dali-segmented"
         >
           {(
             [
@@ -2284,11 +2489,7 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => handleTabChange(tab.id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  active
-                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-950/50'
-                    : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100'
-                }`}
+                className={`dali-seg-btn ${active ? 'is-active' : ''}`}
               >
                 {tab.label}
               </button>
@@ -2298,7 +2499,7 @@ export default function App() {
 
         <div className="flex shrink-0 items-center gap-2">
           {/* Undo / Redo History Controls */}
-          <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#161A25] p-0.5">
+          <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-0.5">
             <button
               type="button"
               disabled={!canUndo}
@@ -2308,12 +2509,12 @@ export default function App() {
                   ? `Hoàn tác (Ctrl+Z · ${undoPast.length + (hasPendingHistory ? 1 : 0)} bước)`
                   : 'Chưa có thao tác để hoàn tác (Ctrl+Z)'
               }
-              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
+              className="flex h-7 items-center gap-1 rounded-[6px] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:bg-transparent"
             >
               <Undo2 className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Undo</span>
+              <span className="hidden 2xl:inline">Undo</span>
             </button>
-            <span className="h-4 w-px bg-white/[0.08]" />
+            <span className="h-4 w-px bg-[var(--border)]" />
             <button
               type="button"
               disabled={!canRedo}
@@ -2323,10 +2524,10 @@ export default function App() {
                   ? `Làm lại (Ctrl+Y · ${undoFuture.length} bước)`
                   : 'Chưa có thao tác để làm lại (Ctrl+Y)'
               }
-              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
+              className="flex h-7 items-center gap-1 rounded-[6px] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:bg-transparent"
             >
               <Redo2 className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Redo</span>
+              <span className="hidden 2xl:inline">Redo</span>
             </button>
           </div>
 
@@ -2335,10 +2536,10 @@ export default function App() {
             onClick={handleToggleTheme}
             title={
               theme === 'dark'
-                ? 'Chuyển sang giao diện Sáng'
-                : 'Chuyển sang giao diện Tối (Dark Studio)'
+                ? 'Chuyển sang giao diện Sáng (Studio Chalk)'
+                : 'Chuyển sang giao diện Tối (Obsidian Carbon)'
             }
-            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.1] whitespace-nowrap"
+            className="dali-btn-ghost h-8 px-2.5 text-xs"
           >
             {theme === 'dark' ? (
               <>
@@ -2347,7 +2548,7 @@ export default function App() {
               </>
             ) : (
               <>
-                <Moon className="h-3.5 w-3.5 text-blue-400" />
+                <Moon className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span className="hidden xl:inline">Tối</span>
               </>
             )}
@@ -2355,11 +2556,21 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setIsProjectModalOpen(true)}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.1] whitespace-nowrap"
+            onClick={() => setIsAiDesignOpen(true)}
+            title="Thiết kế tủ nội thất tự động bằng AI (Gemini + chuẩn phụ kiện Blum)"
+            className="dali-btn-primary h-8 px-3 text-xs whitespace-nowrap"
           >
-            <Briefcase className="h-3.5 w-3.5 text-blue-400" />
-            <span>Khai báo vật tư</span>
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Thiết kế AI</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsProjectModalOpen(true)}
+            className="dali-btn-ghost h-8 px-3 text-xs"
+          >
+            <Briefcase className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span className="hidden md:inline">Vật tư &amp; Blum</span>
           </button>
 
           <button
@@ -2368,7 +2579,7 @@ export default function App() {
               if (activeSheet) handleDownloadCurrentNC();
               else setActiveTab('nesting');
             }}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-blue-950/60 transition-colors hover:bg-blue-500 whitespace-nowrap"
+            className="dali-btn-invert h-8 px-3.5 text-xs"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Xuất G-code</span>
@@ -2378,9 +2589,9 @@ export default function App() {
 
       {/* Main Workspace Container */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Docked Dark Sidebar for Joinery & Nesting tabs only (Modeling uses sleek floating Left & Right Studio panels) */}
+        {/* Docked Architectural Sidebar for Joinery & Nesting tabs only */}
         {activeTab !== 'modeling' && (
-          <aside className="w-[340px] xl:w-[372px] shrink-0 overflow-y-auto overflow-x-hidden border-r border-white/[0.08] bg-[#121620]">
+          <aside className="w-[340px] xl:w-[372px] shrink-0 overflow-y-auto overflow-x-hidden border-r border-[var(--border)] bg-[var(--surface)]">
             {activeTab === 'joinery' && (
               <JoineryTab
                 project={project}
@@ -2459,7 +2670,7 @@ export default function App() {
         )}
 
         {/* Primary Canvas Area */}
-        <main className="flex flex-1 min-w-0 flex-col overflow-hidden bg-[#0E1117]">
+        <main className="flex flex-1 min-w-0 flex-col overflow-hidden bg-[var(--bg)]">
           {activeTab === 'nesting' ? (
             <NestingViewport
               theme={theme}
@@ -2482,7 +2693,7 @@ export default function App() {
           ) : (
             <div className="flex flex-1 min-h-0 flex-col">
               {/* Full-Bleed 3D Studio Viewport with Floating Left & Right Panels + Bottom Dock */}
-              <div className="relative flex-1 min-h-[300px] overflow-hidden bg-[#0E1117]">
+              <div className="relative flex-1 min-h-[300px] overflow-hidden bg-[var(--bg)]">
                 <CabinetScene3D
                   theme={theme}
                   room={room}
@@ -2525,16 +2736,16 @@ export default function App() {
                 {/* Floating Left Panel (Outliner & Room) in 3D Modeling Tab */}
                 {activeTab === 'modeling' &&
                   (leftPanelOpen ? (
-                    <aside className="absolute top-3 bottom-16 left-3 z-10 flex w-[264px] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141822]/92 shadow-[0_18px_48px_rgba(0,0,0,0.5)] backdrop-blur-md xl:w-[280px]">
-                      <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-3.5 py-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                          Outliner & Phòng
+                    <aside className="dali-panel absolute top-3 bottom-16 left-3 z-10 flex w-[268px] flex-col overflow-hidden xl:w-[284px]">
+                      <div className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-3.5 py-2.5">
+                        <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                          Outliner & Mặt bằng
                         </span>
                         <button
                           type="button"
                           onClick={() => setLeftPanelOpen(false)}
                           title="Thu gọn bảng trái"
-                          className="rounded-md p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+                          className="rounded-[6px] p-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
                         >
                           <PanelLeftClose className="h-3.5 w-3.5" />
                         </button>
@@ -2613,10 +2824,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setLeftPanelOpen(true)}
-                      title="Mở lại Outliner & Phòng"
-                      className="absolute top-3 left-3 z-20 flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141822]/92 px-2.5 py-2 text-xs font-medium text-slate-200 shadow-lg backdrop-blur-md hover:bg-[#1C2230]"
+                      title="Mở lại Outliner & Mặt bằng"
+                      className="dali-dock absolute top-3 left-3 z-20 flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-elevated)]"
                     >
-                      <PanelLeftOpen className="h-3.5 w-3.5 text-blue-400" />
+                      <PanelLeftOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
                       <span>Khối ({modules.length})</span>
                     </button>
                   ))}
@@ -2624,7 +2835,7 @@ export default function App() {
                 {/* Floating Right Panel (Align Panel OR Active Module + Panel Inspector) */}
                 {activeTab === 'modeling' &&
                   (alignPanelOpen && activeModule ? (
-                    <aside className="absolute top-3 right-3 bottom-16 z-10 flex w-[288px] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141822]/94 shadow-[0_18px_48px_rgba(0,0,0,0.5)] backdrop-blur-md xl:w-[308px]">
+                    <aside className="dali-panel absolute top-3 right-3 bottom-16 z-10 flex w-[290px] flex-col overflow-hidden xl:w-[310px]">
                       <AlignDockedPanel
                         activeModule={activeModule}
                         modules={modules}
@@ -2649,16 +2860,16 @@ export default function App() {
                       />
                     </aside>
                   ) : rightPanelOpen ? (
-                    <aside className="absolute top-3 right-3 bottom-16 z-10 flex w-[284px] flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#141822]/92 shadow-[0_18px_48px_rgba(0,0,0,0.5)] backdrop-blur-md xl:w-[304px]">
-                      <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-3.5 py-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                    <aside className="dali-panel absolute top-3 right-3 bottom-16 z-10 flex w-[286px] flex-col overflow-hidden xl:w-[306px]">
+                      <div className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-3.5 py-2.5">
+                        <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
                           Thuộc tính khối & tấm
                         </span>
                         <button
                           type="button"
                           onClick={() => setRightPanelOpen(false)}
                           title="Thu gọn bảng thuộc tính"
-                          className="rounded-md p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+                          className="rounded-[6px] p-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
                         >
                           <PanelRightClose className="h-3.5 w-3.5" />
                         </button>
@@ -2704,6 +2915,7 @@ export default function App() {
                           }}
                           onToggleSelectPanelId={handleToggleSelectPanelId}
                           onDeletePanels={handleDeletePanels}
+                          onDuplicatePanel={handleDuplicatePanel}
                           onRestoreDeletedPanels={handleRestoreDeletedPanels}
                           onApplyManualNotchToSelected={
                             handleApplyManualNotchToSelected
@@ -2768,9 +2980,9 @@ export default function App() {
                       type="button"
                       onClick={() => setRightPanelOpen(true)}
                       title="Mở bảng thuộc tính"
-                      className="absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141822]/92 px-2.5 py-2 text-xs font-medium text-slate-200 shadow-lg backdrop-blur-md hover:bg-[#1C2230]"
+                      className="dali-dock absolute top-3 right-3 z-20 flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-elevated)]"
                     >
-                      <PanelRightOpen className="h-3.5 w-3.5 text-blue-400" />
+                      <PanelRightOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
                       <span>Thuộc tính</span>
                     </button>
                   ))}
@@ -2778,17 +2990,32 @@ export default function App() {
                 {/* Empty Environment Quick-Start Strip when order begins with 0 modules */}
                 {modules.length === 0 && activeTab === 'modeling' && (
                   <div className="pointer-events-none absolute inset-x-0 bottom-20 z-10 flex justify-center px-4">
-                    <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 rounded-xl border border-white/[0.1] bg-[#141822]/94 px-4 py-2.5 shadow-2xl backdrop-blur-md">
-                      <span className="text-xs font-medium text-slate-300">
-                        Không gian trống · Thêm tủ đầu tiên cho đơn{' '}
-                        <span className="font-mono font-semibold text-white">
+                    <div className="dali-dock pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 px-4 py-2.5">
+                      <span className="text-xs font-medium text-[var(--text-secondary)]">
+                        Không gian trống · Đơn{' '}
+                        <span className="font-mono font-semibold text-[var(--text-primary)]">
                           {project.orderCode}
                         </span>
                       </span>
                       <button
                         type="button"
+                        onClick={() => setIsAiDesignOpen(true)}
+                        className="dali-btn-primary h-8 px-3 text-xs whitespace-nowrap"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Thiết kế bằng AI</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsKitchenBuilderOpen(true)}
+                        className="dali-btn-invert h-8 px-3 text-xs whitespace-nowrap"
+                      >
+                        <span>Dựng hệ tủ bếp I/L/U</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setIsLibraryModalOpen(true)}
-                        className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
+                        className="dali-btn-ghost h-8 px-3 text-xs whitespace-nowrap"
                       >
                         <LayoutGrid className="h-3.5 w-3.5" />
                         <span>Thư viện module</span>
@@ -2796,10 +3023,9 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setIsCustomBlockOpen(true)}
-                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-white/[0.12] whitespace-nowrap"
+                        className="dali-btn-ghost h-8 px-3 text-xs whitespace-nowrap"
                       >
-                        <Sparkles className="h-3.5 w-3.5 text-blue-400" />
-                        <span>Dựng khối / Khung trống</span>
+                        <span>Dựng khối trống</span>
                       </button>
                     </div>
                   </div>
@@ -2875,30 +3101,30 @@ export default function App() {
                 />
               </div>
 
-              {/* Bottom Collapsible Cut List Drawer — Pure Dark Studio */}
-              <div className="shrink-0 border-t border-white/[0.08] bg-[#121620]">
-                <div className="flex items-center justify-between px-4 py-1.5">
+              {/* Bottom Collapsible Cut List Drawer — DALI Architectural Table */}
+              <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface-card)]">
+                <div className="flex items-center justify-between px-4 py-2">
                   <button
                     type="button"
                     onClick={() => setShowCutListDrawer((v) => !v)}
-                    className="flex items-center gap-2 text-xs font-semibold text-slate-200 hover:text-blue-400"
+                    className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:text-[var(--accent)]"
                   >
-                    <Table2 className="h-3.5 w-3.5 text-slate-400" />
-                    <span>
+                    <Table2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                    <span className="tabular-nums">
                       Bảng thống kê tấm cắt ({panels.length} chi tiết ·{' '}
                       {machiningOps.length} điểm CNC)
                     </span>
                     {showCutListDrawer ? (
-                      <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                      <ChevronDown className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
                     ) : (
-                      <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+                      <ChevronUp className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
                     )}
                   </button>
 
                   <button
                     type="button"
                     onClick={handleDownloadCutListCSV}
-                    className="flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-white/[0.1] hover:text-white"
+                    className="dali-btn-ghost h-7 px-2.5 text-[11.5px]"
                   >
                     <Download className="h-3 w-3" />
                     <span>Xuất Cut List CSV</span>
@@ -2906,10 +3132,10 @@ export default function App() {
                 </div>
 
                 {showCutListDrawer && (
-                  <div className="max-h-[210px] overflow-y-auto border-t border-white/[0.06]">
+                  <div className="max-h-[210px] overflow-y-auto border-t border-[var(--border)]">
                     <table className="w-full border-collapse text-left text-xs">
-                      <thead className="sticky top-0 z-10 bg-[#171C28] text-[11px] text-slate-400">
-                        <tr className="border-b border-white/[0.08]">
+                      <thead className="sticky top-0 z-10 bg-[var(--surface)] text-[11px] text-[var(--text-secondary)]">
+                        <tr className="border-b border-[var(--border)]">
                           <th className="w-9 px-3 py-2 text-center font-medium">
                             Ẩn
                           </th>
@@ -2920,7 +3146,7 @@ export default function App() {
                             Thành phẩm
                           </th>
                           <th className="px-3 py-2 font-medium">Dán cạnh</th>
-                          <th className="px-3 py-2 text-right font-semibold text-blue-400">
+                          <th className="px-3 py-2 text-right font-semibold text-[var(--accent)]">
                             Phôi cắt
                           </th>
                           <th className="px-3 py-2 text-right font-medium">
@@ -2928,7 +3154,7 @@ export default function App() {
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-white/[0.05]">
+                      <tbody className="divide-y divide-[var(--border)]">
                         {panels.map((p) => {
                           const isSelected = selectedPanelId === p.id;
                           const isHidden = hiddenPanelIdSet.has(p.id);
@@ -2944,12 +3170,12 @@ export default function App() {
                               }
                               className={`cursor-pointer transition-colors ${
                                 isHidden
-                                  ? 'bg-white/[0.02] text-slate-500 opacity-60'
+                                  ? 'bg-[var(--surface)]/50 text-[var(--text-muted)] opacity-60'
                                   : isSelected
-                                    ? 'bg-blue-500/18'
+                                    ? 'bg-[var(--accent-soft)]'
                                     : hasErr
                                       ? 'bg-red-500/12 hover:bg-red-500/20'
-                                      : 'hover:bg-white/[0.04]'
+                                      : 'hover:bg-[var(--surface)]/70'
                               }`}
                             >
                               <td
@@ -2969,8 +3195,8 @@ export default function App() {
                                   }
                                   className={`rounded p-1 transition-colors ${
                                     isHidden
-                                      ? 'text-amber-400 hover:bg-amber-500/15'
-                                      : 'text-slate-500 hover:bg-white/[0.08] hover:text-slate-200'
+                                      ? 'text-amber-600 dark:text-amber-400 hover:bg-amber-500/15'
+                                      : 'text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]'
                                   }`}
                                 >
                                   {isHidden ? (
@@ -2980,32 +3206,32 @@ export default function App() {
                                   )}
                                 </button>
                               </td>
-                              <td className="px-3 py-1.5 font-mono font-semibold text-slate-100">
+                              <td className="px-3 py-1.5 font-mono font-semibold text-[var(--text-primary)]">
                                 {p.code}
                               </td>
-                              <td className="px-3 py-1.5 font-medium text-slate-200">
+                              <td className="px-3 py-1.5 font-medium text-[var(--text-primary)]">
                                 {p.name}
                               </td>
-                              <td className="px-3 py-1.5 text-slate-400">
+                              <td className="px-3 py-1.5 text-[var(--text-secondary)]">
                                 <span className="inline-flex items-center gap-1.5">
                                   <span
-                                    className="h-2.5 w-2.5 shrink-0 rounded-xs border border-white/20"
+                                    className="h-2.5 w-2.5 shrink-0 rounded-[3px] border border-black/15 dark:border-white/20"
                                     style={{backgroundColor: p.colorHex}}
                                   />
                                   <span>{p.materialLabel}</span>
                                 </span>
                               </td>
-                              <td className="px-3 py-1.5 text-right font-mono text-slate-300 tabular-nums">
+                              <td className="px-3 py-1.5 text-right font-mono text-[var(--text-secondary)] tabular-nums">
                                 {p.finishedLength}×{p.finishedWidth}
                               </td>
-                              <td className="px-3 py-1.5 font-mono text-[11px] text-slate-400">
+                              <td className="px-3 py-1.5 font-mono text-[11px] text-[var(--text-secondary)]">
                                 {formatBanding(p.edgeBanding)}
                                 {p.hasManualEdge ? ' *' : ''}
                               </td>
-                              <td className="px-3 py-1.5 text-right font-mono font-semibold text-blue-400 tabular-nums">
+                              <td className="px-3 py-1.5 text-right font-mono font-semibold text-[var(--accent)] tabular-nums">
                                 {p.cutLength}×{p.cutWidth}
                               </td>
-                              <td className="px-3 py-1.5 text-right font-mono text-slate-300 tabular-nums">
+                              <td className="px-3 py-1.5 text-right font-mono text-[var(--text-secondary)] tabular-nums">
                                 {p.thickness}
                               </td>
                             </tr>
@@ -3039,6 +3265,17 @@ export default function App() {
         room={room}
         projectMaterials={project.materials}
         onApplyKitchenSystem={handleApplyKitchenSystem}
+      />
+
+      {/* AI Prompt-to-3D Parametric Furniture Designer (Gemini + Blum Vietnam Standard) */}
+      <AiDesignModal
+        isOpen={isAiDesignOpen}
+        onClose={() => setIsAiDesignOpen(false)}
+        currentRoom={room}
+        existingModuleCount={modules.length}
+        projectMaterials={project.materials}
+        projectHardware={project.hardware}
+        onApplyDesign={handleApplyAiDesign}
       />
 
       {/* Custom Parametric Block Builder Modal */}

@@ -12,7 +12,9 @@ import {
   CabinetColumnConfig,
   CabinetConfig,
   CabinetModule,
+  ClonedPanelSpec,
   CompartmentSpaceAttachment,
+  ContourPoint2D,
   DoorFaceStyle,
   DoorOverlayType,
   DoorStopperConfig,
@@ -674,6 +676,9 @@ interface BuildPanelArgs {
   handleEdgeOffsetOverride?: number;
   drawerBottomMeta?: DrawerBottomWallMeta;
   edgeBandingOverride?: EdgeBanding;
+  defaultContour?: ContourPoint2D[];
+  defaultContourLabel?: string;
+  isCloned?: boolean;
 }
 
 interface ComputedBayLayout {
@@ -1041,9 +1046,14 @@ export function generateModulePanels(
         : resolvedMat.hasGrain && config.hasGrain;
 
     const contourOverride = mod.panelContourOverrides?.[args.localId];
+    const fallbackContour =
+      !contourOverride && args.defaultContour && args.defaultContour.length >= 3
+        ? args.defaultContour
+        : undefined;
+    const rawContourPts = contourOverride?.points ?? fallbackContour;
     const customContour =
-      contourOverride && contourOverride.points.length >= 3
-        ? contourOverride.points.map((pt) => ({
+      rawContourPts && rawContourPts.length >= 3
+        ? rawContourPts.map((pt) => ({
             x: round1(Math.max(0, Math.min(cutLength, pt.x))),
             y: round1(Math.max(0, Math.min(cutWidth, pt.y))),
           }))
@@ -1127,6 +1137,7 @@ export function generateModulePanels(
       homeSize3D: baseSize3D,
       hasManualPosition,
       homeLocalPosition: homePos,
+      isCloned: args.isCloned,
       thickness,
       finishedLength,
       finishedWidth,
@@ -1162,7 +1173,7 @@ export function generateModulePanels(
         : undefined,
       drawerBottomMeta: args.drawerBottomMeta,
       customContour,
-      customContourLabel: contourOverride?.presetLabel,
+      customContourLabel: contourOverride?.presetLabel ?? args.defaultContourLabel,
       axisMap: finalAxisMap,
       animation: finalAnimation,
     });
@@ -4413,6 +4424,36 @@ export function generateModulePanels(
     }
   }
 
+  // 10.4. Các tấm được sao chép độc lập từ tấm trong khối (clonedPanels)
+  if (mod.clonedPanels && mod.clonedPanels.length > 0) {
+    for (const cp of mod.clonedPanels) {
+      const mat = findMaterial(projectMaterials, cp.materialId, 0);
+      pushPanel({
+        localId: cp.localId,
+        codeSuffix: cp.codeSuffix,
+        name: cp.name,
+        role: cp.role,
+        defaultMat: mat,
+        thicknessOverride: cp.thickness,
+        isFront: cp.isFront,
+        localPosition: {...cp.localPosition},
+        size3D: {...cp.size3D},
+        axisMap: {
+          origin: {...cp.localPosition},
+          uAxis: {...cp.axisMap.uAxis},
+          vAxis: {...cp.axisMap.vAxis},
+          nAxis: {...cp.axisMap.nAxis},
+        },
+        edgeBandingOverride: {...cp.edgeBanding},
+        defaultContour: cp.defaultContour
+          ? cp.defaultContour.map((pt) => ({...pt}))
+          : undefined,
+        defaultContourLabel: cp.defaultContourLabel,
+        isCloned: true,
+      });
+    }
+  }
+
   // 10.5. Loại bỏ các chi tiết đã bị người dùng xóa (Delete)
   const deletedSet =
     mod.deletedPanelLocalIds && mod.deletedPanelLocalIds.length > 0
@@ -4430,6 +4471,81 @@ export function generateModulePanels(
   );
 
   return activePanels;
+}
+
+export interface DuplicatePanelOptions {
+  axis: 'x' | 'y' | 'z';
+  stepMm: number;
+  count: number;
+  copyContour?: boolean;
+}
+
+/**
+ * Creates 1..N independent ClonedPanelSpec entries shifted along X/Y/Z from a source panel.
+ */
+export function createClonedPanelSpecs(
+  sourcePanel: Panel,
+  existingClones: ClonedPanelSpec[] = [],
+  options: DuplicatePanelOptions,
+): ClonedPanelSpec[] {
+  const count = Math.max(1, Math.min(8, Math.round(options.count || 1)));
+  const stepMm = Number.isFinite(options.stepMm) ? options.stepMm : 0;
+  const prefix = `${sourcePanel.moduleCode}-`;
+  const rawSuffix = sourcePanel.code.startsWith(prefix)
+    ? sourcePanel.code.slice(prefix.length)
+    : sourcePanel.code;
+  const baseSuffix = rawSuffix.replace(/-C\d+$/, '');
+  const baseName = sourcePanel.name.replace(/\s*\(Bản sao\s*\d*\)$/i, '');
+
+  const usedSuffixes = new Set(existingClones.map((c) => c.codeSuffix));
+  const specs: ClonedPanelSpec[] = [];
+  let seq = 1;
+  const stamp = Date.now().toString(36);
+
+  for (let i = 1; i <= count; i++) {
+    while (usedSuffixes.has(`${baseSuffix}-C${seq}`)) {
+      seq++;
+    }
+    const codeSuffix = `${baseSuffix}-C${seq}`;
+    usedSuffixes.add(codeSuffix);
+
+    const delta = round1(stepMm * i);
+    const localPosition: Vec3 = {
+      x: round1(sourcePanel.localPosition.x + (options.axis === 'x' ? delta : 0)),
+      y: round1(sourcePanel.localPosition.y + (options.axis === 'y' ? delta : 0)),
+      z: round1(sourcePanel.localPosition.z + (options.axis === 'z' ? delta : 0)),
+    };
+    const id = `cp_${stamp}_${seq}_${i}`;
+    specs.push({
+      id,
+      localId: `clone_${id}`,
+      sourceLocalId: sourcePanel.localId,
+      codeSuffix,
+      name: `${baseName} (Bản sao ${seq})`,
+      role: sourcePanel.role,
+      materialId: sourcePanel.materialId,
+      thickness: sourcePanel.thickness,
+      isFront: sourcePanel.isFront,
+      size3D: {...sourcePanel.size3D},
+      localPosition,
+      edgeBanding: {...sourcePanel.edgeBanding},
+      axisMap: {
+        origin: {...localPosition},
+        uAxis: {...sourcePanel.axisMap.uAxis},
+        vAxis: {...sourcePanel.axisMap.vAxis},
+        nAxis: {...sourcePanel.axisMap.nAxis},
+      },
+      defaultContour:
+        options.copyContour !== false && sourcePanel.customContour
+          ? sourcePanel.customContour.map((pt) => ({...pt}))
+          : undefined,
+      defaultContourLabel:
+        options.copyContour !== false ? sourcePanel.customContourLabel : undefined,
+    });
+    seq++;
+  }
+
+  return specs;
 }
 
 export function generateSystemPanels(

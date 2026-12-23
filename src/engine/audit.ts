@@ -74,7 +74,9 @@ export function runManufacturingAudit(
   // 2. Per-panel hole clearance, depth, and collision checks
   for (const panel of panels) {
     const panelOps = opsByPanel.get(panel.id) ?? [];
-    const holeOps = panelOps.filter((o) => o.kind !== 'back_groove');
+    const holeOps = panelOps.filter(
+      (o) => o.kind !== 'back_groove' && o.kind !== 'led_groove',
+    );
 
     for (const op of holeOps) {
       const r = op.diameter / 2;

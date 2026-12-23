@@ -2125,3 +2125,220 @@ export function buildNotchReliefOps(
   return ops;
 }
 
+/**
+ * Generates live CNC LED aluminum-profile groove MachiningOps (and optional
+ * through-hole wire routing drills) for all panels that have `panelLedGrooves`.
+ * Always active regardless of whether full-cabinet auto-joinery has been run.
+ */
+export function buildLedGrooveOps(
+  modules: CabinetModule[],
+  panels: Panel[],
+): MachiningOp[] {
+  const ops: MachiningOp[] = [];
+  if (!modules || modules.length === 0 || !panels || panels.length === 0) {
+    return ops;
+  }
+
+  const panelsByModLocal = new Map<string, Panel>();
+  for (const p of panels) {
+    panelsByModLocal.set(`${p.moduleId}::${p.localId}`, p);
+  }
+
+  for (const mod of modules) {
+    const map = mod.panelLedGrooves;
+    if (!map) continue;
+    for (const [localId, grooveList] of Object.entries(map)) {
+      if (!grooveList || grooveList.length === 0) continue;
+      const panel = panelsByModLocal.get(`${mod.id}::${localId}`);
+      if (!panel) continue;
+
+      const L = panel.cutLength;
+      const W = panel.cutWidth;
+      const T = panel.thickness;
+      const {uAxis, vAxis, nAxis} = panel.axisMap;
+
+      for (const g of grooveList) {
+        const width = round1(Math.max(4, Math.min(40, g.widthMm || 17)));
+        const maxDepth = Math.max(2, round1(T - 2));
+        const depth = round1(Math.max(2, Math.min(maxDepth, g.depthMm || 8)));
+        const faceSign = g.face === 'back' ? -1 : 1;
+        const localNormal: Vec3 = {
+          x: nAxis.x * faceSign,
+          y: nAxis.y * faceSign,
+          z: nAxis.z * faceSign,
+        };
+        const worldNormal = rotateVectorY(localNormal, panel.moduleRotationYRad);
+
+        let u1 = 0;
+        let v1 = 0;
+        let u2 = 0;
+        let v2 = 0;
+        let lenU = 0;
+        let lenV = 0;
+
+        if (g.axis === 'along_u') {
+          const sMargin = Math.max(0, Math.min(L - 12, g.startMarginMm || 0));
+          const eMargin = Math.max(0, Math.min(L - sMargin - 12, g.endMarginMm || 0));
+          u1 = round1(sMargin);
+          u2 = round1(Math.max(u1 + 10, L - eMargin));
+
+          const rawV =
+            g.offsetFrom === 'start'
+              ? g.offsetMm
+              : g.offsetFrom === 'end'
+                ? W - g.offsetMm
+                : W / 2 + (g.offsetMm || 0);
+          const minV = Math.min(W / 2, width / 2 + 1);
+          const maxV = Math.max(W / 2, W - width / 2 - 1);
+          const vCenter = round1(Math.max(minV, Math.min(maxV, rawV)));
+          v1 = vCenter;
+          v2 = vCenter;
+          lenU = round1(u2 - u1);
+          lenV = width;
+        } else {
+          const sMargin = Math.max(0, Math.min(W - 12, g.startMarginMm || 0));
+          const eMargin = Math.max(0, Math.min(W - sMargin - 12, g.endMarginMm || 0));
+          v1 = round1(sMargin);
+          v2 = round1(Math.max(v1 + 10, W - eMargin));
+
+          const rawU =
+            g.offsetFrom === 'start'
+              ? g.offsetMm
+              : g.offsetFrom === 'end'
+                ? L - g.offsetMm
+                : L / 2 + (g.offsetMm || 0);
+          const minU = Math.min(L / 2, width / 2 + 1);
+          const maxU = Math.max(L / 2, L - width / 2 - 1);
+          const uCenter = round1(Math.max(minU, Math.min(maxU, rawU)));
+          u1 = uCenter;
+          u2 = uCenter;
+          lenU = width;
+          lenV = round1(v2 - v1);
+        }
+
+        const midU = (u1 + u2) / 2;
+        const midV = (v1 + v2) / 2;
+        // Protrude slightly (+0.4mm) past panel face so LED channel renders cleanly without z-fighting
+        const grooveThickness3D = round1(depth + 0.6);
+        const faceOffset = T / 2 - depth / 2 + 0.35;
+        const localPos = localPanelToModulePos(
+          panel,
+          midU,
+          midV,
+          faceOffset,
+          localNormal,
+        );
+        const worldPos = transformLocalToRoomWorld(
+          localPos,
+          panel.moduleOriginWorld,
+          panel.moduleRotationYRad,
+        );
+        const grooveSize3D: Vec3 = {
+          x: round1(
+            Math.abs(uAxis.x) * lenU +
+              Math.abs(vAxis.x) * lenV +
+              Math.abs(nAxis.x) * grooveThickness3D,
+          ),
+          y: round1(
+            Math.abs(uAxis.y) * lenU +
+              Math.abs(vAxis.y) * lenV +
+              Math.abs(nAxis.y) * grooveThickness3D,
+          ),
+          z: round1(
+            Math.abs(uAxis.z) * lenU +
+              Math.abs(vAxis.z) * lenV +
+              Math.abs(nAxis.z) * grooveThickness3D,
+          ),
+        };
+
+        const faceTag = g.face === 'back' ? 'Mặt sau/dưới' : 'Mặt trước/trên';
+        ops.push({
+          id: `ledg_${mod.id}_${localId}_${g.id}`,
+          panelId: panel.id,
+          moduleId: mod.id,
+          panelCode: panel.code,
+          kind: 'led_groove',
+          label: `${g.label || 'Rãnh LED'} ${width}×${depth}mm (${faceTag})`,
+          face: g.face,
+          x: u1,
+          y: v1,
+          x2: u2,
+          y2: v2,
+          diameter: width,
+          depth,
+          localPos,
+          localNormal,
+          worldPos,
+          worldNormal,
+          grooveSize3D,
+          animationRef: panel.animation,
+          customColorHex: '#F59E0B',
+        });
+
+        // Optional wire-routing through-hole(s) inside the groove end(s)
+        if (g.wireHoleEnabled) {
+          const holeDia = round1(Math.max(4, Math.min(20, g.wireHoleDiaMm ?? 8)));
+          const wireEnd = g.wireHoleEnd ?? 'end';
+          const grooveLen = Math.hypot(u2 - u1, v2 - v1);
+          const inset = Math.min(grooveLen / 3, holeDia / 2 + 6);
+          const dirU = grooveLen > 0.1 ? (u2 - u1) / grooveLen : 1;
+          const dirV = grooveLen > 0.1 ? (v2 - v1) / grooveLen : 0;
+
+          const holePoints: Array<{tag: string; hu: number; hv: number}> = [];
+          if (wireEnd === 'start' || wireEnd === 'both') {
+            holePoints.push({
+              tag: 'start',
+              hu: round1(Math.max(holeDia / 2 + 2, Math.min(L - holeDia / 2 - 2, u1 + dirU * inset))),
+              hv: round1(Math.max(holeDia / 2 + 2, Math.min(W - holeDia / 2 - 2, v1 + dirV * inset))),
+            });
+          }
+          if (wireEnd === 'end' || wireEnd === 'both') {
+            holePoints.push({
+              tag: 'end',
+              hu: round1(Math.max(holeDia / 2 + 2, Math.min(L - holeDia / 2 - 2, u2 - dirU * inset))),
+              hv: round1(Math.max(holeDia / 2 + 2, Math.min(W - holeDia / 2 - 2, v2 - dirV * inset))),
+            });
+          }
+
+          for (const hp of holePoints) {
+            const hLocalPos = localPanelToModulePos(
+              panel,
+              hp.hu,
+              hp.hv,
+              T / 2 + 0.35,
+              localNormal,
+            );
+            const hWorldPos = transformLocalToRoomWorld(
+              hLocalPos,
+              panel.moduleOriginWorld,
+              panel.moduleRotationYRad,
+            );
+            ops.push({
+              id: `ledw_${mod.id}_${localId}_${g.id}_${hp.tag}`,
+              panelId: panel.id,
+              moduleId: mod.id,
+              panelCode: panel.code,
+              kind: 'custom_hole',
+              label: `Lỗ dây LED Ø${holeDia}mm (${g.label || 'LED'})`,
+              face: g.face,
+              x: hp.hu,
+              y: hp.hv,
+              diameter: holeDia,
+              depth: T,
+              localPos: hLocalPos,
+              localNormal,
+              worldPos: hWorldPos,
+              worldNormal,
+              animationRef: panel.animation,
+              customColorHex: '#F59E0B',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return ops;
+}
+
+

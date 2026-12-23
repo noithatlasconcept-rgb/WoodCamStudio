@@ -1,13 +1,24 @@
 import React, {useState} from 'react';
 import {
   Briefcase,
+  CopyPlus,
+  ExternalLink,
   Layers,
   Plus,
+  RotateCcw,
+  ShieldCheck,
   Trash2,
   Wrench,
   X,
 } from 'lucide-react';
 import {NumericInput} from './NumericInput';
+import {
+  applyBlumPresetToHardware,
+  BLUM_HARDWARE_PRESETS,
+  BLUM_VN_REFERENCE_URL,
+  cloneHardwareFromBlum,
+  mergeBlumCatalogIntoHardware,
+} from '../config/blumCatalog';
 import {formatVnd} from '../engine/bom';
 import {
   BoardCoreType,
@@ -37,12 +48,29 @@ const CORE_TYPES: BoardCoreType[] = [
 
 const HARDWARE_CATEGORIES: {id: HardwareCategory | 'all'; label: string}[] = [
   {id: 'all', label: 'Tất cả'},
+  {id: 'hinge', label: 'Bản lề Blum'},
+  {id: 'lift', label: 'Tay nâng AVENTOS'},
+  {id: 'box_system', label: 'Ray hộp Blum'},
+  {id: 'slide', label: 'Ray trượt gỗ'},
   {id: 'connector', label: 'Liên kết CNC'},
-  {id: 'hinge', label: 'Bản lề'},
-  {id: 'slide', label: 'Ray trượt'},
   {id: 'edge_band', label: 'Chỉ dán cạnh'},
-  {id: 'accessory', label: 'Phụ kiện khác'},
+  {id: 'accessory', label: 'TIP-ON & Phụ kiện'},
 ];
+
+function formatHwTechSummary(h: ProjectHardwareItem): string {
+  const chips: string[] = [];
+  if (h.openingAngleDeg) chips.push(`Góc ${h.openingAngleDeg}°`);
+  if (h.drillCupDiaMm && h.drillCupDepthMm) {
+    chips.push(`Chén Ø${h.drillCupDiaMm}×${h.drillCupDepthMm}mm`);
+  }
+  if (h.loadCapacityKg) chips.push(`Tải ${h.loadCapacityKg}kg`);
+  if (h.widthDeductionMm) chips.push(`LW−${h.widthDeductionMm}mm`);
+  if (h.minCabinetHeightMm && h.maxCabinetHeightMm) {
+    chips.push(`KH ${h.minCabinetHeightMm}–${h.maxCabinetHeightMm}`);
+  }
+  if (h.zeroProtrusion) chips.push('Zero-Protrusion');
+  return chips.join(' · ');
+}
 
 export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = ({
   isOpen,
@@ -133,6 +161,37 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
       hardware: project.hardware.filter((h) => h.id !== id),
     });
   };
+
+  const handleCloneFromBlum = (item: ProjectHardwareItem) => {
+    const customDerivedCount = project.hardware.filter(
+      (h) => h.derivedFromCode === item.code,
+    ).length;
+    const cloned = cloneHardwareFromBlum(item, customDerivedCount);
+    const idx = project.hardware.findIndex((h) => h.id === item.id);
+    const nextHardware = [...project.hardware];
+    nextHardware.splice(idx >= 0 ? idx + 1 : nextHardware.length, 0, cloned);
+    onChangeProject({...project, hardware: nextHardware});
+  };
+
+  const handleSyncBlumStandard = () => {
+    onChangeProject({
+      ...project,
+      hardware: mergeBlumCatalogIntoHardware(project.hardware),
+    });
+  };
+
+  const handleApplyBlumPreset = (
+    presetId: (typeof BLUM_HARDWARE_PRESETS)[number]['id'],
+  ) => {
+    onChangeProject({
+      ...project,
+      hardware: applyBlumPresetToHardware(project.hardware, presetId),
+    });
+  };
+
+  const blumCount = project.hardware.filter(
+    (h) => h.sourceStandard === 'blum_vn',
+  ).length;
 
   const filteredHardware =
     hwFilter === 'all'
@@ -365,6 +424,62 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
           {/* ============================================================== */}
           {tab === 'hardware' && (
             <div className="space-y-3">
+              {/* Blum Vietnam Standard Reference Header Banner */}
+              <div className="rounded-lg border border-blue-500/25 bg-blue-500/[0.06] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-blue-400" />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-100">
+                        <span>Hệ phụ kiện chuẩn tham chiếu: Blum Việt Nam</span>
+                        <span className="font-mono text-[10px] font-medium text-blue-300">
+                          {blumCount} mã chuẩn
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Chuẩn kỹ thuật từ{' '}
+                        <a
+                          href={BLUM_VN_REFERENCE_URL}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-0.5 font-mono text-blue-400 underline decoration-blue-400/40 underline-offset-2 hover:text-blue-300"
+                        >
+                          blum.com/vn/vi
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </a>{' '}
+                        (CLIP top BLUMOTION · AVENTOS top · LEGRABOX · MERIVOBOX · MOVENTO · TANDEM · TIP-ON). Nhấn nút nhân bản ở từng dòng để tùy chỉnh thành mã riêng của xưởng.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSyncBlumStandard}
+                    className="flex shrink-0 items-center gap-1.5 rounded-md border border-blue-400/35 bg-blue-600/20 px-2.5 py-1.5 text-[11px] font-semibold text-blue-200 whitespace-nowrap hover:bg-blue-600/30"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Nạp đủ bộ chuẩn Blum</span>
+                  </button>
+                </div>
+
+                {/* Quick Blum System Presets */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-white/[0.07] pt-2.5">
+                  <span className="text-[11px] font-medium text-slate-400 mr-1">
+                    Cấu hình nhanh:
+                  </span>
+                  {BLUM_HARDWARE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleApplyBlumPreset(preset.id)}
+                      title={preset.shortDesc}
+                      className="rounded-md border border-white/[0.1] bg-[#10141E] px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:bg-blue-500/15 hover:text-white whitespace-nowrap"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1 rounded-md bg-[#0F131C] p-1">
                   {HARDWARE_CATEGORIES.map((c) => (
@@ -372,7 +487,7 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                       key={c.id}
                       type="button"
                       onClick={() => setHwFilter(c.id)}
-                      className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      className={`rounded px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                         hwFilter === c.id
                           ? 'bg-[#1E2536] text-slate-100 shadow-xs ring-1 ring-white/[0.08]'
                           : 'text-slate-400 hover:text-slate-100'
@@ -399,104 +514,132 @@ export const ProjectDeclarationModal: React.FC<ProjectDeclarationModalProps> = (
                     <tr className="border-b border-white/[0.08]">
                       <th className="px-2.5 py-2 text-center font-medium">Dùng</th>
                       <th className="px-2 py-2 font-medium">Mã</th>
-                      <th className="px-2 py-2 font-medium">Tên phụ kiện / Liên kết</th>
+                      <th className="px-2 py-2 font-medium">Tên phụ kiện / Tiêu chuẩn kỹ thuật</th>
                       <th className="px-2 py-2 font-medium">Hãng</th>
-                      <th className="px-2 py-2 font-medium">Quy cách / Ø × Sâu</th>
+                      <th className="px-2 py-2 font-medium">Quy cách / Khoan CNC</th>
                       <th className="px-2 py-2 text-right font-medium">
                         Đơn giá (VNĐ)
                       </th>
-                      <th className="px-2 py-2 text-center font-medium">Xóa</th>
+                      <th className="px-2 py-2 text-center font-medium">Tùy chỉnh</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.06]">
-                    {filteredHardware.map((h) => (
-                      <tr
-                        key={h.id}
-                        className={
-                          h.enabled
-                            ? 'hover:bg-[#141822]/[0.04]'
-                            : 'bg-[#10141E] opacity-55'
-                        }
-                      >
-                        <td className="px-2.5 py-2 text-center">
-                          <input
-                            type="checkbox"
-                            checked={h.enabled}
-                            onChange={(e) =>
-                              updateHardware(h.id, {enabled: e.target.checked})
-                            }
-                            className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="text"
-                            value={h.code}
-                            onChange={(e) =>
-                              updateHardware(h.id, {code: e.target.value})
-                            }
-                            className="h-8 w-24 rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-[11px] text-slate-100"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="text"
-                            value={h.name}
-                            onChange={(e) =>
-                              updateHardware(h.id, {name: e.target.value})
-                            }
-                            className="h-8 w-56 rounded border border-white/[0.08] bg-[#141822] px-2 text-xs font-medium text-slate-100"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="text"
-                            value={h.brand}
-                            onChange={(e) =>
-                              updateHardware(h.id, {brand: e.target.value})
-                            }
-                            className="h-8 w-24 rounded border border-white/[0.08] bg-[#141822] px-2 text-xs text-slate-500"
-                          />
-                        </td>
-                        <td className="px-2 py-2">
-                          <input
-                            type="text"
-                            value={h.spec}
-                            onChange={(e) =>
-                              updateHardware(h.id, {spec: e.target.value})
-                            }
-                            className="h-8 w-44 rounded border border-white/[0.08] bg-[#141822] px-2 text-[11px] text-slate-400"
-                          />
-                        </td>
-                        <td className="px-2 py-2 text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            <NumericInput
-                              value={h.unitPriceVnd}
-                              min={0}
-                              max={50000000}
-                              step={500}
-                              onChange={(v) =>
-                                updateHardware(h.id, {unitPriceVnd: v})
+                    {filteredHardware.map((h) => {
+                      const techSummary = formatHwTechSummary(h);
+                      const isBlumRef = h.sourceStandard === 'blum_vn';
+                      return (
+                        <tr
+                          key={h.id}
+                          className={
+                            h.enabled
+                              ? 'hover:bg-[#141822]/[0.04]'
+                              : 'bg-[#10141E] opacity-55'
+                          }
+                        >
+                          <td className="px-2.5 py-2 text-center align-top pt-3">
+                            <input
+                              type="checkbox"
+                              checked={h.enabled}
+                              onChange={(e) =>
+                                updateHardware(h.id, {enabled: e.target.checked})
                               }
-                              className="h-8 w-24 rounded border border-white/[0.08] bg-[#141822] px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                              className="h-4 w-4 rounded border-white/[0.12] text-blue-400"
                             />
-                            <span className="w-6 text-left text-[11px] text-slate-400">
-                              /{h.unit}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-2 py-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => deleteHardware(h.id)}
-                            className="rounded p-1.5 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
-                            title="Xóa phụ kiện"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="px-2 py-2 align-top">
+                            <input
+                              type="text"
+                              value={h.code}
+                              onChange={(e) =>
+                                updateHardware(h.id, {code: e.target.value})
+                              }
+                              className="h-8 w-28 rounded border border-white/[0.08] bg-[#141822] px-2 font-mono text-[11px] text-slate-100"
+                            />
+                            {isBlumRef ? (
+                              <div className="mt-1 font-mono text-[9px] font-semibold uppercase tracking-wide text-blue-400">
+                                Chuẩn Blum VN
+                              </div>
+                            ) : h.derivedFromCode ? (
+                              <div className="mt-1 font-mono text-[9px] text-emerald-400">
+                                Từ {h.derivedFromCode}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-2 py-2 align-top">
+                            <input
+                              type="text"
+                              value={h.name}
+                              onChange={(e) =>
+                                updateHardware(h.id, {name: e.target.value})
+                              }
+                              className="h-8 w-64 rounded border border-white/[0.08] bg-[#141822] px-2 text-xs font-medium text-slate-100"
+                            />
+                            {techSummary && (
+                              <div className="mt-1 font-mono text-[10px] text-slate-400 tabular-nums">
+                                {techSummary}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 align-top">
+                            <input
+                              type="text"
+                              value={h.brand}
+                              onChange={(e) =>
+                                updateHardware(h.id, {brand: e.target.value})
+                              }
+                              className="h-8 w-20 rounded border border-white/[0.08] bg-[#141822] px-2 text-xs text-slate-300"
+                            />
+                          </td>
+                          <td className="px-2 py-2 align-top">
+                            <input
+                              type="text"
+                              value={h.spec}
+                              onChange={(e) =>
+                                updateHardware(h.id, {spec: e.target.value})
+                              }
+                              className="h-8 w-48 rounded border border-white/[0.08] bg-[#141822] px-2 text-[11px] text-slate-400"
+                            />
+                          </td>
+                          <td className="px-2 py-2 text-right align-top">
+                            <div className="flex items-center justify-end gap-1">
+                              <NumericInput
+                                value={h.unitPriceVnd}
+                                min={0}
+                                max={50000000}
+                                step={500}
+                                onChange={(v) =>
+                                  updateHardware(h.id, {unitPriceVnd: v})
+                                }
+                                className="h-8 w-24 rounded border border-white/[0.08] bg-[#141822] px-2 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none"
+                              />
+                              <span className="w-6 text-left text-[11px] text-slate-400">
+                                /{h.unit}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-2 py-2 text-center align-top">
+                            <div className="flex items-center justify-center gap-1 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleCloneFromBlum(h)}
+                                className="rounded p-1.5 text-slate-400 hover:bg-blue-500/15 hover:text-blue-400"
+                                title="Nhân bản mẫu này để tùy chỉnh mã / quy cách riêng của xưởng"
+                              >
+                                <CopyPlus className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteHardware(h.id)}
+                                className="rounded p-1.5 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                                title="Xóa phụ kiện"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -293,7 +293,11 @@ export function recalculateSheetMetrics(
   for (const p of sheet.placements) {
     cutLenMm += 2 * (p.width + p.height) * config.zPasses;
     for (const op of p.ops) {
-      if (op.kind === 'back_groove' && op.x2 !== undefined && op.y2 !== undefined) {
+      if (
+        (op.kind === 'back_groove' || op.kind === 'led_groove') &&
+        op.x2 !== undefined &&
+        op.y2 !== undefined
+      ) {
         cutLenMm += Math.hypot(op.x2 - op.x, op.y2 - op.y);
       } else {
         drillCount++;

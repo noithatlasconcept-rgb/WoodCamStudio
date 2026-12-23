@@ -267,6 +267,24 @@ export function computeSystemBOM(
     }
   }
 
+  const findEnabledHw = (preferredCodes: string[]) => {
+    for (const c of preferredCodes) {
+      const exact = hwByCode.get(c);
+      if (exact && exact.enabled) return exact;
+    }
+    for (const c of preferredCodes) {
+      const derived = project.hardware.find(
+        (h) => h.enabled && h.derivedFromCode === c,
+      );
+      if (derived) return derived;
+    }
+    for (const c of preferredCodes) {
+      const anyMatch = hwByCode.get(c);
+      if (anyMatch) return anyMatch;
+    }
+    return undefined;
+  };
+
   const hingeByType: Record<string, number> = {
     full_overlay: 0,
     half_overlay: 0,
@@ -280,11 +298,98 @@ export function computeSystemBOM(
       hingeByType[ov] = (hingeByType[ov] ?? 0) + 1;
     }
   }
-  pushHw('BL-THANG', 'Bản lề hơi giảm chấn Thẳng', 'Blum / Ivan', 'Phủ ngoài · Chén Ø35', 'cái', hingeByType.full_overlay, 32000);
-  pushHw('BL-CONGVUA', 'Bản lề hơi giảm chấn Cong vừa', 'Blum / Ivan', 'Nửa phủ · Chén Ø35', 'cái', hingeByType.half_overlay, 34000);
-  pushHw('BL-CONGNHIEU', 'Bản lề hơi giảm chấn Cong nhiều', 'Blum / Ivan', 'Lọt lòng · Chén Ø35', 'cái', hingeByType.inset, 36000);
 
-  const slideMap = new Map<string, {code: string; name: string; spec: string; qty: number; price: number}>();
+  const pushResolvedHw = (
+    preferredCodes: string[],
+    fallbackCode: string,
+    fallbackName: string,
+    fallbackBrand: string,
+    fallbackSpec: string,
+    unit: string,
+    quantity: number,
+    fallbackPrice: number,
+  ) => {
+    if (quantity <= 0) return;
+    const matched = findEnabledHw(preferredCodes);
+    const code = matched?.code ?? fallbackCode;
+    const name = matched?.name ?? fallbackName;
+    const brand = matched?.brand ?? fallbackBrand;
+    const spec = matched?.spec ?? fallbackSpec;
+    const price = matched?.unitPriceVnd ?? fallbackPrice;
+    hardware.push({
+      code,
+      name,
+      brand,
+      spec,
+      unit: matched?.unit ?? unit,
+      quantity,
+      unitPriceVnd: price,
+      subtotalVnd: quantity * price,
+    });
+  };
+
+  pushResolvedHw(
+    ['71B3550', 'BL-THANG'],
+    '71B3550',
+    'CLIP top BLUMOTION 110° Thẳng (Phủ ngoài)',
+    'Blum',
+    'Phủ ngoài · Chén Ø35×13mm',
+    'cái',
+    hingeByType.full_overlay,
+    95000,
+  );
+  pushResolvedHw(
+    ['71B3650', 'BL-CONGVUA'],
+    '71B3650',
+    'CLIP top BLUMOTION 110° Cong vừa (Nửa phủ)',
+    'Blum',
+    'Nửa phủ · Chén Ø35×13mm',
+    'cái',
+    hingeByType.half_overlay,
+    102000,
+  );
+  pushResolvedHw(
+    ['71B3750', 'BL-CONGNHIEU'],
+    '71B3750',
+    'CLIP top BLUMOTION 110° Cong nhiều (Lọt lòng)',
+    'Blum',
+    'Lọt lòng · Chén Ø35×13mm',
+    'cái',
+    hingeByType.inset,
+    108000,
+  );
+
+  // Đế bản lề chữ thập Blum 173L6100 đi kèm tổng số bản lề
+  const totalHinges =
+    hingeByType.full_overlay + hingeByType.half_overlay + hingeByType.inset;
+  const blumPlate = findEnabledHw(['173L6100']);
+  if (totalHinges > 0 && blumPlate) {
+    hardware.push({
+      code: blumPlate.code,
+      name: blumPlate.name,
+      brand: blumPlate.brand,
+      spec: blumPlate.spec,
+      unit: blumPlate.unit,
+      quantity: totalHinges,
+      unitPriceVnd: blumPlate.unitPriceVnd,
+      subtotalVnd: totalHinges * blumPlate.unitPriceVnd,
+    });
+  }
+
+  const activeBoxSystem = project.hardware.find(
+    (h) => h.enabled && h.category === 'box_system',
+  );
+  const activeUndermountSlide = findEnabledHw([
+    '760H-MOVENTO',
+    '560H-TANDEM',
+    'RAY-AM',
+  ]);
+  const activeSideSlide = findEnabledHw(['RAY-BI']);
+
+  const slideMap = new Map<
+    string,
+    {code: string; name: string; brand: string; spec: string; qty: number; price: number}
+  >();
   const drawerSideLefts = panels.filter(
     (p) => p.role === 'drawer_side' && p.localId.endsWith('_side_l'),
   );
@@ -296,20 +401,35 @@ export function computeSystemBOM(
     const existing = slideMap.get(key);
     if (existing) {
       existing.qty++;
-    } else {
-      const refCode = type === 'undermount' ? 'RAY-AM' : 'RAY-BI';
-      const ref = lookupHw(
-        refCode,
-        type === 'undermount' ? 'Ray âm giảm chấn' : 'Ray bi 3 tầng giảm chấn',
-        type === 'undermount' ? 'Garis / Blum' : 'Ivan',
-        type === 'undermount' ? 265000 : 135000,
-      );
+    } else if (type === 'undermount') {
+      const ref = activeBoxSystem ?? activeUndermountSlide;
+      const baseCode = ref?.code ?? '560H-TANDEM';
+      const baseName = ref?.name ?? 'TANDEM 560H — Ray âm toàn phần giảm chấn';
+      const baseBrand = ref?.brand ?? 'Blum';
+      const baseSpec = ref?.spec ?? 'SKW = LW−42mm · SKL = NL−10mm';
+      const basePrice = ref?.unitPriceVnd ?? 540000;
       slideMap.set(key, {
-        code: `${refCode}-${len}`,
-        name: `${ref.name} ${len}mm`,
-        spec: type === 'undermount' ? 'Lắp đáy · Kèm khóa ray' : 'Bắt hông · Bản 45mm',
+        code: `${baseCode}-${len}`,
+        name: `${baseName} (NL ${len}mm)`,
+        brand: baseBrand,
+        spec: baseSpec,
         qty: 1,
-        price: ref.price,
+        price: basePrice,
+      });
+    } else {
+      const ref = activeSideSlide;
+      const baseCode = ref?.code ?? 'RAY-BI';
+      const baseName = ref?.name ?? 'Ray bi 3 tầng giảm chấn';
+      const baseBrand = ref?.brand ?? 'Ivan / Garis';
+      const baseSpec = ref?.spec ?? 'Bắt hông · Bản 45mm · Trừ 26mm';
+      const basePrice = ref?.unitPriceVnd ?? 135000;
+      slideMap.set(key, {
+        code: `${baseCode}-${len}`,
+        name: `${baseName} ${len}mm`,
+        brand: baseBrand,
+        spec: baseSpec,
+        qty: 1,
+        price: basePrice,
       });
     }
   }
@@ -317,7 +437,7 @@ export function computeSystemBOM(
     hardware.push({
       code: val.code,
       name: val.name,
-      brand: val.code.startsWith('RAY-AM') ? 'Garis / Blum' : 'Ivan',
+      brand: val.brand,
       spec: val.spec,
       unit: 'bộ',
       quantity: val.qty,
@@ -326,16 +446,34 @@ export function computeSystemBOM(
     });
   }
 
-  const handleCount = panels.filter((p) => {
-    const isFrontOperable =
+  const operableFronts = panels.filter(
+    (p) =>
       p.role === 'door_left' ||
       p.role === 'door_right' ||
       p.role === 'door_flip_up' ||
-      p.role === 'drawer_front';
-    if (!isFrontOperable) return false;
-    return (p.handleStyle ?? 'bar') === 'bar';
-  }).length;
+      p.role === 'drawer_front',
+  );
+  const handleCount = operableFronts.filter(
+    (p) => (p.handleStyle ?? 'bar') === 'bar',
+  ).length;
   pushHw('PK-TAYNAM', 'Tay nắm hợp kim nhôm', 'Garis', 'Tâm vít 128mm', 'cái', handleCount, 45000);
+
+  // Blum TIP-ON 956.1004 for push_open fronts
+  const pushOpenCount = operableFronts.filter(
+    (p) => p.handleStyle === 'push_open',
+  ).length;
+  if (pushOpenCount > 0) {
+    pushResolvedHw(
+      ['956.1004'],
+      '956.1004',
+      'TIP-ON Blum — Bộ nhấn mở không tay nắm',
+      'Blum',
+      'Hành trình 17mm · Khoan Ø10×50mm',
+      'bộ',
+      pushOpenCount,
+      115000,
+    );
+  }
 
   // Gola aluminum rails (meters)
   let golaMm = 0;
@@ -364,9 +502,35 @@ export function computeSystemBOM(
     pushHw('PK-THANHTREO', 'Thanh treo quần áo Oval Inox 304', 'Garis', 'Kèm bát đỡ 2 đầu', 'm', rodM, 95000);
   }
 
-  const flipUpDoors = panels.filter((p) => p.role === 'door_flip_up').length;
-  if (flipUpDoors > 0) {
-    pushHw('PK-PISTON', 'Tay nâng Piston thủy lực cánh lật', 'Blum / Häfele', '2 thanh/cánh lật', 'cặp', flipUpDoors, 165000);
+  // Tay nâng tủ treo AVENTOS top (Blum) cho cánh lật mở lên
+  const flipUpPanels = panels.filter((p) => p.role === 'door_flip_up');
+  if (flipUpPanels.length > 0) {
+    const tallFlipCount = flipUpPanels.filter((p) => p.finishedWidth >= 560).length;
+    const compactFlipCount = flipUpPanels.length - tallFlipCount;
+    if (tallFlipCount > 0) {
+      pushResolvedHw(
+        ['22K2500', '22K2700', 'PK-PISTON'],
+        '22K2500',
+        'AVENTOS HF top — Tay nâng 2 cánh gập đôi',
+        'Blum',
+        'KH 480–1200mm · Tích hợp BLUMOTION',
+        'bộ',
+        tallFlipCount,
+        2850000,
+      );
+    }
+    if (compactFlipCount > 0) {
+      pushResolvedHw(
+        ['22K2700', '20K1101', 'PK-PISTON'],
+        '22K2700',
+        'AVENTOS HK top — Tay nâng 1 cánh lật vuông góc',
+        'Blum',
+        'KH 205–600mm · Tích hợp BLUMOTION',
+        'bộ',
+        compactFlipCount,
+        1950000,
+      );
+    }
   }
 
   const floorPlinthModules = modules.filter(

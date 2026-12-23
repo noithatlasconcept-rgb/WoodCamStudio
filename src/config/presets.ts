@@ -29,6 +29,7 @@ import {
   RoomConfig,
   SectionCutState,
 } from '../types/cabinet';
+import {BLUM_VN_STANDARD_HARDWARE} from './blumCatalog';
 
 export const DEFAULT_PROJECT_MATERIALS: ProjectMaterial[] = [
   {
@@ -151,6 +152,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     depthMm: 13.5,
     unitPriceVnd: 2200,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_rafix20',
@@ -164,6 +166,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     depthMm: 14.2,
     unitPriceVnd: 4500,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_cabineo',
@@ -177,6 +180,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     depthMm: 12.2,
     unitPriceVnd: 9500,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_confirmat',
@@ -190,6 +194,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     depthMm: 15.5,
     unitPriceVnd: 1200,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_dowel8',
@@ -203,6 +208,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     depthMm: 12,
     unitPriceVnd: 500,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_pin5',
@@ -216,67 +222,23 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     depthMm: 9,
     unitPriceVnd: 1500,
     enabled: true,
+    sourceStandard: 'custom',
   },
-  {
-    id: 'hw_hinge_full',
-    code: 'BL-THANG',
-    category: 'hinge',
-    name: 'Bản lề hơi giảm chấn Thẳng (Phủ ngoài)',
-    brand: 'Blum / Ivan',
-    spec: 'Chén Ø35 · Sâu 12.5mm',
-    unit: 'cái',
-    diameterMm: 35,
-    depthMm: 12.5,
-    unitPriceVnd: 32000,
-    enabled: true,
-  },
-  {
-    id: 'hw_hinge_half',
-    code: 'BL-CONGVUA',
-    category: 'hinge',
-    name: 'Bản lề hơi giảm chấn Cong vừa (Nửa phủ)',
-    brand: 'Blum / Ivan',
-    spec: 'Chén Ø35 · Sâu 12.5mm',
-    unit: 'cái',
-    diameterMm: 35,
-    depthMm: 12.5,
-    unitPriceVnd: 34000,
-    enabled: true,
-  },
-  {
-    id: 'hw_hinge_inset',
-    code: 'BL-CONGNHIEU',
-    category: 'hinge',
-    name: 'Bản lề hơi giảm chấn Cong nhiều (Lọt lòng)',
-    brand: 'Blum / Ivan',
-    spec: 'Chén Ø35 · Sâu 12.5mm',
-    unit: 'cái',
-    diameterMm: 35,
-    depthMm: 12.5,
-    unitPriceVnd: 36000,
-    enabled: true,
-  },
+  // Hệ phụ kiện tiêu chuẩn tham chiếu Blum Việt Nam (https://www.blum.com/vn/vi/)
+  ...BLUM_VN_STANDARD_HARDWARE.map((item) => ({...item})),
   {
     id: 'hw_slide_side',
     code: 'RAY-BI',
     category: 'slide',
-    name: 'Ray bi 3 tầng giảm chấn (bắt hông)',
-    brand: 'Ivan',
-    spec: 'Bản 45mm · Trừ hở 26mm',
+    name: 'Ray bi 3 tầng giảm chấn (bắt hông dự phòng)',
+    brand: 'Ivan / Garis',
+    spec: 'Bản 45mm · Trừ hở 26mm (13mm/bên)',
     unit: 'bộ',
+    sideClearancePerSideMm: 13,
+    widthDeductionMm: 26,
     unitPriceVnd: 135000,
     enabled: true,
-  },
-  {
-    id: 'hw_slide_under',
-    code: 'RAY-AM',
-    category: 'slide',
-    name: 'Ray âm giảm chấn mở toàn phần',
-    brand: 'Garis / Blum',
-    spec: 'Lắp đáy + khóa ray · Trừ 10mm',
-    unit: 'bộ',
-    unitPriceVnd: 265000,
-    enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_edge_1',
@@ -288,6 +250,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     unit: 'm',
     unitPriceVnd: 4500,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_edge_2',
@@ -299,6 +262,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     unit: 'm',
     unitPriceVnd: 7500,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_handle',
@@ -310,6 +274,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     unit: 'cái',
     unitPriceVnd: 45000,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_leg',
@@ -321,6 +286,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     unit: 'cái',
     unitPriceVnd: 8000,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_gola',
@@ -332,6 +298,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     unit: 'm',
     unitPriceVnd: 115000,
     enabled: true,
+    sourceStandard: 'custom',
   },
   {
     id: 'hw_rod',
@@ -343,17 +310,7 @@ export const DEFAULT_PROJECT_HARDWARE: ProjectHardwareItem[] = [
     unit: 'm',
     unitPriceVnd: 95000,
     enabled: true,
-  },
-  {
-    id: 'hw_piston',
-    code: 'PK-PISTON',
-    category: 'accessory',
-    name: 'Tay nâng Piston thủy lực cánh lật 100N',
-    brand: 'Blum / Häfele',
-    spec: '2 thanh/cánh lật trên',
-    unit: 'cặp',
-    unitPriceVnd: 165000,
-    enabled: true,
+    sourceStandard: 'custom',
   },
 ];
 

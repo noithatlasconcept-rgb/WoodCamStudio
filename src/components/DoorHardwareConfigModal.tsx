@@ -16,6 +16,10 @@ import {
   HANDLE_POSITION_META,
   HANDLE_STYLE_META,
 } from '../config/presets';
+import {
+  applyBlumHingeSpecToJoinery,
+  BLUM_VN_STANDARD_HARDWARE,
+} from '../config/blumCatalog';
 import {analyzeDoorHingeShelfAvoidance} from '../engine/joinery';
 import {
   mapDoorOverlayToDrawerMount,
@@ -553,6 +557,46 @@ export const DoorHardwareConfigModal: React.FC<DoorHardwareConfigModalProps> = (
                     />
                     <span>{autoAvoid ? 'Đang bật' : 'Đã tắt'}</span>
                   </label>
+                </div>
+
+                {/* Blum CLIP top BLUMOTION Reference Quick Selector */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/25 bg-blue-500/[0.06] px-3 py-2">
+                  <div className="text-[11px] text-slate-300">
+                    <span className="font-semibold text-blue-300">
+                      Chuẩn bản lề Blum (CLIP top BLUMOTION):
+                    </span>{' '}
+                    Chén Ø35×13mm · Hệ lỗ đế 32mm
+                  </div>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const h = BLUM_VN_STANDARD_HARDWARE.find(
+                        (item) => item.code === e.target.value,
+                      );
+                      if (!h) return;
+                      if (h.code === '71B3550' || h.code === '71B7550') {
+                        handleChangeDoorOverlay('full_overlay');
+                      } else if (h.code === '71B3650') {
+                        handleChangeDoorOverlay('half_overlay');
+                      } else if (h.code === '71B3750') {
+                        handleChangeDoorOverlay('inset');
+                      }
+                      onChangeJoineryRules(
+                        applyBlumHingeSpecToJoinery(h, joineryRules),
+                      );
+                      e.target.value = '';
+                    }}
+                    className="h-7 rounded border border-blue-400/35 bg-[#10141E] px-2 text-[11px] font-medium text-blue-200 focus:border-blue-400 focus:outline-none"
+                  >
+                    <option value="">Áp dụng thông số Blum...</option>
+                    {BLUM_VN_STANDARD_HARDWARE.filter(
+                      (h) => h.category === 'hinge' && h.code !== '173L6100',
+                    ).map((h) => (
+                      <option key={h.code} value={h.code}>
+                        {h.code} · {h.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="grid grid-cols-3 gap-3">

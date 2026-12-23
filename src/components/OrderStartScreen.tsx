@@ -1,7 +1,6 @@
 import React, {useMemo, useState} from 'react';
 import {
   ArrowRight,
-  Box,
   FolderOpen,
   Layers,
   Moon,
@@ -74,6 +73,133 @@ function formatSavedDate(iso: string): string {
   }
 }
 
+/** Minimal architectural schematic SVG previewing the empty room footprint */
+function RoomBlueprintPreview({room}: {room: RoomConfig}) {
+  const wallColor = room.wallColor || '#cbd5e1';
+  const hasRear = room.layout !== 'open';
+  const hasLeft = room.layout === 'l_wall' || room.layout === 'u_wall';
+  const hasRight = room.layout === 'u_wall';
+
+  const maxW = 220;
+  const maxD = 112;
+  const ratio = Math.max(0.45, Math.min(1.6, room.depth / Math.max(1200, room.width)));
+  const rectW = ratio > 0.72 ? Math.round(maxD / ratio) : maxW;
+  const rectH = ratio > 0.72 ? maxD : Math.round(maxW * ratio);
+  const x0 = Math.round((300 - rectW) / 2);
+  const y0 = Math.round((154 - rectH) / 2) + 4;
+
+  return (
+    <div className="relative overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
+      <svg
+        viewBox="0 0 300 162"
+        className="h-36 w-full"
+        role="img"
+        aria-label={`Sơ đồ mặt bằng phòng ${room.width} x ${room.depth} mm`}
+      >
+        <defs>
+          <pattern
+            id="daliRoomGrid"
+            width="16"
+            height="16"
+            patternUnits="userSpaceOnUse"
+          >
+            <circle cx="1" cy="1" r="0.7" fill="currentColor" opacity="0.18" />
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width="300" height="162" fill="url(#daliRoomGrid)" />
+
+        {/* Floor footprint */}
+        <rect
+          x={x0}
+          y={y0}
+          width={rectW}
+          height={rectH}
+          rx="2"
+          fill="var(--surface-card)"
+          stroke="var(--border-strong)"
+          strokeWidth="1"
+          strokeDasharray={room.layout === 'open' ? '4 3' : undefined}
+        />
+
+        {/* Rear wall */}
+        {hasRear && (
+          <rect
+            x={x0 - 5}
+            y={y0 - 7}
+            width={rectW + 10}
+            height="7"
+            rx="1"
+            fill={wallColor}
+            stroke="var(--accent)"
+            strokeWidth="1.2"
+          />
+        )}
+        {/* Left wall */}
+        {hasLeft && (
+          <rect
+            x={x0 - 7}
+            y={y0 - 7}
+            width="7"
+            height={rectH + 7}
+            rx="1"
+            fill={wallColor}
+            stroke="var(--accent)"
+            strokeWidth="1.2"
+          />
+        )}
+        {/* Right wall */}
+        {hasRight && (
+          <rect
+            x={x0 + rectW}
+            y={y0 - 7}
+            width="7"
+            height={rectH + 7}
+            rx="1"
+            fill={wallColor}
+            stroke="var(--accent)"
+            strokeWidth="1.2"
+          />
+        )}
+
+        {/* Dimension callouts */}
+        <line
+          x1={x0}
+          y1={y0 + rectH + 14}
+          x2={x0 + rectW}
+          y2={y0 + rectH + 14}
+          stroke="var(--accent)"
+          strokeWidth="1"
+        />
+        <text
+          x={x0 + rectW / 2}
+          y={y0 + rectH + 26}
+          textAnchor="middle"
+          fontSize="10"
+          fontFamily="var(--font-mono)"
+          fill="var(--text-primary)"
+        >
+          {room.width} mm
+        </text>
+        <text
+          x={x0 + rectW + 14}
+          y={y0 + rectH / 2 + 3}
+          textAnchor="start"
+          fontSize="9.5"
+          fontFamily="var(--font-mono)"
+          fill="var(--text-secondary)"
+        >
+          {room.depth}
+        </text>
+      </svg>
+
+      <div className="mt-1 flex items-center justify-between border-t border-[var(--border)] pt-2 font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
+        <span>Mặt bằng 2D</span>
+        <span>H trần {room.ceilingHeight} mm</span>
+      </div>
+    </div>
+  );
+}
+
 export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
   theme,
   onToggleTheme,
@@ -142,154 +268,151 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
     onChangeDraftRoom(createDefaultEmptyRoom());
   };
 
-  const inputClass =
-    'h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 text-sm text-slate-100 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30';
+  const inputClass = 'dali-input h-10 w-full px-3 text-sm';
+  const monoInputClass = 'dali-input h-10 w-full px-3 font-mono text-[13px] tabular-nums';
 
   return (
-    <div className="flex min-h-screen w-screen flex-col bg-[#0B0D11] text-slate-100">
-      {/* Top Bar — Pure Dark Studio 3-Zone Header */}
-      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-8 border-b border-white/[0.08] bg-[#10131B]/95 px-6 backdrop-blur-md">
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600/20 text-blue-400 ring-1 ring-blue-500/30">
-            <Box className="h-4 w-4" />
+    <div className="relative flex min-h-screen w-screen flex-col bg-[var(--bg)] text-[var(--text-primary)]">
+      <div className="dali-grain-overlay" aria-hidden="true" />
+
+      {/* Strict DALI 3-Zone Frosted Architectural Top Bar (64px) */}
+      <header className="dali-header sticky top-0 z-30 h-16 shrink-0">
+        <div className="mx-auto flex h-full w-full max-w-[1280px] items-center justify-between gap-8 px-6 lg:px-10">
+          {/* Zone 1: Single-line architectural wordmark */}
+          <div className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              className="shrink-0 text-[var(--accent)]"
+            >
+              <rect
+                x="3"
+                y="3"
+                width="18"
+                height="18"
+                rx="3.5"
+                stroke="currentColor"
+                strokeWidth="1.9"
+              />
+              <line x1="12" y1="3" x2="12" y2="21" stroke="currentColor" strokeWidth="1.6" />
+              <line x1="12" y1="12" x2="21" y2="12" stroke="currentColor" strokeWidth="1.6" />
+            </svg>
+            <span className="text-[17px] font-bold tracking-[-0.025em] text-[var(--text-primary)]">
+              WoodCAM Studio
+            </span>
           </div>
-          <span className="text-sm font-bold tracking-tight text-slate-100 whitespace-nowrap">
-            WoodCAM Studio
-          </span>
-        </div>
 
-        <nav
-          aria-label="Điều hướng màn hình bắt đầu"
-          className="hidden items-center gap-1 rounded-xl border border-white/[0.07] bg-[#141822] p-1 md:flex"
-        >
-          <button
-            type="button"
-            onClick={() => setActiveNav('new')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-              activeNav === 'new'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
-            }`}
+          {/* Zone 2: Clean typographic nav links with DALI underline */}
+          <nav
+            aria-label="Điều hướng màn hình bắt đầu"
+            className="hidden items-center gap-7 md:flex"
           >
-            Khai báo đơn hàng
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveNav('recent')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-              activeNav === 'recent'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
-            }`}
-          >
-            Đơn hàng gần đây ({savedOrders.length})
-          </button>
-          <button
-            type="button"
-            onClick={onOpenMaterialsCatalog}
-            className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-slate-400 whitespace-nowrap shrink-0 transition-colors hover:bg-white/[0.05] hover:text-slate-200"
-          >
-            Danh mục vật tư
-          </button>
-        </nav>
+            <button
+              type="button"
+              onClick={() => setActiveNav('new')}
+              className={`dali-nav-link ${activeNav === 'new' ? 'is-active' : ''}`}
+            >
+              Khai báo đơn hàng
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveNav('recent')}
+              className={`dali-nav-link ${activeNav === 'recent' ? 'is-active' : ''}`}
+            >
+              <span>Đơn hàng gần đây</span>
+              <span className="font-mono text-xs tabular-nums opacity-70">
+                {savedOrders.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenMaterialsCatalog}
+              className="dali-nav-link"
+            >
+              Danh mục vật tư
+            </button>
+          </nav>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            title={
-              theme === 'dark'
-                ? 'Chuyển sang giao diện Sáng'
-                : 'Chuyển sang giao diện Tối (Dark Studio)'
-            }
-            className="flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181E2B] px-2.5 py-2 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0 transition-colors hover:border-blue-500/50 hover:bg-[#1E2637]"
-          >
-            {theme === 'dark' ? (
-              <>
-                <Sun className="h-3.5 w-3.5 text-amber-400" />
-                <span className="hidden sm:inline">Sáng</span>
-              </>
+          {/* Zone 3: Single primary action button (DALI inverted style) */}
+          <div className="flex shrink-0 items-center">
+            {hasActiveSession && activeSessionSummary ? (
+              <button
+                type="button"
+                onClick={onResumeActiveSession}
+                className="dali-btn-invert h-10 px-4 text-[13.5px]"
+              >
+                <span>Tiếp tục {activeSessionSummary.orderCode}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             ) : (
-              <>
-                <Moon className="h-3.5 w-3.5 text-blue-400" />
-                <span className="hidden sm:inline">Tối</span>
-              </>
+              <button
+                type="button"
+                onClick={() => handleSubmitOrder()}
+                className="dali-btn-invert h-10 px-4 text-[13.5px]"
+              >
+                <span>Vào thiết kế</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             )}
-          </button>
-
-          {hasActiveSession && activeSessionSummary ? (
-            <button
-              type="button"
-              onClick={onResumeActiveSession}
-              className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#181E2B] px-3.5 py-2 text-xs font-semibold text-slate-100 whitespace-nowrap shrink-0 transition-colors hover:border-blue-500/50 hover:bg-[#1E2637]"
-            >
-              <span>Tiếp tục {activeSessionSummary.orderCode}</span>
-              <ArrowRight className="h-3.5 w-3.5 text-blue-400" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleSubmitOrder()}
-              className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 shadow-lg shadow-blue-950/40 transition-colors hover:bg-blue-500"
-            >
-              <span>Vào thiết kế</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          )}
+          </div>
         </div>
       </header>
 
       {/* Main Content Container */}
-      <main className="mx-auto w-full max-w-[1200px] flex-1 px-6 py-8">
-        {/* Page Heading */}
-        <div className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.08] pb-5">
-          <div className="max-w-2xl">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
-              {activeNav === 'new'
-                ? 'Khai báo đơn hàng sản xuất mới'
-                : 'Danh sách đơn hàng đã lưu'}
-            </h1>
-            <p className="mt-1.5 text-sm text-slate-400">
-              {activeNav === 'new'
-                ? 'Nhập thông tin công trình, kích thước mặt bằng và vật tư chuẩn trước khi mở không gian thiết kế 3D trống.'
-                : 'Mở lại bất kỳ đơn hàng nào đã khai báo để tiếp tục dựng hình, tính liên kết CNC và xuất file cắt.'}
-            </p>
+      <main className="mx-auto w-full max-w-[1280px] flex-1 px-6 py-10 lg:px-10">
+        {/* Architectural Editorial Heading */}
+        <div className="mb-9 border-b border-[var(--border)] pb-7">
+          <div className="mb-3 flex flex-wrap items-center gap-2.5 text-[13px] text-[var(--text-secondary)] tabular-nums">
+            <span>{draftProject.materials.length} mã ván chuẩn</span>
+            <span aria-hidden="true">·</span>
+            <span>{enabledHardwareCount} nhóm phụ kiện đang bật</span>
+            <span aria-hidden="true">·</span>
+            <span>Khởi tạo không gian 3D trống</span>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-400 tabular-nums">
-            <span>{draftProject.materials.length} loại ván</span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span>{enabledHardwareCount} phụ kiện đang bật</span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span>Khởi tạo 0 module</span>
+          <div className="flex flex-wrap items-end justify-between gap-6">
+            <div className="max-w-2xl">
+              <h1 className="text-[clamp(1.9rem,3.1vw,2.7rem)] font-bold leading-[1.06] tracking-[-0.032em] text-[var(--text-primary)] [text-wrap:balance]">
+                {activeNav === 'new'
+                  ? 'Khai báo đơn hàng sản xuất mới'
+                  : 'Danh sách đơn hàng đã lưu'}
+              </h1>
+              <p className="mt-3 max-w-[54ch] text-[15px] leading-[1.6] text-[var(--text-secondary)]">
+                {activeNav === 'new'
+                  ? 'Thiết lập thông tin công trình, kích thước mặt bằng và định mức vật tư chuẩn trước khi mở không gian dựng hình 3D tham số.'
+                  : 'Mở lại bất kỳ đơn hàng nào đã lưu để tiếp tục thiết kế 3D, gắn liên kết CNC và xuất file cắt Nesting.'}
+              </p>
+            </div>
+
+            {activeNav === 'new' && (
+              <button
+                type="button"
+                onClick={handleResetDraft}
+                className="dali-btn-ghost h-9 px-3.5 text-xs"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Làm mới phiếu</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Mobile Section Switcher */}
-        <div className="mb-6 flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#141822] p-1 md:hidden">
+        <div className="dali-segmented mb-7 w-full md:hidden">
           <button
             type="button"
             onClick={() => setActiveNav('new')}
-            className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-              activeNav === 'new'
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
+            className={`dali-seg-btn flex-1 ${activeNav === 'new' ? 'is-active' : ''}`}
           >
             Khai báo đơn mới
           </button>
           <button
             type="button"
             onClick={() => setActiveNav('recent')}
-            className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-              activeNav === 'recent'
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
+            className={`dali-seg-btn flex-1 ${activeNav === 'recent' ? 'is-active' : ''}`}
           >
             Đơn gần đây ({savedOrders.length})
           </button>
@@ -302,38 +425,28 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
           >
             {/* LEFT COLUMN: Order Info + Empty Room Envelope + Material Spec */}
             <div className="space-y-6 lg:col-span-8">
-              {/* Section 1: Thông tin đơn hàng & Khách hàng */}
-              <section className="rounded-2xl border border-white/[0.08] bg-[#141822] p-6">
-                <div className="mb-5 flex items-center justify-between gap-4 border-b border-white/[0.06] pb-3.5">
-                  <div>
-                    <h2 className="text-sm font-semibold text-slate-100">
-                      01. Thông tin đơn hàng & Khách hàng
-                    </h2>
-                    <p className="mt-0.5 text-xs text-slate-400">
-                      Đồng bộ trực tiếp lên tem nhãn tấm cắt, bảng tổng hợp vật tư và file xuất CNC.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleResetDraft}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#1B2130] px-2.5 py-1.5 text-xs font-medium text-slate-300 whitespace-nowrap transition-colors hover:border-white/[0.16] hover:bg-[#232B3E] hover:text-slate-100"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Làm mới phiếu</span>
-                  </button>
+              {/* Section 01: Thông tin đơn hàng & Khách hàng */}
+              <section className="dali-card p-6 sm:p-7">
+                <div className="mb-5 border-b border-[var(--border)] pb-4">
+                  <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[var(--text-primary)]">
+                    01. Thông tin đơn hàng & Khách hàng
+                  </h2>
+                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                    Đồng bộ trực tiếp lên tem nhãn tấm cắt, bảng tổng hợp vật tư và chương trình CNC.
+                  </p>
                 </div>
 
                 {validationMsg && (
-                  <div className="mb-4 rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-300">
+                  <div className="mb-5 rounded-[8px] border border-red-500/35 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300">
                     {validationMsg}
                   </div>
                 )}
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Tên công trình / Hạng mục đơn hàng{' '}
-                      <span className="text-red-400">*</span>
+                      <span className="text-red-600 dark:text-red-400">*</span>
                     </label>
                     <input
                       type="text"
@@ -351,10 +464,10 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Mã đơn sản xuất
                     </label>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       <input
                         type="text"
                         value={draftProject.orderCode}
@@ -365,7 +478,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                             orderCode: e.target.value,
                           })
                         }
-                        className="h-10 flex-1 rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-xs font-semibold text-slate-100 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                        className="dali-input h-10 flex-1 px-3 font-mono text-[13px] font-medium"
                       />
                       <button
                         type="button"
@@ -376,7 +489,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                             orderCode: generateOrderCode(),
                           })
                         }
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#1B2130] text-slate-300 transition-colors hover:border-white/[0.18] hover:bg-[#232B3E] hover:text-slate-100"
+                        className="dali-btn-ghost h-10 w-10 p-0"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                       </button>
@@ -384,7 +497,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Khách hàng / Chủ đầu tư
                     </label>
                     <input
@@ -402,7 +515,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Số điện thoại
                     </label>
                     <input
@@ -415,12 +528,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           customerPhone: e.target.value,
                         })
                       }
-                      className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                      className={monoInputClass}
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Ngày dự kiến giao / lắp đặt
                     </label>
                     <input
@@ -432,12 +545,12 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           deliveryDate: e.target.value,
                         })
                       }
-                      className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-xs text-slate-100 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                      className={monoInputClass}
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Địa chỉ công trình
                     </label>
                     <input
@@ -455,7 +568,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Kỹ thuật / Người thiết kế
                     </label>
                     <input
@@ -473,7 +586,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                    <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Ghi chú kỹ thuật đơn hàng
                     </label>
                     <textarea
@@ -486,27 +599,27 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           notes: e.target.value,
                         })
                       }
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                      className="dali-input w-full px-3 py-2.5 text-sm"
                     />
                   </div>
                 </div>
               </section>
 
-              {/* Section 2: Mặt bằng phòng trống ban đầu */}
-              <section className="rounded-2xl border border-white/[0.08] bg-[#141822] p-6">
-                <div className="mb-5 border-b border-white/[0.06] pb-3.5">
-                  <h2 className="text-sm font-semibold text-slate-100">
-                    02. Không gian mặt bằng khởi tạo (Môi trường trống)
+              {/* Section 02: Mặt bằng phòng trống ban đầu */}
+              <section className="dali-card p-6 sm:p-7">
+                <div className="mb-5 border-b border-[var(--border)] pb-4">
+                  <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[var(--text-primary)]">
+                    02. Không gian mặt bằng khởi tạo
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    Khi bắt đầu đơn hàng, môi trường 3D sẽ mở sẵn mặt bằng trống không có module tủ và không hiển thị lưới dưới nền.
+                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                    Môi trường 3D khởi tạo mặt bằng trống không có module mẫu để chủ động bố trí từ đầu.
                   </p>
                 </div>
 
                 <div className="space-y-5">
                   {/* Layout selector */}
                   <div>
-                    <label className="mb-2 block text-xs font-medium text-slate-300">
+                    <label className="mb-2 block text-[13px] font-medium text-[var(--text-secondary)]">
                       Kiểu tường bao phòng
                     </label>
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -524,20 +637,16 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                                   item.id === 'open' ? 'hidden' : 'full',
                               })
                             }
-                            className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                            className={`rounded-[8px] border px-3.5 py-2.5 text-left transition-colors ${
                               active
-                                ? 'border-blue-500/70 bg-blue-500/15 text-blue-200'
-                                : 'border-white/[0.08] bg-[#0F131C] text-slate-300 hover:border-white/[0.16] hover:bg-[#191F2D]'
+                                ? 'border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--text-primary)]'
+                                : 'border-[var(--border)] bg-[var(--surface-input)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                             }`}
                           >
-                            <div className="text-xs font-semibold whitespace-nowrap">
+                            <div className="text-[13px] font-semibold whitespace-nowrap">
                               {item.label}
                             </div>
-                            <div
-                              className={`mt-0.5 text-[11px] ${
-                                active ? 'text-blue-300/80' : 'text-slate-500'
-                              }`}
-                            >
+                            <div className="mt-0.5 text-[11.5px] opacity-75">
                               {item.hint}
                             </div>
                           </button>
@@ -549,7 +658,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                   {/* Room Dimensions */}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                      <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                         Rộng phòng (mm)
                       </label>
                       <NumericInput
@@ -560,11 +669,11 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                         onChange={(v) =>
                           onChangeDraftRoom({...draftRoom, width: v})
                         }
-                        className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-sm text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                        className={monoInputClass}
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                      <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                         Sâu phòng (mm)
                       </label>
                       <NumericInput
@@ -575,11 +684,11 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                         onChange={(v) =>
                           onChangeDraftRoom({...draftRoom, depth: v})
                         }
-                        className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-sm text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                        className={monoInputClass}
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                      <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
                         Cao trần (mm)
                       </label>
                       <NumericInput
@@ -590,19 +699,19 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                         onChange={(v) =>
                           onChangeDraftRoom({...draftRoom, ceilingHeight: v})
                         }
-                        className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#0F131C] px-3 font-mono text-sm text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/30"
+                        className={monoInputClass}
                       />
                     </div>
                   </div>
 
-                  {/* Wall Color Selector */}
+                  {/* Wall Color Selector (DALI Swatch Style) */}
                   {draftRoom.layout !== 'open' && (
                     <div>
                       <div className="mb-2 flex items-center justify-between">
-                        <label className="text-xs font-medium text-slate-300">
+                        <label className="text-[13px] font-medium text-[var(--text-secondary)]">
                           Màu sơn tường bao
                         </label>
-                        <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-blue-400 hover:text-blue-300">
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--accent)] hover:underline">
                           <span>Chọn màu tùy chỉnh</span>
                           <input
                             type="color"
@@ -613,7 +722,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                                 wallColor: e.target.value,
                               })
                             }
-                            className="h-5 w-6 cursor-pointer rounded border border-white/[0.15] bg-[#0F131C] p-0"
+                            className="h-5 w-6 cursor-pointer rounded border border-[var(--border-strong)] bg-transparent p-0"
                           />
                         </label>
                       </div>
@@ -632,14 +741,14 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                                   wallColor: preset.hex,
                                 })
                               }
-                              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                              className={`inline-flex h-9 items-center gap-2 rounded-[8px] border px-3 text-[12.5px] font-medium whitespace-nowrap transition-colors ${
                                 active
-                                  ? 'border-blue-500/70 bg-blue-500/15 text-blue-200'
-                                  : 'border-white/[0.08] bg-[#0F131C] text-slate-300 hover:border-white/[0.18] hover:bg-[#191F2D]'
+                                  ? 'border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--text-primary)]'
+                                  : 'border-[var(--border)] bg-[var(--surface-input)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                               }`}
                             >
                               <span
-                                className="h-3.5 w-3.5 rounded-xs border border-white/25"
+                                className="h-3 w-3 shrink-0 rounded-[3px] border border-black/15 dark:border-white/20"
                                 style={{backgroundColor: preset.hex}}
                               />
                               <span>{preset.label}</span>
@@ -652,69 +761,72 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                 </div>
               </section>
 
-              {/* Section 3: Khai báo vật tư & phụ kiện */}
-              <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#141822] p-6">
+              {/* Section 03: Khai báo vật tư & phụ kiện */}
+              <section className="dali-card flex flex-wrap items-center justify-between gap-4 p-6 sm:p-7">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-100">
+                  <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[var(--text-primary)]">
                     03. Danh mục ván & phụ kiện cho đơn hàng
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-400">
+                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
                     Đang cấu hình {draftProject.materials.length} mã ván công nghiệp và{' '}
-                    {enabledHardwareCount} phụ kiện liên kết. Có thể tùy chỉnh trước hoặc trong lúc thiết kế.
+                    {enabledHardwareCount} phụ kiện liên kết. Có thể cập nhật bất kỳ lúc nào.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenMaterialsCatalog}
-                  className="flex items-center gap-2 rounded-lg border border-white/[0.12] bg-[#1B2130] px-3.5 py-2 text-xs font-semibold text-slate-100 whitespace-nowrap transition-colors hover:border-blue-500/50 hover:bg-[#232B3E]"
+                  className="dali-btn-ghost h-10 px-4 text-[13px]"
                 >
-                  <Layers className="h-4 w-4 text-blue-400" />
+                  <Layers className="h-4 w-4 text-[var(--accent)]" />
                   <span>Khai báo vật tư & phụ kiện</span>
                 </button>
               </section>
             </div>
 
-            {/* RIGHT COLUMN: Summary & Primary Start Action + Quick Recent Orders */}
-            <aside className="space-y-6 lg:sticky lg:top-20 lg:col-span-4">
-              <div className="rounded-2xl border border-white/[0.08] bg-[#141822] p-6">
-                <h2 className="text-sm font-semibold text-slate-100">
-                  Tóm tắt khởi tạo đơn hàng
-                </h2>
+            {/* RIGHT COLUMN: DALI Order Configurator Summary & Recent Orders */}
+            <aside className="space-y-6 lg:sticky lg:top-24 lg:col-span-4">
+              <div className="dali-card p-6">
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[var(--text-primary)]">
+                    Tóm tắt khởi tạo
+                  </h2>
+                  <span className="font-mono text-xs text-[var(--accent)] tabular-nums">
+                    {draftProject.orderCode.trim() || 'Tự sinh'}
+                  </span>
+                </div>
 
-                <dl className="mt-4 divide-y divide-white/[0.06] text-xs">
-                  <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-400">Mã đơn</dt>
-                    <dd className="font-mono font-semibold text-slate-100">
-                      {draftProject.orderCode.trim() || 'Tự sinh mã'}
-                    </dd>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-400">Công trình</dt>
-                    <dd className="max-w-[65%] truncate text-right font-medium text-slate-100">
+                {/* Live Room Schematic */}
+                <RoomBlueprintPreview room={draftRoom} />
+
+                {/* DALI Spec List */}
+                <dl className="mt-5 border-t border-[var(--border)] text-[13.5px]">
+                  <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] py-3">
+                    <dt className="text-[var(--text-secondary)]">Công trình</dt>
+                    <dd className="max-w-[62%] truncate text-right font-medium text-[var(--text-primary)]">
                       {draftProject.projectName.trim() || 'Chưa nhập tên'}
                     </dd>
                   </div>
-                  <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-400">Khách hàng</dt>
-                    <dd className="max-w-[65%] truncate text-right font-medium text-slate-300">
-                      {draftProject.customerName.trim() || 'Chưa khai báo'}
+                  <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] py-3">
+                    <dt className="text-[var(--text-secondary)]">Khách hàng</dt>
+                    <dd className="max-w-[62%] truncate text-right font-medium text-[var(--text-primary)]">
+                      {draftProject.customerName.trim() || 'Khách lẻ xưởng'}
                     </dd>
                   </div>
-                  <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-400">Mặt bằng</dt>
-                    <dd className="text-right font-mono text-slate-200 tabular-nums">
+                  <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] py-3">
+                    <dt className="text-[var(--text-secondary)]">Mặt bằng</dt>
+                    <dd className="text-right font-mono text-[13px] font-medium text-[var(--text-primary)] tabular-nums">
                       {draftRoom.width}×{draftRoom.depth}×{draftRoom.ceilingHeight}
                     </dd>
                   </div>
-                  <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-400">Kiểu phòng</dt>
-                    <dd className="text-right font-medium text-slate-200">
+                  <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] py-3">
+                    <dt className="text-[var(--text-secondary)]">Kiểu tường</dt>
+                    <dd className="text-right font-medium text-[var(--text-primary)]">
                       {layoutLabel}
                     </dd>
                   </div>
-                  <div className="flex items-baseline justify-between gap-3 py-2.5">
-                    <dt className="text-slate-400">Trạng thái mở đầu</dt>
-                    <dd className="text-right font-medium text-slate-300">
+                  <div className="flex items-baseline justify-between gap-4 py-3">
+                    <dt className="text-[var(--text-secondary)]">Trạng thái</dt>
+                    <dd className="text-right font-medium text-[var(--text-secondary)]">
                       Môi trường trống · 0 tủ
                     </dd>
                   </div>
@@ -723,7 +835,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                 <div className="mt-5 space-y-2.5">
                   <button
                     type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/50 transition-colors hover:bg-blue-500"
+                    className="dali-btn-primary h-11 w-full px-5 text-[14.5px]"
                   >
                     <span>Bắt đầu thiết kế đơn hàng</span>
                     <ArrowRight className="h-4 w-4" />
@@ -733,7 +845,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                     <button
                       type="button"
                       onClick={onResumeActiveSession}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#1B2130] px-4 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-white/[0.18] hover:bg-[#232B3E]"
+                      className="dali-btn-ghost h-10 w-full px-4 text-xs"
                     >
                       <span>
                         Quay lại đơn đang mở ({activeSessionSummary.orderCode} ·{' '}
@@ -745,16 +857,16 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
               </div>
 
               {/* Compact Recent Orders Preview */}
-              <div className="rounded-2xl border border-white/[0.08] bg-[#141822] p-5">
-                <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
-                  <h3 className="text-xs font-semibold text-slate-100">
+              <div className="dali-card p-6">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+                  <h3 className="text-[13.5px] font-bold text-[var(--text-primary)]">
                     Đơn hàng gần đây ({savedOrders.length})
                   </h3>
                   {savedOrders.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setActiveNav('recent')}
-                      className="text-xs font-medium text-blue-400 hover:text-blue-300"
+                      className="text-xs font-medium text-[var(--accent)] hover:underline"
                     >
                       Xem tất cả
                     </button>
@@ -762,25 +874,25 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                 </div>
 
                 {savedOrders.length === 0 ? (
-                  <p className="pt-3 text-xs text-slate-400">
-                    Chưa có đơn hàng nào được lưu trên thiết bị này. Sau khi bắt đầu thiết kế, đơn hàng sẽ tự động lưu tại đây.
+                  <p className="pt-3.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                    Chưa có đơn hàng nào được lưu trên thiết bị này. Đơn hàng sẽ tự động lưu khi bạn bắt đầu thiết kế.
                   </p>
                 ) : (
-                  <div className="mt-2 divide-y divide-white/[0.06]">
+                  <div className="mt-1 divide-y divide-[var(--border)]">
                     {savedOrders.slice(0, 4).map((ord) => (
                       <div
                         key={ord.id}
-                        className="flex items-center justify-between gap-2 py-2.5"
+                        className="flex items-center justify-between gap-3 py-3"
                       >
                         <button
                           type="button"
                           onClick={() => onLoadSavedOrder(ord)}
                           className="group min-w-0 flex-1 text-left"
                         >
-                          <div className="truncate text-xs font-semibold text-slate-100 group-hover:text-blue-400">
+                          <div className="truncate text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)]">
                             {ord.project.projectName || 'Đơn chưa đặt tên'}
                           </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-secondary)] tabular-nums">
                             <span className="font-mono">{ord.project.orderCode}</span>
                             <span aria-hidden="true">·</span>
                             <span>{ord.modules.length} khối</span>
@@ -790,7 +902,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
                           type="button"
                           title="Mở đơn hàng này"
                           onClick={() => onLoadSavedOrder(ord)}
-                          className="rounded-lg border border-white/[0.1] bg-[#1B2130] px-2.5 py-1 text-[11px] font-medium text-slate-200 whitespace-nowrap transition-colors hover:border-blue-500/50 hover:bg-[#232B3E]"
+                          className="dali-btn-ghost h-8 px-3 text-xs"
                         >
                           Mở
                         </button>
@@ -803,77 +915,77 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
           </form>
         ) : (
           /* RECENT ORDERS FULL TABLE VIEW */
-          <section className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#141822]">
+          <section className="dali-card overflow-hidden">
             {savedOrders.length === 0 ? (
-              <div className="px-6 py-14 text-center">
-                <p className="text-sm font-semibold text-slate-100">
+              <div className="px-6 py-16 text-center">
+                <p className="text-base font-bold text-[var(--text-primary)]">
                   Chưa có đơn hàng nào được lưu
                 </p>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
                   Hãy khai báo đơn hàng đầu tiên để mở không gian thiết kế 3D và lưu tự động tại đây.
                 </p>
                 <button
                   type="button"
                   onClick={() => setActiveNav('new')}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500"
+                  className="dali-btn-primary mt-5 h-10 px-5 text-[13.5px]"
                 >
                   <span>Tạo đơn hàng mới</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="border-b border-white/[0.08] bg-[#10131C] text-[11px] text-slate-400">
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead className="border-b border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-secondary)]">
                     <tr>
-                      <th className="px-4 py-3 font-semibold">Mã đơn</th>
-                      <th className="px-4 py-3 font-semibold">Công trình / Hạng mục</th>
-                      <th className="px-4 py-3 font-semibold">Khách hàng</th>
-                      <th className="px-4 py-3 text-right font-semibold">Mặt bằng (mm)</th>
-                      <th className="px-4 py-3 text-right font-semibold">Số khối</th>
-                      <th className="px-4 py-3 font-semibold">Cập nhật</th>
-                      <th className="px-4 py-3 text-right font-semibold">Thao tác</th>
+                      <th className="px-5 py-3.5 font-medium">Mã đơn</th>
+                      <th className="px-5 py-3.5 font-medium">Công trình / Hạng mục</th>
+                      <th className="px-5 py-3.5 font-medium">Khách hàng</th>
+                      <th className="px-5 py-3.5 text-right font-medium">Mặt bằng (mm)</th>
+                      <th className="px-5 py-3.5 text-right font-medium">Số khối</th>
+                      <th className="px-5 py-3.5 font-medium">Cập nhật</th>
+                      <th className="px-5 py-3.5 text-right font-medium">Thao tác</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/[0.06]">
+                  <tbody className="divide-y divide-[var(--border)]">
                     {savedOrders.map((ord) => (
                       <tr
                         key={ord.id}
-                        className="transition-colors hover:bg-white/[0.03]"
+                        className="transition-colors hover:bg-[var(--surface)]/60"
                       >
-                        <td className="px-4 py-3 font-mono font-semibold text-slate-100 whitespace-nowrap">
+                        <td className="px-5 py-3.5 font-mono font-medium text-[var(--text-primary)] whitespace-nowrap">
                           {ord.project.orderCode}
                         </td>
-                        <td className="px-4 py-3 font-medium text-slate-100">
+                        <td className="px-5 py-3.5 font-semibold text-[var(--text-primary)]">
                           {ord.project.projectName}
                         </td>
-                        <td className="px-4 py-3 text-slate-300">
+                        <td className="px-5 py-3.5 text-[var(--text-secondary)]">
                           {ord.project.customerName || '—'}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-slate-300 tabular-nums whitespace-nowrap">
+                        <td className="px-5 py-3.5 text-right font-mono text-[var(--text-secondary)] tabular-nums whitespace-nowrap">
                           {ord.room.width}×{ord.room.depth}×{ord.room.ceilingHeight}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-200 tabular-nums">
+                        <td className="px-5 py-3.5 text-right font-mono font-medium text-[var(--text-primary)] tabular-nums">
                           {ord.modules.length}
                         </td>
-                        <td className="px-4 py-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                        <td className="px-5 py-3.5 font-mono text-xs text-[var(--text-secondary)] whitespace-nowrap">
                           {formatSavedDate(ord.updatedAt)}
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
                             <button
                               type="button"
                               onClick={() => onLoadSavedOrder(ord)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-blue-500"
+                              className="dali-btn-primary h-8 px-3 text-xs"
                             >
-                              <FolderOpen className="h-3 w-3" />
+                              <FolderOpen className="h-3.5 w-3.5" />
                               <span>Mở thiết kế</span>
                             </button>
                             <button
                               type="button"
                               title="Xóa đơn đã lưu"
                               onClick={() => onDeleteSavedOrder(ord.id)}
-                              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-500/15 hover:text-red-400"
+                              className="dali-btn-ghost h-8 w-8 p-0 text-[var(--text-secondary)] hover:border-red-500/40 hover:text-red-600 dark:hover:text-red-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -888,6 +1000,41 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
           </section>
         )}
       </main>
+
+      {/* Minimal DALI Single-Row Footer with Theme Switch */}
+      <footer className="border-t border-[var(--border)] py-6">
+        <div className="mx-auto flex w-full max-w-[1280px] flex-wrap items-center justify-between gap-4 px-6 text-[13.5px] text-[var(--text-secondary)] lg:px-10">
+          <div className="flex items-center gap-3">
+            <span className="font-bold text-[var(--text-primary)]">WoodCAM Studio</span>
+            <span aria-hidden="true">·</span>
+            <span>Thiết kế nội thất 3D tham số & gia công CNC</span>
+          </div>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={
+                theme === 'light'
+                  ? 'Chuyển sang giao diện Tối'
+                  : 'Chuyển sang giao diện Sáng'
+              }
+              className="dali-btn-ghost h-9 px-3.5 text-[13px]"
+            >
+              {theme === 'light' ? (
+                <>
+                  <Moon className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Chế độ Tối</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Chế độ Sáng</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };

@@ -31,7 +31,7 @@ function toAsciiComment(input: string): string {
 }
 
 export function mapOpToLayerKind(op: NestedOp2D): CncLayerKind {
-  if (op.kind === 'back_groove') return 'groove_back';
+  if (op.kind === 'back_groove' || op.kind === 'led_groove') return 'groove_back';
   if (op.kind === 'hinge_cup' || op.diameter >= 30) return 'drill_hinge';
   if (op.kind === 'rafix_housing' || (op.diameter >= 19 && op.diameter < 30)) {
     return 'drill_rafix';
@@ -282,7 +282,7 @@ export function generateSheetGCode(
       continue;
     }
 
-    // --- B. BACK GROOVE LAYER ---
+    // --- B. BACK & LED GROOVE LAYER ---
     if (layer.id === 'groove_back') {
       const grooves = opsByLayer.get('groove_back') ?? [];
       if (grooves.length === 0) continue;
@@ -292,20 +292,46 @@ export function generateSheetGCode(
 
       for (const {partCode, op} of grooves) {
         if (op.x2 === undefined || op.y2 === undefined) continue;
-        lines.push(
-          `(Groove ${partCode} | ${layer.layerCode} | W=${op.diameter} D=${op.depth} | ${passes} pass)`,
-        );
-        lines.push(`G0 X${f(op.x)} Y${f(op.y)}`);
-        lines.push(`G0 Z${f(rapidZ)}`);
-        for (let p = 1; p <= passes; p++) {
-          const zVal = -((op.depth / passes) * p);
-          const forward = p % 2 === 1;
-          lines.push(`G1 Z${f(zVal)} F${tool.plungeRate}`);
-          lines.push(
-            `G1 X${f(forward ? op.x2 : op.x)} Y${f(forward ? op.y2 : op.y)} F${tool.feedRate}`,
-          );
+        const isLed = op.kind === 'led_groove';
+        const tag = isLed ? 'LED Groove' : 'Groove';
+        const dx = op.x2 - op.x;
+        const dy = op.y2 - op.y;
+        const len = Math.hypot(dx, dy);
+        // Perpendicular unit vector for width stepover when LED groove is wider than tool diameter
+        const nx = len > 0.01 ? -dy / len : 0;
+        const ny = len > 0.01 ? dx / len : 1;
+        const halfExtra = Math.max(0, (op.diameter - tool.diameter) / 2);
+        const offsets: number[] = [];
+        if (halfExtra > 0.25) {
+          const stepover = Math.max(1, tool.diameter * 0.72);
+          const steps = Math.max(1, Math.ceil((halfExtra * 2) / stepover));
+          for (let s = 0; s <= steps; s++) {
+            offsets.push(-halfExtra + (halfExtra * 2 * s) / steps);
+          }
+        } else {
+          offsets.push(0);
         }
-        lines.push(`G0 Z${f(safeZ)}`);
+
+        lines.push(
+          `(${tag} ${partCode} | ${layer.layerCode} | W=${op.diameter} D=${op.depth} | ${passes}z x ${offsets.length}w pass)`,
+        );
+        for (const off of offsets) {
+          const sx = op.x + nx * off;
+          const sy = op.y + ny * off;
+          const ex = op.x2 + nx * off;
+          const ey = op.y2 + ny * off;
+          lines.push(`G0 X${f(sx)} Y${f(sy)}`);
+          lines.push(`G0 Z${f(rapidZ)}`);
+          for (let p = 1; p <= passes; p++) {
+            const zVal = -((op.depth / passes) * p);
+            const forward = p % 2 === 1;
+            lines.push(`G1 Z${f(zVal)} F${tool.plungeRate}`);
+            lines.push(
+              `G1 X${f(forward ? ex : sx)} Y${f(forward ? ey : sy)} F${tool.feedRate}`,
+            );
+          }
+          lines.push(`G0 Z${f(safeZ)}`);
+        }
       }
       lines.push('');
       stepIndex++;
@@ -705,11 +731,15 @@ export function generateSheetDXF(
       const layerName = lCfg?.layerCode ?? `DRILL_D${op.diameter}`;
 
       if (
-        op.kind === 'back_groove' &&
+        (op.kind === 'back_groove' || op.kind === 'led_groove') &&
         op.x2 !== undefined &&
         op.y2 !== undefined
       ) {
-        addLine(layerName, op.x, op.y, op.x2, op.y2);
+        const grooveLayer =
+          op.kind === 'led_groove'
+            ? `PHAY_LED_W${Math.round(op.diameter)}_D${Math.round(op.depth)}`
+            : layerName;
+        addLine(grooveLayer, op.x, op.y, op.x2, op.y2);
       } else {
         addCircle(layerName, op.x, op.y, op.diameter / 2);
       }

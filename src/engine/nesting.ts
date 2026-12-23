@@ -686,7 +686,11 @@ function runSingleStrategy(
       for (const p of orderedPlacements) {
         perimeterMm += 2 * (p.width + p.height);
         for (const op of p.ops) {
-          if (op.kind === 'back_groove' && op.x2 !== undefined && op.y2 !== undefined) {
+          if (
+            (op.kind === 'back_groove' || op.kind === 'led_groove') &&
+            op.x2 !== undefined &&
+            op.y2 !== undefined
+          ) {
             grooveMm += Math.hypot(op.x2 - op.x, op.y2 - op.y);
           } else {
             holeCount++;

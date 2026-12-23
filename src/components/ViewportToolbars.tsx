@@ -189,14 +189,15 @@ export function ViewportToolbars({
   const canHideNow = Boolean(selectedPanel || activeModule);
 
   const btnBase =
-    'flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0';
-  const btnIdle = 'text-slate-300 hover:bg-white/[0.08] hover:text-white';
-  const btnActive = 'bg-blue-500/20 text-blue-300 ring-1 ring-blue-400/35';
-  const btnSolidActive = 'bg-blue-600 text-white shadow-sm shadow-blue-950/50';
-  const dockSurface =
-    'rounded-xl border border-white/[0.09] bg-[#131722]/92 shadow-[0_12px_36px_rgba(0,0,0,0.45)] backdrop-blur-md';
-  const popoverSurface =
-    'rounded-xl border border-white/[0.1] bg-[#161B27]/96 shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-md';
+    'flex h-7 items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0';
+  const btnIdle =
+    'text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]';
+  const btnActive =
+    'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent-ring)] font-semibold';
+  const btnSolidActive =
+    'bg-[var(--accent)] text-[var(--accent-text)] font-semibold';
+  const dockSurface = 'dali-dock';
+  const popoverSurface = 'dali-popover text-[var(--text-primary)]';
 
   return (
     <div ref={rootRef} className="pointer-events-none absolute inset-0 z-20">
@@ -221,7 +222,7 @@ export function ViewportToolbars({
             )}
             <span className="hidden xl:inline">Hiển thị</span>
             {hiddenCount > 0 && (
-              <span className="rounded bg-blue-500/30 px-1 font-mono text-[10px] text-blue-200">
+              <span className="font-mono text-[10.5px] font-semibold text-[var(--accent)] tabular-nums">
                 -{hiddenCount}
               </span>
             )}
@@ -242,7 +243,7 @@ export function ViewportToolbars({
             className={`${btnBase} ${
               canHideNow
                 ? btnIdle
-                : 'cursor-not-allowed text-slate-600'
+                : 'cursor-not-allowed opacity-35 text-[var(--text-muted)]'
             }`}
           >
             <EyeOff className="h-3.5 w-3.5" />
@@ -257,15 +258,15 @@ export function ViewportToolbars({
               title={`Đang ẩn ${hiddenPanels.length} chi tiết (${shortcuts.unhideAll} để hiện lại)`}
               className={`${btnBase} ${
                 openPopover === 'hidden'
-                  ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'bg-amber-500/18 text-amber-300 ring-1 ring-amber-400/35 hover:bg-amber-500/28'
+                  ? 'bg-amber-600 text-white font-semibold'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 ring-1 ring-amber-500/35 hover:bg-amber-500/25'
               }`}
             >
               <span>Đang ẩn ({hiddenPanels.length})</span>
             </button>
           )}
 
-          <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
+          <span className="mx-0.5 h-4 w-px bg-[var(--border)]" />
 
           {/* Overlay toggles */}
           <button
@@ -306,7 +307,7 @@ export function ViewportToolbars({
             <Ruler className="h-3.5 w-3.5" />
           </button>
 
-          <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
+          <span className="mx-0.5 h-4 w-px bg-[var(--border)]" />
 
           {/* SketchUp Mouse Navigation Tools */}
           <button
@@ -336,7 +337,7 @@ export function ViewportToolbars({
             <Hand className="h-3.5 w-3.5" />
           </button>
 
-          <span className="mx-0.5 h-4 w-px bg-white/[0.08]" />
+          <span className="mx-0.5 h-4 w-px bg-[var(--border)]" />
 
           {/* Camera Views Popover */}
           <button
@@ -386,9 +387,9 @@ export function ViewportToolbars({
 
           {/* Popover: Part Visibility */}
           {openPopover === 'visibility' && (
-            <div className={`absolute top-10 left-0 w-64 p-3 ${popoverSurface}`}>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+            <div className={`absolute top-11 left-0 w-64 p-3.5 ${popoverSurface}`}>
+              <div className="mb-2.5 flex items-center justify-between border-b border-[var(--border)] pb-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
                   Hiển thị lớp đối tượng
                 </span>
                 <button
@@ -402,7 +403,7 @@ export function ViewportToolbars({
                       walls: true,
                     })
                   }
-                  className="text-[11px] font-medium text-blue-400 hover:text-blue-300"
+                  className="text-[11px] font-medium text-[var(--accent)] hover:underline"
                 >
                   Hiện tất cả
                 </button>
@@ -639,30 +640,26 @@ export function ViewportToolbars({
         </div>
       </div>
 
-      {/* Point-to-Point Snap Active Prompt Banner (compact dark HUD right below top strip) */}
+      {/* Point-to-Point Snap Active Prompt Banner (compact frosted HUD right below top strip) */}
       {pointSnapMode && activeModule && (
-        <div className="pointer-events-auto absolute top-13 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-blue-400/40 bg-[#141A29]/95 px-3 py-1.5 text-xs text-slate-100 shadow-lg backdrop-blur-md">
-          <Crosshair className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+        <div className="dali-popover pointer-events-auto absolute top-14 left-1/2 flex -translate-x-1/2 items-center gap-2.5 px-3.5 py-2 text-xs text-[var(--text-primary)]">
+          <Crosshair className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
           {!pointSnapSource ? (
             <span>
-              <strong className="text-blue-300">Bước 1:</strong> Chọn điểm mốc trên{' '}
-              <span className="font-mono font-semibold text-white">
-                {activeModule.code}
-              </span>
+              <strong className="text-[var(--accent)]">Bước 1:</strong> Chọn điểm mốc trên{' '}
+              <span className="font-mono font-semibold">{activeModule.code}</span>
             </span>
           ) : (
             <span>
-              <strong className="text-emerald-400">Bước 2:</strong> Chọn điểm đích để ghép{' '}
-              <span className="font-mono font-semibold text-white">
-                {activeModule.code}
-              </span>
+              <strong className="text-emerald-600 dark:text-emerald-400">Bước 2:</strong> Chọn điểm đích để ghép{' '}
+              <span className="font-mono font-semibold">{activeModule.code}</span>
             </span>
           )}
           {pointSnapSource && (
             <button
               type="button"
               onClick={onResetPointSnapSource}
-              className="rounded bg-white/[0.08] px-1.5 py-0.5 text-[11px] text-slate-200 hover:bg-white/[0.15]"
+              className="dali-btn-ghost h-6 px-2 text-[11px]"
             >
               Chọn lại
             </button>
@@ -670,26 +667,26 @@ export function ViewportToolbars({
           <button
             type="button"
             onClick={onTogglePointSnapMode}
-            className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-blue-500"
+            className="dali-btn-primary h-6 px-2.5 text-[11px]"
           >
             Thoát (Esc)
           </button>
         </div>
       )}
 
-      {/* BOTTOM-CENTER FLOATING STUDIO DOCK (Dribbble-inspired 3D tool dock) */}
+      {/* BOTTOM-CENTER FLOATING STUDIO DOCK (DALI Architectural Glass Dock) */}
       <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2">
         <div className={`relative flex items-center gap-1 p-1.5 ${dockSurface}`}>
           {/* Selection Mode: Group vs Single Panel */}
-          <div className="flex items-center rounded-lg bg-[#0C0F16] p-0.5 ring-1 ring-white/[0.06]">
+          <div className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-0.5">
             <button
               type="button"
               onClick={() => onChangeSelectionMode('group')}
               title="Chọn cả khối tủ (Nhấp đúp để tách chọn tấm)"
-              className={`flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-medium transition-colors ${
+              className={`flex h-7 items-center gap-1 rounded-[6px] px-2.5 text-[11.5px] font-medium transition-colors ${
                 selectionMode === 'group'
-                  ? 'bg-[#222839] text-white shadow-xs'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[var(--surface-card)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Box className="h-3.5 w-3.5" />
@@ -699,10 +696,10 @@ export function ViewportToolbars({
               type="button"
               onClick={() => onChangeSelectionMode('panel')}
               title="Chọn trực tiếp từng tấm ván riêng lẻ"
-              className={`flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-medium transition-colors ${
+              className={`flex h-7 items-center gap-1 rounded-[6px] px-2.5 text-[11.5px] font-medium transition-colors ${
                 selectionMode === 'panel'
-                  ? 'bg-[#222839] text-white shadow-xs'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[var(--surface-card)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <MousePointer2 className="h-3.5 w-3.5" />
@@ -710,7 +707,7 @@ export function ViewportToolbars({
             </button>
           </div>
 
-          <span className="mx-0.5 h-5 w-px bg-white/[0.08]" />
+          <span className="mx-0.5 h-5 w-px bg-[var(--border)]" />
 
           {/* Move Gizmo */}
           <button
@@ -718,7 +715,7 @@ export function ViewportToolbars({
             disabled={!activeModule}
             onClick={onToggleMoveMode}
             title={`Kéo di chuyển khối tủ (${shortcuts.moveModule})`}
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+            className={`flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
               moveMode ? btnSolidActive : btnIdle
             }`}
           >
@@ -731,11 +728,11 @@ export function ViewportToolbars({
             type="button"
             onClick={() => togglePopover('snap')}
             title="Cài đặt Bắt điểm từ tính (OSNAP)"
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+            className={`flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
               openPopover === 'snap'
                 ? btnActive
                 : snapConfig.enabled
-                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30 hover:bg-emerald-500/25'
+                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/20'
                   : btnIdle
             }`}
           >
@@ -749,7 +746,7 @@ export function ViewportToolbars({
             disabled={!activeModule}
             onClick={onTogglePointSnapMode}
             title={`Bắt điểm 2 chạm (${shortcuts.pointSnap})`}
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+            className={`flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
               pointSnapMode ? btnSolidActive : btnIdle
             }`}
           >
@@ -763,7 +760,7 @@ export function ViewportToolbars({
             disabled={!activeModule}
             onClick={onToggleAlignPanel}
             title={`Bảng căn chỉnh Align (${shortcuts.alignPanel})`}
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+            className={`flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
               alignPanelOpen ? btnSolidActive : btnIdle
             }`}
           >
@@ -771,7 +768,7 @@ export function ViewportToolbars({
             <span>Align</span>
           </button>
 
-          <span className="mx-0.5 h-5 w-px bg-white/[0.08]" />
+          <span className="mx-0.5 h-5 w-px bg-[var(--border)]" />
 
           {/* Open Doors */}
           <button
@@ -779,7 +776,7 @@ export function ViewportToolbars({
             disabled={!activeModule}
             onClick={onToggleOpenDoors}
             title="Mở / Đóng toàn bộ cánh tủ và ngăn kéo"
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+            className={`flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
               openDoors ? btnActive : btnIdle
             }`}
           >
@@ -793,7 +790,7 @@ export function ViewportToolbars({
             disabled={!activeModule}
             onClick={() => togglePopover('explode')}
             title="Tách lắp ghép (Explode View)"
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+            className={`flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
               explodeAmount > 0 || openPopover === 'explode' ? btnActive : btnIdle
             }`}
           >
@@ -803,7 +800,7 @@ export function ViewportToolbars({
             </span>
           </button>
 
-          <span className="mx-0.5 h-5 w-px bg-white/[0.08]" />
+          <span className="mx-0.5 h-5 w-px bg-[var(--border)]" />
 
           {/* Deep Studio Editor Primary Action */}
           <button
@@ -811,7 +808,7 @@ export function ViewportToolbars({
             disabled={!activeModule}
             onClick={onOpenDeepEditor}
             title="Mở Studio chỉnh sửa chuyên sâu khối tủ & 2D Contour"
-            className="flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm shadow-blue-950/60 transition-colors hover:bg-blue-500 disabled:opacity-40 whitespace-nowrap"
+            className="dali-btn-primary h-8 px-3 text-xs disabled:opacity-40"
           >
             <Sparkles className="h-3.5 w-3.5" />
             <span>Chỉnh sâu</span>

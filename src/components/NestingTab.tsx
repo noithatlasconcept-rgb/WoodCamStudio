@@ -1768,6 +1768,34 @@ export const NestingViewport: React.FC<NestingViewportProps> = ({
                         const ox = op.x;
                         const oy = sheetH - op.y;
                         if (
+                          op.kind === 'led_groove' &&
+                          op.x2 !== undefined &&
+                          op.y2 !== undefined
+                        ) {
+                          return (
+                            <g key={op.id}>
+                              <line
+                                x1={ox}
+                                y1={oy}
+                                x2={op.x2}
+                                y2={sheetH - op.y2}
+                                stroke="#F59E0B"
+                                strokeWidth={Math.max(8, op.diameter)}
+                                strokeOpacity={0.55}
+                              />
+                              <line
+                                x1={ox}
+                                y1={oy}
+                                x2={op.x2}
+                                y2={sheetH - op.y2}
+                                stroke="#FEF3C7"
+                                strokeWidth={Math.max(2.5, op.diameter * 0.25)}
+                                strokeOpacity={0.95}
+                              />
+                            </g>
+                          );
+                        }
+                        if (
                           op.kind === 'back_groove' &&
                           op.x2 !== undefined &&
                           op.y2 !== undefined

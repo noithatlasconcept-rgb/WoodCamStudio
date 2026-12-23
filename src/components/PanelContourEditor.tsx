@@ -648,7 +648,7 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
 
       // 2c. Existing CNC hole centers
       panelOps.forEach((op) => {
-        if (op.kind === 'back_groove') return;
+        if (op.kind === 'back_groove' || op.kind === 'led_groove') return;
         considerPoint({x: op.x, y: op.y}, 4, 'hole', `Tâm lỗ Ø${op.diameter}`);
       });
 
@@ -2007,6 +2007,36 @@ export const PanelContourEditor: React.FC<PanelContourEditorProps> = ({
 
           {/* 6. Existing CNC Machining Holes & Grooves */}
           {panelOps.map((op) => {
+            if (
+              op.kind === 'led_groove' &&
+              op.x2 !== undefined &&
+              op.y2 !== undefined
+            ) {
+              return (
+                <g key={op.id} className="pointer-events-none">
+                  <line
+                    x1={op.x}
+                    y1={toSvgY(op.y)}
+                    x2={op.x2}
+                    y2={toSvgY(op.y2)}
+                    stroke="#F59E0B"
+                    strokeWidth={Math.max(strokeW * 2.5, op.diameter)}
+                    strokeOpacity={0.35}
+                    strokeLinecap="butt"
+                  />
+                  <line
+                    x1={op.x}
+                    y1={toSvgY(op.y)}
+                    x2={op.x2}
+                    y2={toSvgY(op.y2)}
+                    stroke="#FDE68A"
+                    strokeWidth={Math.max(strokeW * 1.4, op.diameter * 0.32)}
+                    strokeOpacity={0.9}
+                    strokeDasharray={`${strokeW * 4} ${strokeW * 2}`}
+                  />
+                </g>
+              );
+            }
             if (
               op.kind === 'back_groove' &&
               op.x2 !== undefined &&

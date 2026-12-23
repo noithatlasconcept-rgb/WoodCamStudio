@@ -1161,7 +1161,7 @@ export const CustomBlockModal: React.FC<CustomBlockModalProps> = ({
                           </div>
                           <div className="mt-0.5 text-[10px] text-amber-200/90">
                             {customOversizeAnalysis.summaryReason} · Gợi ý tách{' '}
-                            <strong className="font-mono text-white">
+                            <strong className="font-mono font-semibold text-amber-950 dark:text-white">
                               {customOversizeAnalysis.recommendedSplitCols} cột ×{' '}
                               {customOversizeAnalysis.recommendedSplitRows} tầng
                             </strong>

@@ -351,7 +351,7 @@ export const JoineryTab: React.FC<JoineryTabProps> = ({
       if (op.kind === 'cam_housing' || op.kind === 'cam_bolt') cam++;
       else if (op.kind === 'dowel') dowel++;
       else if (op.kind === 'hinge_cup' || op.kind === 'hinge_plate') hinge++;
-      else if (op.kind === 'back_groove') groove++;
+      else if (op.kind === 'back_groove' || op.kind === 'led_groove') groove++;
       else if (op.kind === 'slide_hole') slide++;
       else other++;
     }
