@@ -272,7 +272,7 @@ export const OrderStartScreen: React.FC<OrderStartScreenProps> = ({
   const monoInputClass = 'dali-input h-10 w-full px-3 font-mono text-[13px] tabular-nums';
 
   return (
-    <div className="relative flex min-h-screen w-screen flex-col bg-[var(--bg)] text-[var(--text-primary)]">
+    <div className="pb-bottom-tab-bar-spacious relative flex min-h-dvh w-screen flex-col bg-[var(--bg)] text-[var(--text-primary)]">
       <div className="dali-grain-overlay" aria-hidden="true" />
 
       {/* Strict DALI 3-Zone Frosted Architectural Top Bar (64px) */}

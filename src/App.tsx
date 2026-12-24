@@ -61,6 +61,10 @@ import {
 } from './engine/sheetSplit';
 import {AlignDockedPanel} from './components/AlignDockedPanel';
 import {AiApplyMode, AiDesignModal} from './components/AiDesignModal';
+import {
+  BottomNavDestination,
+  BottomTabBar,
+} from './components/BottomTabBar';
 import {CamConfigModal, CamConfigTabId} from './components/CamConfigModal';
 import {CustomBlockModal} from './components/CustomBlockModal';
 import {
@@ -68,6 +72,11 @@ import {
   DeepTabId,
   StudioViewMode,
 } from './components/DeepModuleModal';
+import {
+  InboxMessage,
+  InboxScreen,
+  INITIAL_INBOX_MESSAGES,
+} from './components/InboxScreen';
 import {JoineryTab} from './components/JoineryTab';
 import {KitchenBuilderModal} from './components/KitchenBuilderModal';
 import {ModelingTab} from './components/ModelingTab';
@@ -230,8 +239,37 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Application Screen: Starts at Order Declaration screen before entering empty 3D design workspace
-  const [appScreen, setAppScreen] = useState<'order_start' | 'workspace'>('order_start');
+  // Application Screen: Supports instant switching across Orders, Studio/Nesting Workspace, and Inbox
+  const [appScreen, setAppScreen] = useState<'order_start' | 'workspace' | 'inbox'>(() => {
+    if (typeof window !== 'undefined') {
+      const h = window.location.hash.replace('#', '');
+      if (h === 'inbox') return 'inbox';
+    }
+    return 'order_start';
+  });
+  const [inboxMessages, setInboxMessages] = useState<InboxMessage[]>(() => {
+    if (typeof window === 'undefined') return INITIAL_INBOX_MESSAGES;
+    try {
+      const raw = window.localStorage.getItem('woodcam_inbox_messages_v1');
+      if (!raw) return INITIAL_INBOX_MESSAGES;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0
+        ? (parsed as InboxMessage[])
+        : INITIAL_INBOX_MESSAGES;
+    } catch {
+      return INITIAL_INBOX_MESSAGES;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'woodcam_inbox_messages_v1',
+        JSON.stringify(inboxMessages),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [inboxMessages]);
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [currentOrderId, setCurrentOrderId] = useState<string>('');
   const [savedOrders, setSavedOrders] = useState<SavedOrderRecord[]>(() =>
@@ -594,6 +632,54 @@ export default function App() {
     setIsShortcutsModalOpen(false);
     setAppScreen('order_start');
   }, []);
+
+  const handleSelectBottomDestination = useCallback(
+    (dest: BottomNavDestination) => {
+      setIsDeepEditorOpen(false);
+      setIsLibraryModalOpen(false);
+      setIsCustomBlockOpen(false);
+      setIsProjectModalOpen(false);
+      setIsCamModalOpen(false);
+      setIsShortcutsModalOpen(false);
+
+      if (dest === 'orders') {
+        setAppScreen('order_start');
+        return;
+      }
+      if (dest === 'inbox') {
+        setAppScreen('inbox');
+        return;
+      }
+      if (!hasActiveSession) {
+        const orderCode =
+          draftProject.orderCode.trim() || DEFAULT_PROJECT_DECLARATION.orderCode;
+        const projectName =
+          draftProject.projectName.trim() || 'Dự án tủ nội thất mới';
+        handleStartEmptyOrder(
+          {...draftProject, orderCode, projectName},
+          draftRoom,
+        );
+        if (dest === 'nesting') {
+          setActiveTab('nesting');
+        }
+        return;
+      }
+      setAppScreen('workspace');
+      setActiveTab(dest === 'nesting' ? 'nesting' : 'modeling');
+    },
+    [hasActiveSession, draftProject, draftRoom, handleStartEmptyOrder],
+  );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const h = window.location.hash.replace('#', '') as BottomNavDestination;
+      if (h === 'orders' || h === 'studio' || h === 'nesting' || h === 'inbox') {
+        handleSelectBottomDestination(h);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [handleSelectBottomDestination]);
 
   // Pure parametric geometry & 3D accessories across assembled modules
   const panels = useMemo(
@@ -2370,50 +2456,69 @@ export default function App() {
   };
 
   const errorCount = auditIssues.filter((i) => i.severity === 'error').length;
+  const unreadInboxCount =
+    inboxMessages.filter((m) => m.unread).length + errorCount;
 
-  // Render Order Declaration Start Screen before entering the Design Workspace
-  if (appScreen === 'order_start') {
-    return (
-      <>
-        <OrderStartScreen
+  const activeBottomDestination: BottomNavDestination =
+    appScreen === 'order_start'
+      ? 'orders'
+      : appScreen === 'inbox'
+        ? 'inbox'
+        : activeTab === 'nesting'
+          ? 'nesting'
+          : 'studio';
+
+  // Instant screen switch above one persistently mounted fixed BottomTabBar (no push/slide animation)
+  return (
+    <>
+      {appScreen === 'order_start' ? (
+        <>
+          <OrderStartScreen
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
+            draftProject={draftProject}
+            onChangeDraftProject={setDraftProject}
+            draftRoom={draftRoom}
+            onChangeDraftRoom={setDraftRoom}
+            onOpenMaterialsCatalog={() => setIsProjectModalOpen(true)}
+            onStartEmptyOrder={handleStartEmptyOrder}
+            hasActiveSession={hasActiveSession}
+            activeSessionSummary={
+              hasActiveSession
+                ? {
+                    orderCode: project.orderCode,
+                    projectName: project.projectName,
+                    moduleCount: modules.length,
+                  }
+                : null
+            }
+            onResumeActiveSession={() => setAppScreen('workspace')}
+            savedOrders={savedOrders}
+            onLoadSavedOrder={handleLoadSavedOrder}
+            onDeleteSavedOrder={handleDeleteSavedOrder}
+          />
+
+          {/* Allow declaring materials & hardware right from the start screen */}
+          <ProjectDeclarationModal
+            isOpen={isProjectModalOpen}
+            onClose={() => setIsProjectModalOpen(false)}
+            project={draftProject}
+            onChangeProject={setDraftProject}
+          />
+        </>
+      ) : appScreen === 'inbox' ? (
+        <InboxScreen
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          draftProject={draftProject}
-          onChangeDraftProject={setDraftProject}
-          draftRoom={draftRoom}
-          onChangeDraftRoom={setDraftRoom}
-          onOpenMaterialsCatalog={() => setIsProjectModalOpen(true)}
-          onStartEmptyOrder={handleStartEmptyOrder}
-          hasActiveSession={hasActiveSession}
-          activeSessionSummary={
-            hasActiveSession
-              ? {
-                  orderCode: project.orderCode,
-                  projectName: project.projectName,
-                  moduleCount: modules.length,
-                }
-              : null
-          }
-          onResumeActiveSession={() => setAppScreen('workspace')}
-          savedOrders={savedOrders}
-          onLoadSavedOrder={handleLoadSavedOrder}
-          onDeleteSavedOrder={handleDeleteSavedOrder}
+          messages={inboxMessages}
+          onChangeMessages={setInboxMessages}
+          auditIssues={auditIssues}
+          activeOrderCode={project.orderCode || draftProject.orderCode}
+          onNavigateDestination={handleSelectBottomDestination}
         />
-
-        {/* Allow declaring materials & hardware right from the start screen */}
-        <ProjectDeclarationModal
-          isOpen={isProjectModalOpen}
-          onClose={() => setIsProjectModalOpen(false)}
-          project={draftProject}
-          onChangeProject={setDraftProject}
-        />
-      </>
-    );
-  }
-
-  return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text-primary)]">
-      <div className="dali-grain-overlay" aria-hidden="true" />
+      ) : (
+        <div className="pb-bottom-tab-bar relative flex h-dvh w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text-primary)]">
+          <div className="dali-grain-overlay" aria-hidden="true" />
 
       {/* Top Studio Bar — DALI Frosted 3-Zone Architectural Header */}
       <header className="dali-header z-30 flex h-14 shrink-0 items-center justify-between gap-5 px-4">
@@ -3370,6 +3475,14 @@ export default function App() {
           />
         );
       })()}
-    </div>
+        </div>
+      )}
+
+      <BottomTabBar
+        activeDestination={activeBottomDestination}
+        onSelectDestination={handleSelectBottomDestination}
+        inboxBadgeCount={unreadInboxCount}
+      />
+    </>
   );
 }

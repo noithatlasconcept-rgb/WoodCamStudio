@@ -634,6 +634,27 @@ html[data-theme="light"] .gcode-terminal .text-emerald-400 {
   color: #34d399;
 }
 
+/* Fixed Bottom Navigation Bar (iOS UITabBar / Material 3 NavigationBar) */
+:root {
+  --bottom-nav-height: 60px;
+}
+
+.bottom-tab-bar {
+  background: var(--glass-strong);
+  border-top: 1px solid var(--border);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pb-bottom-tab-bar {
+  padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+}
+
+.pb-bottom-tab-bar-spacious {
+  padding-bottom: calc(var(--bottom-nav-height) + 20px + env(safe-area-inset-bottom, 0px));
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -643,3 +664,4 @@ html[data-theme="light"] .gcode-terminal .text-emerald-400 {
     transition-duration: 0.01ms !important;
   }
 }
+
